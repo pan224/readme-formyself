@@ -8,9 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
-import { reachable } from './windows'
-import { isMarkdown, readDoc, uniquePath } from './files'
-import { imageFolder, imageName, mentionCounter } from '../shared/image-names'
+import { pendingDrafts, reachable } from './windows'
+import { isMarkdown, readDoc, uniquePath, walk } from './files'
+import { imageFolder, imageName, mayMention, mentionCounter } from '../shared/image-names'
 import { tr } from '../shared/i18n'
 import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
@@ -191,6 +191,40 @@ async function usedElsewhere(docPath: string, images: string[]): Promise<Set<str
     for (const p of images) if (mentions(basename(p))) used.add(p.toLowerCase())
   }
   return used
+}
+
+/** Files that may show an image of the folder beside them: documents, and what is exported from them. */
+const MAY_SHOW_IMAGES = /\.(?:html?|xhtml|tex|rst|adoc|org|textile|wiki|opml|ipynb|css|js|json|ya?ml)$/i
+const ENOUGH = 20_000
+
+/**
+ * Images in the document's image folder that nothing mentions: not the document, as it is now or as it was saved,
+ * no other file around it, and no unsaved text. `around` is the folder in the sidebar.
+ */
+export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge['cleanImages']>[0], around: string | null): Promise<{ unused: string[]; folder: string } | { message: string }> {
+  const folder = targetFolder(docPath, copyTo)
+  const inside = (path: string, dir: string) => (path + sep).toLowerCase().startsWith((dir.endsWith(sep) ? dir : dir + sep).toLowerCase())
+  if (!folder || !inside(folder, dirname(docPath)) || same(folder, dirname(docPath))) return { message: tr('图片不在文档旁边单独的文件夹里，无法判断哪些没有用到。', 'The images are not in a folder of their own beside the document, so it is not clear which are unused.') }
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
+  let unused = entries.filter((e) => e.isFile() && IMAGE_EXT.includes(extname(e.name).slice(1).toLowerCase())).map((e) => join(folder, e.name))
+  const keep = (t: string) => { const mentions = mayMention(t); unused = unused.filter((p) => !mentions(basename(p))) }
+  keep(text)
+  for (const d of await pendingDrafts()) keep(d.content)
+  const accept = (name: string) => isMarkdown(name) || MAY_SHOW_IMAGES.test(name)
+  const root = around && inside(docPath, around) ? around : dirname(docPath)
+  let count = 0
+  const read = async (path: string) => {
+    const info = await stat(path).catch(() => null)
+    if (info?.isFile() && info.size < 20_000_000) keep(await readDoc(path).then((d) => d.content, () => readFile(path, 'utf8').catch(() => '')))
+  }
+  // A document one folder up can show these images as well.
+  for (const name of unused.length ? await readdir(dirname(dirname(docPath))).catch(() => []) : []) if (accept(name)) await read(join(dirname(dirname(docPath)), name))
+  if (unused.length) for await (const path of walk(root, accept, ENOUGH)) {
+    if (++count >= ENOUGH) return { message: tr('这个文件夹里的文件太多，无法逐个确认图片有没有用到。', 'There are too many files in this folder to check whether the images are used.') }
+    await read(path)
+    if (!unused.length) break
+  }
+  return { unused, folder }
 }
 
 export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridge['arrangeImages']>[0]): Promise<ImageMove[]> {

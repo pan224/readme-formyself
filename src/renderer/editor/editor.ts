@@ -32,6 +32,14 @@ import { offsetInBlock, posInBlock } from './source-map'
 import { emptyOrigin, type Origin } from './origin'
 import { tableTools } from './table-ui'
 
+/** Where the reader is in a document. */
+export interface Place {
+  caret: number
+  /** The top-level block at the upper edge of the window, and how much of it is above the edge. */
+  block: number
+  above: number
+}
+
 export interface EditorHost {
   settings(): Settings
   docPath(): string | null
@@ -58,6 +66,8 @@ export class Editor implements LiveContext {
   private headingKey = ''
   private sourceOptions = new Compartment()
   typewriter = false
+  private sourceDoc: PMNode | null = null
+  private sourceTimer = 0
 
   constructor(private content: HTMLElement, private sourceHost: HTMLElement, private host: EditorHost) {
     const mount = document.createElement('div')
@@ -173,16 +183,37 @@ export class Editor implements LiveContext {
   /** An input method is at work; changing the text now would break it off. */
   get composing(): boolean { return this.view.composing }
 
+  /** The block at the upper edge of the window, and how much of it is above the edge. */
+  private atTop(): { block: number; above: number } | null {
+    if (this.content.scrollTop <= 0) return null
+    const edge = this.content.getBoundingClientRect().top
+    const block = [...this.view.dom.children].findIndex((el) => el.getBoundingClientRect().bottom > edge)
+    if (block < 0) return null
+    const { top, height } = this.view.dom.children[block].getBoundingClientRect()
+    return { block, above: (edge - top) / (height || 1) }
+  }
+  private bringToTop({ block, above }: { block: number; above: number }): void {
+    const box = this.view.dom.children[block]?.getBoundingClientRect()
+    if (box) this.content.scrollTop += box.top + above * box.height - this.content.getBoundingClientRect().top
+  }
+
   /** Runs a change of layout and keeps the line at the top of the window where it is. */
   keepPlace(change: () => void): void {
-    const box = this.content.getBoundingClientRect()
-    const top = [...this.view.dom.children].find((el) => el.getBoundingClientRect().bottom > box.top)
-    const was = top?.getBoundingClientRect()
-    const share = was && this.content.scrollTop > 0 ? (box.top - was.top) / (was.height || 1) : null
+    const top = this.atTop()
     change()
-    if (!top || share === null) return
-    const is = top.getBoundingClientRect()
-    this.content.scrollTop += is.top + share * is.height - this.content.getBoundingClientRect().top
+    if (top) this.bringToTop(top)
+  }
+
+  /** Where the reader is, or null at the very start. */
+  get place(): Place | null {
+    const caret = this.view.state.selection.from
+    const top = this.atTop()
+    return top || caret > 1 ? { caret, ...(top ?? { block: 0, above: 0 }) } : null
+  }
+  set place(p: Place) {
+    const { state } = this.view
+    this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(p.caret, state.doc.content.size)))))
+    if (p.block || p.above) this.bringToTop(p)
   }
 
   /** Reads one top-level scalar from the YAML front matter. */
@@ -301,8 +332,47 @@ export class Editor implements LiveContext {
     this.host.onHeadings(h)
   }
 
+  /** In source mode: reads the headings from the text as it is now. */
+  private readSource(): void {
+    clearTimeout(this.sourceTimer)
+    this.sourceTimer = 0
+    if (!this.source) return
+    const { doc, origin } = parseMarkdown(this.source.state.doc.toString())
+    this.sourceDoc = doc
+    this.headings = this.withOffsets(collectHeadings(doc, this.inlineOptions()), origin)
+    this.host.onHeadings(this.headings)
+    this.host.onChange(false)
+  }
+  private withOffsets(headings: Heading[], origin: Origin): Heading[] {
+    let at = 0
+    let pos = 0
+    let i = 0
+    return headings.map((h) => {
+      for (; i < origin.blocks.length && pos + origin.blocks[i].node.nodeSize <= h.pos; i++) { at += origin.blocks[i].sep.length + origin.blocks[i].src.length; pos += origin.blocks[i].node.nodeSize }
+      const b = origin.blocks[i]
+      if (!b) return h
+      const inside = h.pos === pos ? 0 : b.src.lastIndexOf('\n', Math.max(0, offsetInBlock(b.node, b.src, h.pos + 1 - pos) - 1)) + 1
+      return { ...h, offset: at + b.sep.length + inside }
+    })
+  }
+
+  /** The document, in source mode as it was read last. */
+  get document(): PMNode { return (this.source && this.sourceDoc) || this.view.state.doc }
+
+  jumpToHeading(i: number): void {
+    let h = this.headings[i]
+    if (!h) return
+    if (!this.source) { this.jumpToPos(h.pos + 1); return }
+    // The text may have changed since its headings were read.
+    if (this.sourceTimer) { this.readSource(); h = this.headings.find((x) => x.id === h.id) ?? h }
+    const at = Math.min(h.offset ?? 0, this.source.state.doc.length)
+    this.source.dispatch({ selection: { anchor: at }, effects: CM.scrollIntoView(at, { y: 'start', yMargin: 20 }) })
+    this.source.focus()
+  }
+
   /** Index of the heading the caret is under, or -1. */
   currentHeading(): number {
+    if (this.source) { const at = this.source.state.selection.main.head; return this.headings.findLastIndex((h) => (h.offset ?? Infinity) <= at) }
     const pos = this.view.state.selection.from
     return this.headings.findLastIndex((h) => h.pos < pos)
   }
@@ -440,11 +510,12 @@ export class Editor implements LiveContext {
           cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
           syntaxHighlighting(cmHighlighter),
           this.sourceOptions.of(this.sourceExtensions()),
-          CM.updateListener.of((u) => { if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
+          CM.updateListener.of((u) => { if (u.docChanged) { clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
         ]
       })
     })
     this.source.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
+    this.headings = this.withOffsets(this.headings, origin)
   }
 
   private leaveSource(): void {
@@ -454,10 +525,13 @@ export class Editor implements LiveContext {
     const head = cm.state.selection.main.head
     const wasDirty = text !== this.savedText
     this.source = null
+    this.sourceDoc = null
+    clearTimeout(this.sourceTimer)
     cm.destroy()
     this.sourceHost.hidden = true
     this.content.hidden = false
     this.replaceText(text)
+    this.updateHeadings()
     if (!wasDirty) this.savedDoc = this.view.state.doc
     // The text differs from the file although it reads as the same document, so no document counts as saved.
     else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc

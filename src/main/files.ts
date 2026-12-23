@@ -89,7 +89,8 @@ export async function readFolder(path: string): Promise<FileEntry[]> {
   return out.filter((e) => e !== null)
 }
 
-async function* walk(root: string): AsyncGenerator<string> {
+/** The documents in a folder and all folders in it; with `accept`, other files too. Ends after `max` of them. */
+export async function* walk(root: string, accept = isMarkdown, max = MAX_FILES): AsyncGenerator<string> {
   const queue = [root]
   /** Real paths of the folders reached through links: a link may lead back to a folder above it. */
   const linked = new Set([await realpath(root).catch(() => root)])
@@ -106,9 +107,9 @@ async function* walk(root: string): AsyncGenerator<string> {
         if (target && [...linked].every((l) => !(l + sep).startsWith(target + sep) && !(target + sep).startsWith(l + sep)) && (await stat(target)).isDirectory()) { linked.add(target); queue.push(full); continue }
       }
       if (e.isDirectory()) queue.push(full)
-      else if (isMarkdown(e.name)) {
+      else if (accept(e.name)) {
         yield full
-        if (++count >= MAX_FILES) return
+        if (++count >= max) return
       }
     }
   }

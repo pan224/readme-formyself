@@ -115,7 +115,8 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
         cmd('imageSyntax', tr('切换图片语法', 'Switch Image Syntax')), sep,
         cmd('imageCopyTo', tr('复制图片到…', 'Copy Image To…')), cmd('imageMoveTo', tr('重命名/移动图片到…', 'Rename / Move Image To…')),
         cmd('imageReveal', tr('打开图片位置', 'Open Image Location')), cmd('imageDelete', tr('删除图片文件', 'Delete Image File')), sep,
-        cmd('imagesCopyAll', tr('复制所有图片到文件夹…', 'Copy All Images To…')), cmd('imagesUploadAll', tr('上传所有本地图片', 'Upload All Local Images'))
+        cmd('imagesCopyAll', tr('复制所有图片到文件夹…', 'Copy All Images To…')), cmd('imagesUploadAll', tr('上传所有本地图片', 'Upload All Local Images')), sep,
+        cmd('imagesClean', tr('清理没有用到的图片…', 'Clean Up Unused Images…'))
       ]), sep,
       cmd('clearFormat', tr('清除样式', 'Clear Format'))
     ]),

@@ -1,4 +1,5 @@
-import type { EditorState } from 'prosemirror-state'
+import type { Node as PMNode } from 'prosemirror-model'
+import type { Selection } from 'prosemirror-state'
 import type { InlineOptions } from '../editor/inline'
 import { plainText } from '../editor/clipboard'
 
@@ -19,10 +20,9 @@ export function countText(text: string, wordsPerMinute: number): Stats {
 }
 
 /** Counts visible text: Markdown markers are left out, as in the rendered document. */
-export function docStats(state: EditorState, opts: InlineOptions, wpm: number): { all: Stats; selection: Stats | null } {
-  const { from, to, empty } = state.selection
+export function docStats(doc: PMNode, selection: Selection | null, opts: InlineOptions, wpm: number): { all: Stats; selection: Stats | null } {
   return {
-    all: countText(plainText(state.doc, 0, state.doc.content.size, opts), wpm),
-    selection: empty ? null : countText(plainText(state.doc, from, to, opts), wpm)
+    all: countText(plainText(doc, 0, doc.content.size, opts), wpm),
+    selection: !selection || selection.empty ? null : countText(plainText(doc, selection.from, selection.to, opts), wpm)
   }
 }

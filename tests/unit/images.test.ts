@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chapterFinder, imageRefs, sectionNumbers } from '../../src/renderer/editor/image-refs'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { localFile, resolveSrc } from '../../src/renderer/editor/paths'
-import { chapterName, imageFolder, imageName, mentionCounter, parseImageName } from '../../src/shared/image-names'
+import { chapterName, imageFolder, imageName, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
 import { defaultSettings, migrateSettings, sanitizeSettings } from '../../src/shared/settings'
 
 const opts = { refs: new Map() } as unknown as Parameters<typeof imageRefs>[1]
@@ -80,5 +80,16 @@ describe('settings of the first version', () => {
   it('are changed only once', () => {
     expect(now({ version: 2, imageInsertAction: 'copyToAssets', imageFolder: './assets' }).imageInsertAction).toBe('copyToAssets')
     expect(now(undefined)).toEqual(defaultSettings)
+  })
+})
+
+describe('a file may be mentioned', () => {
+  it('in any spelling', () => {
+    const used = (text: string, name = 'a b_(1)&c.png') => mayMention(text)(name)
+    expect(used('![](image_md/a b_(1)&c.png)')).toBe(true)
+    expect(used('![](image_md/A%20b_%281%29&C.PNG)')).toBe(true)
+    expect(used('<img src="a b_(1)&amp;c.png">')).toBe(true)
+    expect(used('![](<a b\\_\\(1\\)&c.png>)')).toBe(true)
+    expect(used('a b_(2)&c.png 100% %zz')).toBe(false)
   })
 })

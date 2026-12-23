@@ -238,6 +238,14 @@ export class ImageActions {
       return r.ok ? r.src! : null
     })
   }
+  async clean(): Promise<void> {
+    const docPath = this.docPath()
+    if (!docPath) { toast(tr('请先保存文档', 'Save the document first')); return }
+    const { removed, message } = await window.mojian.cleanImages({ docPath, copyTo: this.copyTo, text: this.editor.getText() })
+    for (const p of removed) this.managed.delete(p.toLowerCase())
+    if (message) toast(message)
+  }
+
   async uploadAll(): Promise<void> {
     await this.rewriteAll(async (href) => {
       const path = this.file(href)

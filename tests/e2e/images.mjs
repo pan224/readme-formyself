@@ -110,10 +110,10 @@ await suite('images', {
     await open(t, '互换.md')
     await t.caret('互换', 2)
     await t.type('了')
-    // Someone else changed the file; the save is refused and cancelled.
-    writeFileSync(join(t.work, '互换.md'), disk(t, '互换.md') + '\n外部\n')
     const before = list(t)
     await t.answer(2)
+    // Someone else changes the file; the save is refused and cancelled. Saves at once, before the app notices the change by itself.
+    writeFileSync(join(t.work, '互换.md'), disk(t, '互换.md') + '\n外部\n')
     assert.equal(await save(t), false)
     assert.deepEqual(list(t), before)
     assert.match(await t.text(), /互换-1\.svg/)
@@ -177,3 +177,43 @@ try {
   assert.deepEqual(t.errors, [])
   console.log('  ok    images › first save and save as bring the images')
 } catch (e) { console.log('  FAIL  images › first save and save as bring the images\n        ' + e.message); process.exitCode = 1 } finally { await t.close() }
+
+// Cleaning up: only what nothing around the document mentions goes, after a question, to the Recycle Bin.
+const names = ['用到.svg', '别的文档 (1).svg', '网页.svg', '上级.svg', '子目录.svg', '草稿.svg', '刚删.svg', '多余1.svg', '多余2.png']
+await suite('images-clean', {
+  files: {
+    ...Object.fromEntries(names.map((n) => [`书/image_md/${n}`, svg(9)])), '书/image_md/说明.txt': '不是图片',
+    '书/正文.md': '![](image_md/用到.svg) ![](image_md/刚删.svg)', '书/别的.md': '![](image_md/%E5%88%AB%E7%9A%84%E6%96%87%E6%A1%A3%20%281%29.svg)', '书/导出.html': '<img src="image_md/网页.svg">',
+    '总.md': '<img src="书/image_md/上级.svg">', '书/附录/甲.md': '![x][1]\n\n[1]: ../image_md/子目录.svg'
+  },
+  open: '书/正文.md', ignore: /404/
+}, {
+  'only images nobody mentions are offered, and moved only when agreed': async (t) => {
+    // Unsaved text of another window.
+    writeFileSync(join(t.profile, 'drafts/other.json'), JSON.stringify({ id: 'other', path: null, content: '![](image_md/草稿.svg)', time: 1 }))
+    // The Recycle Bin of the computer is left alone.
+    await t.app.evaluate(({ dialog, shell }) => {
+      globalThis.__asked = []; globalThis.__binned = []; globalThis.__answer = 1
+      dialog.showMessageBox = async (_w, o) => { globalThis.__asked.push(o.detail); return { response: globalThis.__answer } }
+      shell.trashItem = async (p) => { globalThis.__binned.push(p.split('\\').pop()) }
+    })
+    const seen = () => t.app.evaluate(() => ({ asked: globalThis.__asked.splice(0), binned: globalThis.__binned.splice(0) }))
+    await t.page.evaluate(() => window.__app.editor.replaceText('![](image_md/用到.svg)'))
+    const clean = () => t.page.evaluate(() => window.__app.images.clean())
+    await clean()
+    let r = await seen()
+    assert.deepEqual(r.asked[0].split('\n').slice(3), ['多余1.svg', '多余2.png'])
+    assert.deepEqual(r.binned, [])
+    await t.app.evaluate(() => { globalThis.__answer = 0 })
+    await clean()
+    assert.deepEqual((await seen()).binned, ['多余1.svg', '多余2.png'])
+    // Taken out of the text and saved, an image is no longer used.
+    await save(t)
+    await clean()
+    assert.deepEqual((await seen()).binned, ['刚删.svg', '多余1.svg', '多余2.png'])
+    // In a folder that is not the document's own, nobody can tell.
+    await set(t, { imageFolder: join(t.dir, 'far') })
+    await clean()
+    assert.deepEqual(await seen(), { asked: [], binned: [] })
+  }
+})

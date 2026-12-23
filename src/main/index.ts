@@ -7,7 +7,7 @@ import type { Bridge, DocFile, Draft, ExportRequest, ImageMove, MenuState, Popup
 import { tr } from '../shared/i18n'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
-import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages } from './images'
+import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
@@ -71,7 +71,13 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     if (r.filePaths[0]) await openPath(r.filePaths[0], { from: w })
   },
   openRecent: (w, path) => openPath(String(path), { from: w }),
-  clearRecent: () => { saveState({ recentFiles: [], recentFolders: [] }); app.clearRecentDocuments(); refreshMenu() },
+  clearRecent: () => {
+    saveState({ recentFiles: [], recentFolders: [] })
+    app.clearRecentDocuments()
+    // The places in documents are kept by the pages, which share them.
+    allWins()[0]?.win.webContents.send('cmd', 'forgetPlaces')
+    refreshMenu()
+  },
   reopenClosed: async (w) => {
     const [path, ...rest] = state.closedFiles.filter((p) => existsSync(p) && !windowFor(p))
     if (!path) return
@@ -296,6 +302,22 @@ function registerIpc(): void {
   })).filePaths)
   handle('import-image', (_w, req) => importImage(req))
   handle('arrange-images', (_w, req) => arrangeImages(req))
+  handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
+    const found = await unusedImages(req, w.folder)
+    if ('message' in found) return { removed: [], message: found.message }
+    const { unused, folder } = found
+    if (!unused.length) return { removed: [], message: w.dirty ? tr('没有多余的图片。刚从文中删掉的，保存文档后才会清理。', 'No unused images. Those just taken out of the text count once the document is saved.') : tr('没有多余的图片', 'No unused images') }
+    const names = unused.slice(0, 12).map((p) => basename(p))
+    const { response } = await dialog.showMessageBox(w.win, {
+      type: 'question', message: tr(`把 ${unused.length} 张没有用到的图片移到回收站？`, `Move ${unused.length} unused images to the Recycle Bin?`),
+      detail: [folder, tr('附近的文档都没有提到它们：', 'No document around here mentions them:'), '', ...names, ...(unused.length > names.length ? [tr(`……还有 ${unused.length - names.length} 张`, `… and ${unused.length - names.length} more`)] : [])].join('\n'),
+      buttons: [tr('移到回收站', 'Move to Recycle Bin'), tr('取消', 'Cancel')], defaultId: 1, cancelId: 1, noLink: true
+    })
+    if (response !== 0) return { removed: [] }
+    const removed: string[] = []
+    for (const p of unused) await shell.trashItem(p).then(() => removed.push(p), () => {})
+    return { removed, message: removed.length < unused.length ? tr(`有 ${unused.length - removed.length} 张图片无法移到回收站`, `${unused.length - removed.length} images could not be moved to the Recycle Bin`) : tr(`已把 ${removed.length} 张图片移到回收站`, `${removed.length} images moved to the Recycle Bin`) }
+  })
   handle('unarrange-images', (_w, docPath: string, moves: ImageMove[]) => unarrangeImages(docPath, moves))
   handle('carry-images', (_w, req) => carryImages(req))
   handle('image-file-op', (_w, op: string, src: string, docPath: string | null) => imageFileOp(op, src, docPath))

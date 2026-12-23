@@ -51,6 +51,8 @@ await suite('documents', {
     await ctrlClick('down')
     await wait(t, () => document.getElementById('content').scrollTop > 300)
     await t.page.evaluate(() => { document.getElementById('content').scrollTop = 0 })
+    // The paragraph is drawn anew once the caret has left it, which can turn the element to be clicked into the other link.
+    await wait(t, () => document.querySelector('#write p').innerText === 'down file')
     const [win] = await Promise.all([t.app.waitForEvent('window', { timeout: 5000 }), ctrlClick('file')])
     await win.waitForFunction(() => window.__app?.name === 'other.md')
     await win.evaluate(() => window.__app.run('close'))

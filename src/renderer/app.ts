@@ -2,7 +2,7 @@
 import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
 import { EditorSelection } from '@codemirror/state'
 import { redo, undo } from 'prosemirror-history'
-import { EditorState, TextSelection, type Command } from 'prosemirror-state'
+import { TextSelection, type Command } from 'prosemirror-state'
 import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, PopupItem, Settings } from '../shared/types'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
@@ -20,6 +20,7 @@ import { buildForPandoc, buildHtml } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { ImageActions } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
+import { forgetPlaces, keepPlaceOf, placeOf } from './ui/places'
 import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
@@ -77,13 +78,7 @@ export class App {
       setSettings: (p) => this.patch(p),
       open: (path, o = {}) => void this.openPath(path, o),
       current: () => this.file.path,
-      jump: (i) => {
-        const { id } = this.editor.headings[i]
-        // Leaving the source reads the text anew, and with it the headings.
-        if (this.editor.source) this.run('sourceMode')
-        const h = this.editor.headings.find((x) => x.id === id) ?? this.editor.headings[i]
-        if (h) this.editor.jumpToPos(h.pos + 1)
-      },
+      jump: (i) => this.editor.jumpToHeading(i),
       setFolder: (p) => this.sidebar.setFolder(p),
       moved: (from, to) => {
         const { path } = this.file
@@ -109,6 +104,7 @@ export class App {
     this.syncState()
     void this.sidebar.draw()
     this.editor.focus()
+    if (!init.draft) this.returnToPlace()
     // Read by the end-to-end tests.
     Object.assign(window, { __app: this })
   }
@@ -217,6 +213,8 @@ export class App {
       if (document.activeElement === document.body && document.hasFocus() && !document.querySelector('dialog[open], .menu-panel')) this.editor.focus()
     }))
     window.addEventListener('blur', () => { if (this.settings.autoSave && this.file.path && this.dirty) void this.save({ quiet: true }) })
+    $('content').addEventListener('scroll', () => this.placeSoon(), { passive: true })
+    window.addEventListener('beforeunload', () => this.keepPlace())
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
     $('source').addEventListener('contextmenu', () => void window.mojian.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
     // Files dropped outside the text open instead of navigating.
@@ -251,6 +249,7 @@ export class App {
       if (this.settings.autoSave && this.file.path) this.autoSaveSoon()
       if (this.find?.isOpen) this.recountSoon()
     } else this.countSoon()
+    this.placeSoon()
     this.sidebar?.setActiveHeading(this.editor.currentHeading())
     this.status.source.classList.toggle('on', !!this.editor?.source)
   }
@@ -261,8 +260,7 @@ export class App {
     this.menuBar?.setTitle(this.name, dirty)
   }, 30)
   private countSoon = debounce(() => {
-    if (this.editor.source) { this.status.words.textContent = tr('源代码模式', 'Source mode'); return }
-    const { all, selection } = docStats(this.editor.view.state, this.editor.inlineOptions(), this.settings.readingSpeed)
+    const { all, selection } = docStats(this.editor.document, this.editor.source ? null : this.editor.view.state.selection, this.editor.inlineOptions(), this.settings.readingSpeed)
     this.status.words.textContent = selection ? tr(`${selection.words} / ${all.words} 词`, `${selection.words} / ${all.words} words`) : tr(`${all.words} 词`, `${all.words} words`)
   }, 150)
   private recountSoon = debounce(() => this.find.updateCount(), 200)
@@ -287,7 +285,15 @@ export class App {
     toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
   }
 
+  private keepPlace(): void { if (this.file.path && !this.editor.source) keepPlaceOf(this.file.path, this.editor.place) }
+  private placeSoon = debounce(() => this.keepPlace(), 400)
+  private returnToPlace(): void {
+    const place = this.file.path && placeOf(this.file.path)
+    if (place) this.editor.place = place
+  }
+
   private show(f: DocFile, line?: number): void {
+    this.keepPlace()
     this.dropDraft()
     this.autoSaveSoon.cancel()
     this.draftId = crypto.randomUUID()
@@ -298,7 +304,7 @@ export class App {
     this.pushMenu()
     this.syncState()
     if (line !== undefined) this.editor.jumpToLine(line)
-    else this.editor.focus()
+    else { this.editor.focus(); this.returnToPlace() }
   }
 
   private load(text: string): void {
@@ -383,9 +389,13 @@ export class App {
 
   private async externalChange(f: DocFile | null): Promise<void> {
     if (!f) { toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
+    // The news can be about a file this window has left, also by the time the question below is answered.
+    const here = () => f.path.toLowerCase() === this.file.path?.toLowerCase()
+    if (!here()) return
     if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) { this.file = { ...f }; return }
     if (this.dirty) {
       const pick = await window.mojian.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
+      if (!here()) return
       // Having chosen, the next save may overwrite this version without asking again.
       if (pick !== 1) { this.file.mtime = f.mtime; return }
     }
@@ -472,6 +482,7 @@ export class App {
   private handlers: Record<string, Handler> = {
     requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.mojian.closeWindow(true) } },
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
+    forgetPlaces: () => forgetPlaces(),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (p) => this.setPath(String(p)),
     save: () => this.save(),
@@ -591,6 +602,7 @@ export class App {
     imageDelete: this.visual(() => this.images.fileOp('delete')),
     imagesCopyAll: this.visual(() => this.images.copyAll()),
     imagesUploadAll: this.visual(() => this.images.uploadAll()),
+    imagesClean: () => this.images.clean(),
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     outline: () => this.sidebar.show('outline'),
@@ -716,8 +728,7 @@ export class App {
 
   private wordCount(): void {
     document.querySelector('.word-count')?.remove()
-    const state = this.editor.source ? EditorState.create({ doc: parseMarkdown(this.editor.getText()).doc }) : this.editor.view.state
-    const { all, selection } = docStats(state, this.editor.inlineOptions(), this.settings.readingSpeed)
+    const { all, selection } = docStats(this.editor.document, this.editor.source ? null : this.editor.view.state.selection, this.editor.inlineOptions(), this.settings.readingSpeed)
     const row = (label: string, a: number | string, b?: number | string) => h('tr', null, h('td', null, label), h('td', null, selection && b !== undefined ? `${b} / ${a}` : String(a)))
     const time = (m: number) => (m < 1 ? tr('不到 1 分钟', 'under 1 min') : tr(`${Math.round(m)} 分钟`, `${Math.round(m)} min`))
     const box = h('div', { className: 'word-count' }, h('table', null,

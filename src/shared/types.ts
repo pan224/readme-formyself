@@ -249,6 +249,8 @@ export interface Bridge {
   unarrangeImages(docPath: string, moves: ImageMove[]): Promise<void>
   /** Brings a document's images along after it was saved somewhere else, or for the first time (`from` is null). */
   carryImages(req: { from: string | null; to: string; copyTo: string | null; items: { src: string; waits: boolean; place: ImagePlace }[] }): Promise<(ImageMove & { original?: string })[]>
+  /** Moves the images in the document's image folder that no document mentions to the Recycle Bin, after asking. `text` is the document as it is now. */
+  cleanImages(req: { docPath: string; copyTo: string | null; text: string }): Promise<{ removed: string[]; message?: string }>
   imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
   pathForFile(f: File): string
 

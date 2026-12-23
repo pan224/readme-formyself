@@ -129,6 +129,8 @@ await suite('regress', { files: { 'a.md': 'x\n', 'b.md': 'b' }, open: 'a.md' }, 
     await wait(t, () => window.__app.editor.source)
     await t.page.evaluate(() => window.__app.editor.source.dispatch({ changes: { from: 0, insert: 'new text\n\n'.repeat(30) } }))
     await t.page.locator('.outline-item', { hasText: 'H10' }).click()
+    assert.equal(await t.page.evaluate(() => { const { state } = window.__app.editor.source; return state.doc.lineAt(state.selection.main.head).text }), '# H10')
+    await t.cmd('sourceMode')
     await wait(t, () => !window.__app.editor.source)
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), 'H10')
     await t.cmd('toggleSidebar')

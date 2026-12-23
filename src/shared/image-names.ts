@@ -22,6 +22,13 @@ export function imageFolder(s: Settings, copyTo: string | null, docStem: string)
   return folder?.trim() ? folder.trim().replaceAll('${filename}', docStem) : null
 }
 
+/** Whether a text may name a file in any way: as it is, in a URL, escaped, or in HTML. Says yes when in doubt. */
+export function mayMention(text: string): (name: string) => boolean {
+  const decoded = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
+  const all = [text, decoded, decoded.replace(/&amp;/gi, '&'), decoded.replace(/\\([!-/:-@[-`{-~])/g, '$1')].join('\n').normalize().toLowerCase()
+  return (name) => all.includes(name.normalize().toLowerCase())
+}
+
 /** Counts how often a document names a file, as it is or percent-encoded. A longer name that ends the same is another file. */
 export function mentionCounter(text: string): (name: string) => number {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })

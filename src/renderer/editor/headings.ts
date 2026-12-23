@@ -5,7 +5,14 @@ import { n } from './schema'
 
 export const slug = (text: string): string => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
 
-export interface Heading { level: number; text: string; id: string; pos: number }
+export interface Heading {
+  level: number
+  text: string
+  id: string
+  pos: number
+  /** Start of its line in the Markdown; known in source mode only. */
+  offset?: number
+}
 
 export function collectHeadings(doc: PMNode, opts: InlineOptions): Heading[] {
   const out: Heading[] = []
