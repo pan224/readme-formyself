@@ -18,17 +18,30 @@ export interface SidebarHost {
   focusEditor(): void
 }
 
+const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base' })
+
 export class Sidebar {
   folder: string | null = null
   private mode: 'files' | 'outline' | 'search' = 'files'
   private expanded = new Set<string>()
-  private levels = new Map<string, FileEntry[]>()
+  /** What was read from the disk, kept until something changes there. */
+  private levels = new Map<string, Promise<FileEntry[]>>()
+  private files: Promise<FileSummary[]> | null = null
+  /** Rows made before, by path. Making thousands anew takes longer than looking them up. */
+  private rows = new Map<string, { key: string; el: HTMLElement }>()
+  /** What the panel shows, and for the views it does not show, what it will show again at once. */
+  private shown: { view: string; nodes: HTMLElement[] } = { view: '', nodes: [] }
+  private left = new Map<string, { nodes: HTMLElement[]; top: number }>()
+  private reading: Promise<void> | null = null
+  private readAgain: Promise<void> | null = null
   private collapsed = new Set<string>()
   private headings: Heading[] = []
   private activeHeading = -1
   private body = h('div', { className: 'sidebar-content', id: 'sidebar-content' })
   private search: { input: HTMLInputElement; flags: { caseSensitive: boolean; wholeWord: boolean; regexp: boolean }; results: HTMLElement }
   private drawId = 0
+  private searchId = 0
   private stale = false
   private tabs: Record<'files' | 'outline', HTMLElement>
   private foot: HTMLElement
@@ -80,7 +93,9 @@ export class Sidebar {
   setFolder(path: string | null): void {
     if (path === this.folder) return
     this.folder = path
-    this.levels.clear()
+    this.forget()
+    this.rows.clear()
+    this.left.clear()
     this.expanded.clear()
     window.mojian.watchFolder(path)
     if (path) this.expandTo(this.host.current())
@@ -96,15 +111,28 @@ export class Sidebar {
     this.expandTo(path)
     this.host.setSettings({ fileView: 'tree' })
     this.show('files')
-    setTimeout(() => this.body.querySelector('.active')?.scrollIntoView({ block: 'center' }), 200)
+    void this.draw().then(() => this.body.querySelector('.active')?.scrollIntoView({ block: 'center' }))
   }
-  async refresh(): Promise<void> { this.levels.clear(); if (this.mode === 'files') await this.draw() }
+  private forget(): void { this.levels.clear(); this.files = null }
+  /** Reads the folder again. While that is going on, further calls together wait for one more reading. */
+  refresh(): Promise<void> {
+    if (this.reading) return this.readAgain ??= this.reading.then(() => { this.readAgain = null; return this.refresh() })
+    this.forget()
+    if (this.mode !== 'files') return Promise.resolve()
+    return this.reading = this.draw().finally(() => { this.reading = null })
+  }
 
-  setHeadings(h: Heading[]): void { this.headings = h; if (this.mode === 'outline') this.drawOutline() }
+  setHeadings(h: Heading[]): void {
+    const same = h.length === this.headings.length && h.every((x, i) => x.level === this.headings[i].level && x.id === this.headings[i].id && x.text === this.headings[i].text)
+    this.headings = h
+    if (same) return
+    this.left.delete('outline')
+    if (this.mode === 'outline' && this.host.settings().sidebarVisible) this.drawOutline()
+  }
   setActiveHeading(i: number): void {
     if (i === this.activeHeading) return
     this.activeHeading = i
-    if (this.mode !== 'outline') return
+    if (this.mode !== 'outline' || this.shown.view !== 'outline') return
     this.body.querySelector('.outline-item.active')?.classList.remove('active')
     const el = this.body.querySelector(`.outline-item[data-i="${i}"]`)
     el?.classList.add('active')
@@ -116,23 +144,51 @@ export class Sidebar {
     this.tabs.files.classList.toggle('active', this.mode === 'files')
     this.tabs.outline.classList.toggle('active', this.mode === 'outline')
     this.foot.hidden = this.mode !== 'files' || !this.folder
+    // Whatever is still being read for an earlier drawing must not replace this one.
+    const id = ++this.drawId
     if (!s.sidebarVisible) return
-    if (this.mode === 'search') { this.body.replaceChildren(this.searchBox); return }
+    if (this.mode === 'search') { this.fill('search', [this.searchBox]); return }
     if (this.mode === 'outline') { this.drawOutline(); return }
     if (!this.folder) {
-      this.body.replaceChildren(h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),
-        h('button', { onclick: async () => { const p = await window.mojian.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…'))))
+      this.fill('none', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),
+        h('button', { onclick: async () => { const p = await window.mojian.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…')))])
       return
     }
     // Redrawing would remove the field a name is being typed into; the drawing follows when that is done.
     if (this.body.querySelector('.file-rename')) { this.stale = true; return }
-    const id = ++this.drawId
-    const content = s.fileView === 'tree' ? await this.tree(this.folder, 0) : await this.list(this.folder)
-    if (id !== this.drawId || this.body.querySelector('.file-rename')) return
-    const top = this.body.scrollTop
-    this.body.replaceChildren(...content)
-    this.body.scrollTop = top
+    const view = s.fileView
     this.drawFoot(s)
+    // A large folder takes a while: meanwhile the panel shows what it had, or says what it is doing.
+    let wait = 0
+    if (this.shown.view !== view) {
+      const before = this.left.get(view)
+      if (before) this.fill(view, before.nodes)
+      else wait = window.setTimeout(() => { if (id === this.drawId) this.fill('reading', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('正在读取文件夹…', 'Reading the folder…')))]) }, 120)
+    }
+    const content = view === 'tree' ? await this.tree(this.folder, 0) : await this.list(this.folder)
+    clearTimeout(wait)
+    if (id !== this.drawId || this.body.querySelector('.file-rename')) return
+    this.fill(view, content)
+  }
+
+  /** Puts a view into the panel, at the place where it was left. */
+  private fill(view: string, nodes: HTMLElement[]): void {
+    const { body, shown } = this
+    const same = shown.view === view
+    if (same && nodes.length === shown.nodes.length && nodes.every((x, i) => x === shown.nodes[i])) return
+    if (!same && ['tree', 'list', 'outline', 'search'].includes(shown.view)) this.left.set(shown.view, { nodes: shown.nodes, top: body.scrollTop })
+    const top = same ? body.scrollTop : this.left.get(view)?.top ?? 0
+    this.shown = { view, nodes }
+    body.replaceChildren(...nodes)
+    body.scrollTop = top
+  }
+
+  /** The row for a path, the same as last time unless `key`, which says what it shows, is another. */
+  private row(path: string, key: string, make: () => HTMLElement): HTMLElement {
+    let row = this.rows.get(path)
+    if (row?.key !== key) this.rows.set(path, row = { key, el: make() })
+    row!.el.classList.toggle('active', path.toLowerCase() === this.host.current()?.toLowerCase())
+    return row!.el
   }
 
   private drawFoot(s: Settings): void {
@@ -145,40 +201,43 @@ export class Sidebar {
 
   private compare<T extends { name: string; mtime: number; ctime: number }>(a: T, b: T): number {
     const s = this.host.settings()
-    const name = a.name.localeCompare(b.name, undefined, { numeric: s.fileSort !== 'name', sensitivity: 'base' })
+    const name = (s.fileSort === 'name' ? BY_NAME : NATURAL).compare(a.name, b.name)
     const v = s.fileSort === 'modified' ? a.mtime - b.mtime : s.fileSort === 'created' ? a.ctime - b.ctime : name
     return (s.fileSortDesc ? -1 : 1) * (v || name)
   }
 
   private async level(dir: string): Promise<FileEntry[]> {
     let l = this.levels.get(dir)
-    if (!l) this.levels.set(dir, l = await window.mojian.readFolder(dir))
+    if (!l) this.levels.set(dir, l = window.mojian.readFolder(dir))
     const group = this.host.settings().groupByFolder
-    return [...l].sort((a, b) => (group ? Number(b.isDir) - Number(a.isDir) : 0) || this.compare(a, b))
+    return [...await l].sort((a, b) => (group ? Number(b.isDir) - Number(a.isDir) : 0) || this.compare(a, b))
   }
 
   private async tree(dir: string, depth: number): Promise<HTMLElement[]> {
     const out: HTMLElement[] = []
-    const current = this.host.current()?.toLowerCase()
     for (const e of await this.level(dir)) {
       const open = e.isDir && this.expanded.has(e.path)
-      const row = h('div', {
-        className: `file-node${e.isDir ? ' is-dir' : ''}${open ? ' open' : ''}${e.path.toLowerCase() === current ? ' active' : ''}`,
-        style: `padding-left:${10 + depth * 14}px`, title: e.path, draggable: true, data: { path: e.path },
-        onclick: (ev: MouseEvent) => { if (e.isDir) this.toggle(e.path); else this.host.open(e.path, { newWindow: ev.ctrlKey }) },
-        oncontextmenu: (ev: Event) => { ev.preventDefault(); void this.menu(e) },
-        ondragstart: (ev: DragEvent) => { ev.dataTransfer!.setData('application/x-mojian-path', e.path); ev.dataTransfer!.setData('text/plain', e.path) }
-      }, e.isDir ? h('span', { className: 'file-caret' }, icon('chevron')) : h('span', { className: 'file-caret' }), icon(e.isDir ? 'folder' : 'file'), h('span', { className: 'file-name' }, e.isDir ? e.name : e.name.replace(/\.(md|markdown)$/i, '')))
-      if (e.isDir) {
-        row.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.stopPropagation(); row.classList.add('drop') })
-        row.addEventListener('dragleave', () => row.classList.remove('drop'))
-        row.addEventListener('drop', (ev) => { ev.stopPropagation(); row.classList.remove('drop'); void this.dropOn(ev, e.path) })
-      }
-      out.push(row)
+      out.push(this.row(e.path, `tree ${depth} ${open} ${e.isDir}`, () => this.treeRow(e, depth, open)))
       if (open) out.push(...await this.tree(e.path, depth + 1))
     }
     if (!out.length && depth === 0) out.push(h('div', { className: 'sidebar-empty' }, h('p', null, tr('此文件夹中没有 Markdown 文件', 'No Markdown files in this folder'))))
     return out
+  }
+
+  private treeRow(e: FileEntry, depth: number, open: boolean): HTMLElement {
+    const row = h('div', {
+      className: `file-node${e.isDir ? ' is-dir' : ''}${open ? ' open' : ''}`,
+      style: `padding-left:${10 + depth * 14}px`, title: e.path, draggable: true, data: { path: e.path },
+      onclick: (ev: MouseEvent) => { if (e.isDir) this.toggle(e.path); else this.host.open(e.path, { newWindow: ev.ctrlKey }) },
+      oncontextmenu: (ev: Event) => { ev.preventDefault(); void this.menu(e) },
+      ondragstart: (ev: DragEvent) => { ev.dataTransfer!.setData('application/x-mojian-path', e.path); ev.dataTransfer!.setData('text/plain', e.path) }
+    }, e.isDir ? h('span', { className: 'file-caret' }, icon('chevron')) : h('span', { className: 'file-caret' }), icon(e.isDir ? 'folder' : 'file'), h('span', { className: 'file-name' }, e.isDir ? e.name : e.name.replace(/\.(md|markdown)$/i, '')))
+    if (e.isDir) {
+      row.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.stopPropagation(); row.classList.add('drop') })
+      row.addEventListener('dragleave', () => row.classList.remove('drop'))
+      row.addEventListener('drop', (ev) => { ev.stopPropagation(); row.classList.remove('drop'); void this.dropOn(ev, e.path) })
+    }
+    return row
   }
 
   private toggle(path: string): void {
@@ -187,23 +246,22 @@ export class Sidebar {
   }
 
   private async list(root: string): Promise<HTMLElement[]> {
-    const files = (await window.mojian.listFiles(root)).sort((a, b) => this.compare(a, b))
-    const current = this.host.current()?.toLowerCase()
-    const item = (f: FileSummary) => h('div', {
-      className: 'article' + (f.path.toLowerCase() === current ? ' active' : ''), title: f.path,
+    const files = [...await (this.files ??= window.mojian.listFiles(root))].sort((a, b) => this.compare(a, b))
+    const item = (f: FileSummary) => this.row(f.path, `list ${f.mtime} ${f.excerpt}`, () => h('div', {
+      className: 'article', title: f.path,
       onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey }),
       oncontextmenu: (e: Event) => { e.preventDefault(); void this.menu({ ...f, isDir: false }) }
     }, h('div', { className: 'article-top' }, h('span', { className: 'article-dir' }, f.dir.slice(root.length + 1) || basename(root)), h('span', { className: 'article-time' }, new Date(f.mtime).toLocaleDateString())),
-    h('div', { className: 'article-title' }, f.name.replace(/\.(md|markdown)$/i, '')), h('div', { className: 'article-text' }, f.excerpt))
+    h('div', { className: 'article-title' }, f.name.replace(/\.(md|markdown)$/i, '')), h('div', { className: 'article-text' }, f.excerpt)))
     if (!this.host.settings().groupByFolder) return files.map(item)
     const out: HTMLElement[] = []
-    for (const [dir, group] of Map.groupBy(files, (f) => f.dir)) out.push(h('div', { className: 'article-group' }, dir.slice(root.length + 1) || basename(root)), ...group.map(item))
+    for (const [dir, group] of Map.groupBy(files, (f) => f.dir)) out.push(this.row(dir, 'group', () => h('div', { className: 'article-group' }, dir.slice(root.length + 1) || basename(root))), ...group.map(item))
     return out
   }
 
   private drawOutline(): void {
     if (!this.headings.length) {
-      this.body.replaceChildren(h('div', { className: 'sidebar-empty' }, h('p', null, tr('文档中没有标题', 'No headings'))))
+      this.fill('outline', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('文档中没有标题', 'No headings')))])
       return
     }
     const min = Math.min(...this.headings.map((x) => x.level))
@@ -224,7 +282,9 @@ export class Sidebar {
         onclick: (e: Event) => { if (!parent) return; e.stopPropagation(); if (!this.collapsed.delete(x.id)) this.collapsed.add(x.id); this.drawOutline() }
       }, parent && icon('chevron')), h('span', { className: 'file-name' }, x.text || '\u00a0')))
     })
-    this.body.replaceChildren(...rows)
+    const back = this.shown.view !== 'outline'
+    this.fill('outline', rows)
+    if (back) this.body.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
   }
 
   // Search --------------------------------------------------------------------------------------
@@ -233,9 +293,9 @@ export class Sidebar {
     const query = this.search.input.value
     const { results } = this.search
     if (!this.folder || !query) { results.replaceChildren(); return }
-    const id = ++this.drawId
+    const id = ++this.searchId
     const hits = await window.mojian.searchFolder(this.folder, { query, ...this.search.flags })
-    if (id !== this.drawId) return
+    if (id !== this.searchId) return
     const groups = Map.groupBy(hits, (x: SearchHit) => x.path)
     results.replaceChildren(
       h('div', { className: 'search-summary' }, hits.length ? tr(`${groups.size} 个文件中有 ${hits.length} 个结果`, `${hits.length} results in ${groups.size} files`) : tr('无结果', 'No results')),

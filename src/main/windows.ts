@@ -5,7 +5,7 @@ import { readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState } from '../shared/types'
 import { tr } from '../shared/i18n'
-import { readDoc } from './files'
+import { readDoc, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -199,9 +199,11 @@ export function watchFolder(w: Win, path: string | null): void {
   rememberFolder(path)
   let timer: NodeJS.Timeout | undefined
   try {
-    w.folderWatcher = watch(path, { recursive: true }, () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => { if (!w.win.isDestroyed()) w.win.webContents.send('folder-changed') }, 400)
+    w.folderWatcher = watch(path, { recursive: true }, (type, name) => {
+      if (timer) return
+      void (name === null ? Promise.resolve(true) : showsInSidebar(path, name, type === 'rename')).then((yes) => {
+        if (yes) timer ??= setTimeout(() => { timer = undefined; if (!w.win.isDestroyed() && w.folder === path) w.win.webContents.send('folder-changed') }, 400)
+      })
     })
     w.folderWatcher.on('error', () => w.folderWatcher?.close())
   } catch { /* see watchFile */ }

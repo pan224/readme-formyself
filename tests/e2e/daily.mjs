@@ -1,4 +1,6 @@
 /** What people do all day: pasting from other programs, copying to them, selecting with the keyboard. */
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
 const paste = (t, items) => t.page.evaluate((x) => {
@@ -51,6 +53,51 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     await paste(t, { 'text/html': html, 'text/plain': 'x' })
     assert.match(await t.text(), /文 \$x\^2\$ `码`/)
     assert.match(await t.text(), /\n\$\$\ny\n\$\$\n\n完/)
+  },
+  'the sidebar stays usable while a large folder is read': async (t) => {
+    for (let i = 0; i < 60; i++) { mkdirSync(join(t.work, `组${i}`)); writeFileSync(join(t.work, `组${i}/文.md`), `# 文 ${i}`) }
+    // The sidebar notices these new files by itself; only what is read after that counts.
+    await t.page.waitForTimeout(900)
+    // As slow as a folder of thousands of files on a slow disk.
+    await t.app.evaluate(({ ipcMain }) => {
+      const read = ipcMain._invokeHandlers.get('list-files')
+      globalThis.__reads = 0
+      ipcMain.removeHandler('list-files')
+      ipcMain.handle('list-files', async (...a) => { globalThis.__reads++; await new Promise((r) => setTimeout(r, 700)); return read(...a) })
+    })
+    const reads = () => t.app.evaluate(() => globalThis.__reads)
+    const panel = () => t.page.evaluate(() => { const x = document.querySelector('#sidebar-content').firstElementChild; return x.classList.contains('sidebar-empty') ? x.textContent : x.className.split(' ')[0] })
+    const tab = (name) => t.page.evaluate((n) => { [...document.querySelectorAll('.sidebar-tab')].find((x) => x.textContent === n).click() }, name)
+    const { page } = t
+    await t.load('# 甲\n\n## 乙')
+    await page.evaluate(() => { window.__app.patch({ fileView: 'list' }); window.__app.run('outline') })
+    await page.waitForTimeout(150)
+    assert.equal(await panel(), 'outline-item')
+    await tab('文件')
+    await page.waitForTimeout(300)
+    assert.equal(await panel(), '正在读取文件夹…')
+    await tab('大纲')
+    await page.waitForTimeout(900)
+    assert.equal(await panel(), 'outline-item', 'a late file list must not cover the outline')
+    // Read once, the list is there at once.
+    await tab('文件')
+    await page.waitForTimeout(40)
+    assert.equal(await panel(), 'article-group')
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.article').length), 61)
+    await page.evaluate(() => { document.querySelector('#sidebar-content').scrollTop = 900 })
+    await tab('大纲'); await tab('文件')
+    // Rows out of sight have an estimated height, so the place can shift by less than a row.
+    assert.ok(Math.abs(await page.evaluate(() => document.querySelector('#sidebar-content').scrollTop) - 900) < 70)
+    assert.equal(await reads(), 1)
+    // What the sidebar does not show is no reason to read again; a new document is.
+    writeFileSync(join(t.work, '组1/build.log'), 'x'); rmSync(join(t.work, '组1/build.log'))
+    await page.waitForTimeout(700)
+    assert.equal(await reads(), 1)
+    writeFileSync(join(t.work, '组1/新.md'), '# 新')
+    await page.waitForFunction(() => [...document.querySelectorAll('.article-title')].some((x) => x.textContent === '新'), null, { timeout: 5000 })
+    assert.ok(Math.abs(await page.evaluate(() => document.querySelector('#sidebar-content').scrollTop) - 900) < 70)
+    await t.cmd('fileTree')
+    await page.waitForFunction(() => document.querySelectorAll('.file-node').length === 61)
   },
   'Shift and arrows select across code blocks': async (t) => {
     const at = () => t.page.evaluate(() => { const { $anchor, $head } = window.__app.editor.view.state.selection; return `${$anchor.parent.textContent}@${$anchor.parentOffset} ${$head.parent.textContent}@${$head.parentOffset}` })

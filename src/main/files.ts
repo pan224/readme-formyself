@@ -95,9 +95,10 @@ async function* walk(root: string): AsyncGenerator<string> {
   const linked = new Set([await realpath(root).catch(() => root)])
   let count = 0
   while (queue.length) {
-    const dir = queue.shift()!
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-    for (const e of entries) {
+    // Several at a time: a project can hold thousands of folders.
+    const dirs = queue.splice(0, 32)
+    const levels = await Promise.all(dirs.map((dir) => readdir(dir, { withFileTypes: true }).catch(() => [])))
+    for (const [i, dir] of dirs.entries()) for (const e of levels[i]) {
       if (!visible(e)) continue
       const full = join(dir, e.name)
       if (e.isSymbolicLink()) {
@@ -113,6 +114,16 @@ async function* walk(root: string): AsyncGenerator<string> {
   }
 }
 
+/** Whether a change reported by a folder watcher can show in the sidebar. Builds and version control write all the time. */
+export async function showsInSidebar(root: string, name: string, renamed: boolean): Promise<boolean> {
+  if (name.split(sep).some((x) => x.startsWith('.') || SKIP_DIRS.has(x))) return false
+  if (isMarkdown(name)) return true
+  if (!renamed) return false
+  const info = await stat(join(root, name)).catch(() => null)
+  // Of something that is gone only the name tells what it was; folders seldom have an extension.
+  return info ? info.isDirectory() : !extname(name)
+}
+
 async function head(path: string, bytes: number): Promise<string> {
   const f = await open(path)
   try {
@@ -121,16 +132,28 @@ async function head(path: string, bytes: number): Promise<string> {
   } finally { await f.close() }
 }
 
+/** Files read before, so that listing a folder again only opens those that changed. */
+const known = new Map<string, FileSummary & { size: number }>()
+async function summary(path: string): Promise<FileSummary | null> {
+  try {
+    const s = await stat(path)
+    const old = known.get(path)
+    if (old && old.mtime === s.mtimeMs && old.size === s.size) return old
+    const excerpt = (await head(path, 600)).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---/, '').replace(/^#{1,6}\s+|[*_`>~]|!?\[|\]\([^)]*\)?/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const now = { path, name: basename(path), dir: dirname(path), mtime: s.mtimeMs, ctime: s.birthtimeMs, excerpt, size: s.size }
+    if (known.size > 4 * MAX_FILES) known.clear()
+    known.set(path, now)
+    return now
+  } catch { return null /* unreadable file: leave it out */ }
+}
+
 export async function listFiles(root: string): Promise<FileSummary[]> {
-  const out: FileSummary[] = []
-  for await (const path of walk(root)) {
-    try {
-      const [s, text] = await Promise.all([stat(path), head(path, 600)])
-      const excerpt = text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---/, '').replace(/^#{1,6}\s+|[*_`>~]|!?\[|\]\([^)]*\)?/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120)
-      out.push({ path, name: basename(path), dir: dirname(path), mtime: s.mtimeMs, ctime: s.birthtimeMs, excerpt })
-    } catch { /* unreadable file: leave it out */ }
-  }
-  return out
+  const out: (FileSummary | null)[] = []
+  let batch: string[] = []
+  const read = async () => { out.push(...await Promise.all(batch.map(summary))); batch = [] }
+  for await (const path of walk(root)) if (batch.push(path) >= 64) await read()
+  await read()
+  return out.filter((f) => f !== null)
 }
 
 export function searchPattern(o: SearchOptions): RegExp {
