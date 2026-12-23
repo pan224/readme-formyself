@@ -16,11 +16,11 @@ import { basename, dirname, isInside, stem } from './editor/paths'
 import { isSourceBlock, n, schema } from './editor/schema'
 import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
-import { buildForPandoc, buildHtml } from './ui/exporter'
+import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { ImageActions } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
-import { forgetPlaces, keepPlaceOf, placeOf } from './ui/places'
+import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
 import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
@@ -83,6 +83,7 @@ export class App {
       // By way of the main process, which remembers the folder for the next start.
       setFolder: (p) => window.cinnabar.openPath(p, false),
       moved: (from, to) => {
+        movePlaces(from, to)
         const { path } = this.file
         if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
       },
@@ -143,8 +144,7 @@ export class App {
     $('titlebar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
     const size = `${s.fontSize}px`
-    // In a small window a small share would leave too little, so there is a floor.
-    const width = s.textWidth ? `max(${s.textWidth}%, min(100%, 480px))` : ''
+    const width = widthOf(s.textWidth)
     const root = document.documentElement.style
     if (root.fontSize !== size || this.width !== width) {
       this.width = width
@@ -226,7 +226,7 @@ export class App {
       if (document.activeElement === document.body && document.hasFocus() && !document.querySelector('dialog[open], .menu-panel')) this.editor.focus()
     }))
     window.addEventListener('blur', () => { if (this.settings.autoSave && this.file.path && this.dirty) void this.save({ quiet: true }) })
-    $('content').addEventListener('scroll', () => this.placeSoon(), { passive: true })
+    for (const id of ['content', 'source']) $(id).addEventListener('scroll', () => this.placeSoon(), { passive: true })
     window.addEventListener('beforeunload', () => this.keepPlace())
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
     $('source').addEventListener('contextmenu', () => void window.cinnabar.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
@@ -299,7 +299,7 @@ export class App {
     toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
   }
 
-  private keepPlace(): void { if (this.file.path && !this.editor.source) keepPlaceOf(this.file.path, this.editor.place) }
+  private keepPlace(): void { if (this.file.path) keepPlaceOf(this.file.path, this.editor.place) }
   private placeSoon = debounce(() => this.keepPlace(), 400)
   private returnToPlace(): void {
     const place = this.file.path && placeOf(this.file.path)
@@ -328,7 +328,7 @@ export class App {
   }
 
   private setPath(path: string): void {
-    if (this.file.path) this.images.moved(this.file.path, path)
+    if (this.file.path) { this.images.moved(this.file.path, path); movePlaces(this.file.path, path) }
     this.file.path = path
     this.editor.refresh()
     this.syncState()

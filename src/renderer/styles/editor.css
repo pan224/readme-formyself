@@ -27,8 +27,8 @@
 /* Long documents, see editor/offscreen.ts. The block with the caret is left alone: hints and previews stick out of it.
    Headings are too, since themes number them with counters, which do not get out of such a block. Quotes and loose lists
    are not such blocks themselves, because the margins inside them would no longer join with those around them. */
-:is(#write > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences), #write > blockquote > p) { contain-intrinsic-height: auto 4em; overflow-clip-margin: 2000px; }
-.md-long :is(#write > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences), #write > blockquote > p):not(.md-focus, .md-focus-container) { content-visibility: auto; }
+:is(#write > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences), #write > blockquote > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences)) { contain-intrinsic-height: auto 4em; overflow-clip-margin: 2000px; }
+.md-long :is(#write > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences), #write > blockquote > :is(p, .tight, .md-table-fig, .md-math-block, .md-fences)):not(.md-focus, .md-focus-container, .md-focus-container > *) { content-visibility: auto; }
 
 /* The scroll bar is inside the block: the height the browser remembers of a block leaves the block's own bar out. */
 #write .md-table-fig, #write .md-math-block { overflow: visible; }

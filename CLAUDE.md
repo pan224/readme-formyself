@@ -56,6 +56,11 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 - Reading a position or `scrollTop` inside a block out of view lays that block out. Listeners for scrolling and resizing that do so for every block undo the gain; CodeMirror's are held back by `relayScrolling` and `inView` in `nodeviews.ts`.
 - What changes while something is dragged must not be a CSS variable on the root or on `#content`: every element inherits it and is restyled at each step.
 - The theme is loaded before the document (`main.ts`), or everything would be laid out twice.
+- The views of the last `KEPT` long documents stay, as they were drawn, when another file is opened (`Editor.pickView`), so `editor.view` changes with the document: never hold on to it, and listen on `#content` rather than on `view.dom`. A kept view gets a fresh state when its file returns, which draws only what differs; `Editor.refresh` drops them all, because they were drawn with the old settings. Code that runs for a view later must allow for its being out of the window.
+
+### Reading places
+
+`ui/places.ts` keeps where the reader was in each file, in `localStorage`: the block at the upper edge, how much of it is above, the caret, and how that block and the next two begin, by which `blockOf` finds them again when another program has changed the file. It works in source mode as well. `tests/e2e/places.mjs` closes and reopens the app for real.
 
 ### Table columns
 

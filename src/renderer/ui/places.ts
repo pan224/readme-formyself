@@ -24,4 +24,12 @@ export function keepPlaceOf(path: string, place: Place | null): void {
   localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(all.slice(-MAX))))
 }
 
+/** After a file or folder was renamed or moved. */
+export function movePlaces(from: string, to: string): void {
+  const [a, b] = [from.toLowerCase(), to.toLowerCase()]
+  const all = Object.entries(read())
+  if (!all.some(([path]) => path === a || path.startsWith(a + '\\'))) return
+  localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(all.filter(([path]) => path !== b).map(([path, place]) => [path === a || path.startsWith(a + '\\') ? b + path.slice(a.length) : path, place]))))
+}
+
 export const forgetPlaces = (): void => localStorage.removeItem(KEY)

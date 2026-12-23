@@ -1,56 +1,6 @@
 /** Long documents: blocks out of view are not laid out, and nobody should be able to tell. */
 import { assert, suite } from './harness.mjs'
-
-const section = (i) => `## 第 ${i} 节
-
-这一段讲第 ${i} 个量 $x_{${i}} = \\frac{a+${i}}{b}$ 和 $\\sum_{k=1}^{${i}} k^2$，${'文字要长到能折行，这样宽度一变高度也跟着变。'.repeat(1 + (i % 5))}
-
-$$
-E_{${i}} = \\int_0^{${i}} \\frac{\\sin x}{x}\\,dx
-$$
-
-| 名称 | 说明 |
-| --- | --- |
-| 甲${i} | ${'这一格很长，'.repeat(6 + (i % 7))} |
-| 乙 | 短 |
-
-- 紧凑列表 ${i}
-- 第二项
-  - 里面一层
-
-1. 宽松列表
-
-2. 第二项
-
-> 引用 ${i}，后面有列表
->
-> - 一
->
-> - 二
-
-> 只有文字的引用，${'也会折行。'.repeat(20)}
-
-\`\`\`js
-const n${i} = ${i}
-${'// 一行\n'.repeat(i % 6)}\`\`\`
-
-目标${i}号。
-${i % 9 ? '' : `
-| ${Array.from({ length: 40 }, (_, k) => `第${k}列`).join(' | ')} |
-|${' --- |'.repeat(40)}
-| ${Array.from({ length: 40 }, (_, k) => `数值${k}`).join(' | ')} |
-
-$$
-\\begin{matrix} ${Array.from({ length: 60 }, (_, k) => `a_{${k}}`).join(' & ')} \\end{matrix}
-$$
-`}`
-const text = '# 长文档\n\n[TOC]\n\n' + Array.from({ length: 90 }, (_, i) => section(i + 1)).join('\n')
-const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 15_000 })
-const measured = (t) => wait(t, () => window.__app.editor.offscreen.exact)
-/** Distance of the paragraph or heading with this text from the upper edge of the window. */
-const topOf = (t, s) => t.page.evaluate((x) => Math.round([...document.querySelectorAll('#write > :is(p, h2)')].find((e) => e.textContent.trim() === x).getBoundingClientRect().top - document.getElementById('content').getBoundingClientRect().top), s)
-const boxes = (t) => t.page.evaluate(() => { const c = document.getElementById('content'); return [...document.querySelector('#write').children].map((e) => { const r = e.getBoundingClientRect(); return [e.tagName, Math.round(r.top + c.scrollTop), Math.round(r.height)].join(' ') }) })
-const frames = (t) => t.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))))
+import { boxes, frames, measured, text, topOf, wait } from './long-text.mjs'
 
 await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { textWidth: 60 } }, {
   'blocks out of view are skipped, and every height is right once measured': async (t) => {
@@ -134,7 +84,16 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
   },
   'the block with the caret is drawn in full, so that hints can stick out': async (t) => {
     await t.caret('这一段讲第 30 个量', 9)
-    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('.md-focus, .md-focus-container')].map((e) => getComputedStyle(e).contentVisibility)), ['visible'])
+    const shown = () => t.page.evaluate(() => [...document.querySelectorAll('.md-focus, .md-focus-container, .md-focus-container > *')].map((e) => getComputedStyle(e).contentVisibility))
+    assert.deepEqual(await shown(), ['visible'])
+    await t.page.evaluate(() => {
+      const { view } = window.__app.editor
+      const p = document.querySelectorAll('#write > blockquote > .tight p')[40]
+      view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.near(view.state.doc.resolve(view.posAtDOM(p, 0)))))
+    })
+    // The quote, the paragraph in its list, and what else is in the quote.
+    const inQuote = await shown()
+    assert.ok(inQuote.length >= 6 && inQuote.every((x) => x === 'visible'), inQuote.join())
   },
   'reading goes on where it stopped, before anything is measured': async (t) => {
     await measured(t)

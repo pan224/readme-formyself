@@ -72,7 +72,8 @@ class TableTools {
   }
 
   update(): void {
-    const c = this.view.editable ? this.current() : null
+    // A long document that was left stays as it is, but out of the window.
+    const c = this.view.editable && this.view.dom.isConnected ? this.current() : null
     for (const el of [this.bar, this.col, this.row]) el.hidden = !c
     if (!c) { this.closeGrid(); return }
     const base = this.container.getBoundingClientRect()

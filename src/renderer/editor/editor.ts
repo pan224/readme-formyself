@@ -39,7 +39,31 @@ export interface Place {
   /** The top-level block at the upper edge of the window, and how much of it is above the edge. */
   block: number
   above: number
+  /** Where that block starts, and how it and the next ones begin: a file can be changed by others before it is opened again. */
+  from?: number
+  near?: string[]
 }
+const opening = (block: PMNode): string => block.textContent.slice(0, 60)
+
+function placeAt(doc: PMNode, caret: number, block: number, above: number): Place | null {
+  if (!block && !above && caret <= 1) return null
+  return { caret, block, above, from: doc.resolve(0).posAtIndex(block, 0), near: doc.children.slice(block, block + 3).map(opening) }
+}
+
+/** The block a place belongs to now. */
+function blockOf(place: Place, doc: PMNode): number {
+  const { block, near = [] } = place
+  if (near.every((text, k) => block + k < doc.childCount && opening(doc.child(block + k)) === text)) return block
+  const all = doc.children.map(opening)
+  for (const [k, text] of near.entries()) {
+    if (!text) continue
+    for (let d = 0; d < all.length; d++) for (const i of [block + k + d, block + k - d]) if (all[i] === text && i >= k) return i - k
+  }
+  return block
+}
+
+/** Long documents that stay as they are drawn after another file is opened, so that going back to them is quick. */
+const KEPT = 3
 
 export interface EditorHost {
   settings(): Settings
@@ -70,6 +94,11 @@ export class Editor implements LiveContext {
   private sourceDoc: PMNode | null = null
   private sourceTimer = 0
   private offscreen: Offscreen
+  /** The views of long documents that were left, by path; the one left last is at the end. */
+  private kept = new Map<string, EditorView>()
+  private shownPath: string | null = null
+  /** The document being loaded, which the view does not show yet. */
+  private coming: PMNode | null = null
 
   constructor(private content: HTMLElement, private sourceHost: HTMLElement, private host: EditorHost) {
     const mount = document.createElement('div')
@@ -77,42 +106,9 @@ export class Editor implements LiveContext {
     const { doc, origin } = parseMarkdown('')
     this.origin = origin
     this.savedDoc = doc
-    const nodeCtx: NodeViewContext = {
-      settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings
-    }
-    const sourceView = (node: PMNode, view: EditorView, getPos: () => number | undefined, deco: any, inner: any) => new SourceBlockView(node, view, getPos, deco, inner, nodeCtx)
-    this.view = new EditorView({ mount }, {
-      state: this.freshState(doc),
-      attributes: { id: 'write', class: 'md-write', role: 'textbox', 'aria-multiline': 'true' },
-      nodeViews: {
-        fence: sourceView, math_block: sourceView, html_block: sourceView, front_matter: sourceView,
-        toc: () => new TocView(nodeCtx, (id) => this.jumpTo(id))
-      },
-      dispatchTransaction: (tr) => {
-        const before = this.view.state
-        const state = before.apply(tr)
-        this.view.updateState(state)
-        const changed = !state.doc.eq(before.doc)
-        if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
-        if (changed || !state.selection.eq(before.selection)) {
-          if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
-          host.onChange(changed)
-        }
-        const old = this.addresses?.track(before, tr, state)
-        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
-      },
-      handleScrollToSelection: () => (this.offscreen.drawAround(this.view.state.selection.$head.index(0)), this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
-      scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
-      scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
-      handleDrop: (view, e, _slice, moved) => {
-        if (moved) return false
-        const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? view.state.selection.from
-        const files = [...(e.dataTransfer?.files ?? [])]
-        return files.length ? host.dropFiles(files, pos) : host.dropText(e, pos)
-      }
-    })
+    this.view = this.makeView(mount, this.freshState(doc))
     this.offscreen = new Offscreen(content, this.view.dom)
-    this.addresses = new AddressHistory(this.view.dom, (src) => localFile(src, this.paths()))
+    this.addresses = new AddressHistory(content, (src) => localFile(src, this.paths()))
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
       if (e.target !== content && e.target !== this.view.dom) return
@@ -125,6 +121,47 @@ export class Editor implements LiveContext {
       else appendParagraph(state, this.view.dispatch)
       this.view.focus()
     })
+  }
+
+  private makeView(mount: HTMLElement, state: EditorState): EditorView {
+    const { host } = this
+    const nodeCtx: NodeViewContext = {
+      settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings
+    }
+    const sourceView = (node: PMNode, view: EditorView, getPos: () => number | undefined, deco: any, inner: any) => new SourceBlockView(node, view, getPos, deco, inner, nodeCtx)
+    const view: EditorView = new EditorView({ mount }, {
+      state,
+      attributes: { id: 'write', class: 'md-write', role: 'textbox', 'aria-multiline': 'true' },
+      nodeViews: {
+        fence: sourceView, math_block: sourceView, html_block: sourceView, front_matter: sourceView,
+        toc: () => new TocView(nodeCtx, (id) => this.jumpTo(id))
+      },
+      dispatchTransaction: (tr) => {
+        const before = view.state
+        const state = before.apply(tr)
+        view.updateState(state)
+        // Something that was still under way when its document was left.
+        if (view !== this.view) return
+        const changed = !state.doc.eq(before.doc)
+        if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
+        if (changed || !state.selection.eq(before.selection)) {
+          if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
+          host.onChange(changed)
+        }
+        const old = this.addresses?.track(before, tr, state)
+        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
+      },
+      handleScrollToSelection: () => (this.offscreen.drawAround(view.state.selection.$head.index(0)), this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
+      scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
+      scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
+      handleDrop: (view, e, _slice, moved) => {
+        if (moved) return false
+        const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? view.state.selection.from
+        const files = [...(e.dataTransfer?.files ?? [])]
+        return files.length ? host.dropFiles(files, pos) : host.dropText(e, pos)
+      }
+    })
+    return view
   }
 
   // LiveContext
@@ -210,20 +247,42 @@ export class Editor implements LiveContext {
 
   /** Where the reader is, or null at the very start. */
   get place(): Place | null {
+    if (this.source) return this.placeInSource(this.source)
     const caret = this.view.state.selection.from
-    const top = this.atTop()
-    return top || caret > 1 ? { caret, ...(top ?? { block: 0, above: 0 }) } : null
+    const { block, above } = this.atTop() ?? { block: 0, above: 0 }
+    return placeAt(this.view.state.doc, caret, block, above)
+  }
+  private placeInSource(cm: CM): Place | null {
+    const { doc, origin } = parseMarkdown(cm.state.doc.toString())
+    /** The block an offset is in, where that begins in the document, and how far into its text the offset is. */
+    const find = (offset: number) => {
+      let at = 0
+      let pos = 0
+      for (const [i, { node, src, sep }] of origin.blocks.entries()) {
+        at += sep.length
+        if (offset < at + src.length || i === origin.blocks.length - 1) return { i, pos, node, src, inside: Math.max(0, Math.min(offset - at, src.length)) }
+        at += src.length
+        pos += node.nodeSize
+      }
+      return null
+    }
+    const edge = this.sourceHost.getBoundingClientRect().top - cm.documentTop
+    const top = edge > 0 ? find(cm.lineBlockAtHeight(edge).from) : null
+    const head = find(cm.state.selection.main.head)
+    return placeAt(doc, head ? head.pos + posInBlock(head.node, head.src, head.inside) : 0, top?.i ?? 0, top ? top.inside / (top.src.length || 1) : 0)
   }
   set place(p: Place) {
     const { state } = this.view
-    this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(p.caret, state.doc.content.size)))))
-    this.offscreen.drawAround(p.block)
-    if (p.block || p.above) this.bringToTop(p)
+    const block = blockOf(p, state.doc)
+    const moved = p.from === undefined || block >= state.doc.childCount ? 0 : state.doc.resolve(0).posAtIndex(block, 0) - p.from
+    this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.max(0, Math.min(p.caret + moved, state.doc.content.size))))))
+    this.offscreen.drawAround(block)
+    if (block || p.above) this.bringToTop({ block, above: p.above })
   }
 
   /** Reads one top-level scalar from the YAML front matter. */
   frontMatter(key: string): string | null {
-    const first = this.view?.state.doc.firstChild
+    const first = (this.coming ?? this.view?.state.doc)?.firstChild
     if (first?.type !== n.front_matter) return null
     const m = new RegExp(`^${key}:[ \\t]*(.+?)[ \\t]*$`, 'm').exec(first.textContent)
     return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null
@@ -274,13 +333,42 @@ export class Editor implements LiveContext {
     this.origin = origin
     this.savedDoc = doc
     this.savedText = text.replace(/\r\n?/g, '\n')
+    this.coming = doc
     const state = this.freshState(doc)
+    this.pickView(state)
     this.offscreen.show(doc)
     this.view.updateState(state)
+    this.coming = null
     if (caret) this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(caret, doc.content.size)))))
     this.updateHeadings()
     this.content.scrollTop = 0
     this.host.onChange(true)
+  }
+
+  /** Puts the view in place that needs the least redrawing for `state`: updating it draws only what differs. */
+  private pickView(state: EditorState): void {
+    const path = this.host.docPath()?.toLowerCase() ?? null
+    const left = this.shownPath
+    if (path === left) return
+    this.shownPath = path
+    const next = path === null ? undefined : this.kept.get(path)
+    if (path !== null) this.kept.delete(path)
+    const keep = left !== null && this.offscreen.isLong
+    if (!next && !keep) return
+    const old = this.view
+    this.view = next ?? this.makeView(document.createElement('div'), state)
+    const { dom } = this.view
+    // Width and spelling are set on the element itself.
+    dom.style.cssText = old.dom.style.cssText
+    dom.spellcheck = old.dom.spellcheck
+    if (old.dom.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
+    old.dom.replaceWith(dom)
+    this.offscreen.use(dom)
+    if (!keep) { old.destroy(); return }
+    // Lets its tools notice that it is out of the window.
+    old.updateState(old.state)
+    this.kept.set(left!, old)
+    for (const [oldest, view] of this.kept) { if (this.kept.size <= KEPT) break; this.kept.delete(oldest); view.destroy() }
   }
 
   /** Applies new text as one undoable edit, touching only the blocks that differ. */
@@ -455,6 +543,10 @@ export class Editor implements LiveContext {
 
   /** Re-reads settings, theme and paths everywhere they affect rendering. */
   refresh(): void {
+    this.shownPath = this.host.docPath()?.toLowerCase() ?? null
+    // They were drawn with the settings of before.
+    for (const view of this.kept.values()) view.destroy()
+    this.kept.clear()
     refreshLive(this.view)
     refreshSourceBlocks()
     this.offscreen.measureSoon()

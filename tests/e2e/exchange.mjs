@@ -106,6 +106,37 @@ await suite('exchange', {
     const html = readFileSync(await exportTo(t, 'html', '别处/out.html'), 'utf8')
     assert.match(html, /<img src="\.\.\/pic%201\.png"/)
   },
+  'a page is as wide as the text in the window': async (t) => {
+    const shares = {}
+    for (const width of [0, 50, 90]) {
+      await t.cmd('textWidth', width)
+      await wait(t, (w) => window.__app.settings.textWidth === w, width)
+      const file = await exportTo(t, 'html', `w${width}.html`)
+      const seen = await t.app.evaluate(async ({ BrowserWindow }, path) => {
+        const w = new BrowserWindow({ show: false, width: 1600, height: 800, useContentSize: true })
+        await w.loadFile(path)
+        const is = () => w.webContents.executeJavaScript('[document.querySelector("#write").offsetWidth, document.documentElement.clientWidth]')
+        const wide = await is()
+        w.setContentSize(600, 800)
+        await new Promise((r) => setTimeout(r, 200))
+        const narrow = await is()
+        w.destroy()
+        return { wide, narrow }
+      }, file)
+      shares[width] = seen.wide[0] / seen.wide[1]
+      assert.ok(seen.narrow[0] >= Math.min(480, seen.narrow[1]) - 1 && seen.narrow[0] <= seen.narrow[1], `narrow window at ${width}: ${seen.narrow}`)
+    }
+    assert.ok(Math.abs(shares[50] - 0.5) < 0.01 && Math.abs(shares[90] - 0.9) < 0.01, JSON.stringify(shares))
+    // 0 leaves it to the theme, and so does everything that is not a page.
+    assert.ok(Math.abs(shares[0] - 0.5) > 0.02, JSON.stringify(shares))
+    await t.cmd('textWidth', 50)
+    for (const format of ['html-plain', 'pdf', 'image']) {
+      const page = await t.page.evaluate((f) => window.__app.exportHtml(f), format)
+      assert.ok(page.includes('</html>') && !page.includes('max(50%'), format)
+    }
+    assert.ok((await t.page.evaluate(() => window.__app.exportHtml('html'))).includes('max(50%'))
+    await t.cmd('textWidth', 0)
+  },
   'theme files come along': async (t) => {
     mkdirSync(join(t.profile, 'themes/mine'))
     copyFileSync(join(t.work, 'pic 1.png'), join(t.profile, 'themes/mine/bg.png'))

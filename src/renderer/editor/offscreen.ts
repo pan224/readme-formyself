@@ -25,16 +25,28 @@ export class Offscreen {
   private timer = 0
   private run = 0
   private width = 0
+  /** What rounding has kept from the scroll position so far. */
+  private rounded = 0
+  private resized: ResizeObserver
 
   constructor(private container: HTMLElement, private dom: HTMLElement) {
     this.drawn.style.setProperty('content-visibility', 'visible', 'important')
-    new ResizeObserver(() => {
-      const width = dom.offsetWidth
+    this.resized = new ResizeObserver(() => {
+      const width = this.dom.offsetWidth
       if (width && width !== this.width) this.measureSoon()
       this.width = width || this.width
-    }).observe(dom)
+    })
+    this.resized.observe(dom)
     container.addEventListener('load', () => this.measureSoon(), true)
     document.fonts.addEventListener('loadingdone', () => this.measureSoon())
+  }
+
+  get isLong(): boolean { return this.long }
+  /** The document is now in another element. */
+  use(dom: HTMLElement): void {
+    this.resized.disconnect()
+    this.dom = dom
+    this.resized.observe(dom)
   }
 
   /** To be called before `doc` is shown, so that it is not laid out as a whole first. */
@@ -61,13 +73,17 @@ export class Offscreen {
     const top = this.container.scrollTop > 0 ? [...this.dom.children].find((el) => el.getBoundingClientRect().bottom > edge) : undefined
     const before = top?.getBoundingClientRect().top ?? 0
     change()
-    if (top) this.container.scrollTop += top.getBoundingClientRect().top - before
-    else void this.dom.offsetHeight
+    if (!top) { void this.dom.offsetHeight; return }
+    // The browser rounds scroll positions; over many steps that would add up to some pixels.
+    const want = this.container.scrollTop + top.getBoundingClientRect().top - before + this.rounded
+    this.container.scrollTop = want
+    const rest = want - this.container.scrollTop
+    this.rounded = Math.abs(rest) < 1 ? rest : 0
   }
 
   private draw(from: number, to: number): void {
     const range = `:nth-child(n+${Math.max(0, from) + 1}):nth-child(-n+${Math.max(0, to)})`
-    this.drawn.selectorText = `#write > ${range}, #write > blockquote${range} > p`
+    this.drawn.selectorText = `#write > ${range}, #write > blockquote${range} > *`
   }
 
   /** To be called when something has changed the heights; changes of width, pictures and fonts are noticed here. */
@@ -75,7 +91,7 @@ export class Offscreen {
     clearTimeout(this.timer)
     this.run++
     this.exact = !this.long
-    if (this.long) this.timer = window.setTimeout(() => { this.next = 0; this.measure(this.run) }, 250)
+    if (this.long) this.timer = window.setTimeout(() => { this.next = 0; this.batch = 40; this.measure(this.run) }, 250)
   }
   private measure(run: number): void {
     if (run !== this.run) return

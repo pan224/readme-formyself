@@ -78,6 +78,9 @@ export async function buildForPandoc(editor: Editor): Promise<{ html: string; to
   return { html: page.body.innerHTML, toc: doc.children.some((c) => c.type === n.toc) }
 }
 
+/** The user's own width of the text as CSS. In a small window a small share would leave too little, so there is a floor. */
+export const widthOf = (percent: number): string => (percent ? `max(${percent}%, min(100%, 480px))` : '')
+
 export async function buildHtml(editor: Editor, settings: Settings, title: string, format: ExportFormat, themeId: string, dark: boolean): Promise<string> {
   const plain = format === 'html-plain'
   // Files on disk keep the author's image paths; in-app rendering needs loadable URLs.
@@ -89,13 +92,15 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   if (plain) return `<!DOCTYPE html>\n<html>\n<head>\n${head}\n</head>\n<body>\n${body}</body>\n</html>\n`
   const theme = await themeStyles(themeId, !local)
   const css = [theme.imports, contentCss, exportCss, theme.css, body.includes('class="katex') ? await mathCss() : ''].join('\n').replace(/<\/style/gi, '')
+  // As in the editor (editor.css). Paper and pictures have a width of their own.
+  const width = format === 'html' && settings.textWidth ? `\n@media screen{#write{box-sizing:border-box;max-width:${widthOf(settings.textWidth)} !important;padding-inline:28px !important}}` : ''
   const csp = local ? '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'; object-src \'none\'">\n' : ''
   return `<!DOCTYPE html>
 <html lang="${tr('zh-CN', 'en')}"${dark ? ' class="dark-paper"' : ''}>
 <head>
 ${head}
 ${csp}<style>${css}
-:root{font-size:${settings.fontSize}px}</style>
+:root{font-size:${settings.fontSize}px}${width}</style>
 </head>
 <body class="typora-export${local ? ' typora-export-' + format : ''}">
 <div class="typora-export-content">

@@ -17,7 +17,7 @@ export function renderMath(tex: string, display: boolean): string {
     } catch (e) {
       html = `<span class="md-math-error">${escapeHtml(tex)}<br>${escapeHtml((e as Error).message.replace(/^KaTeX parse error: /, ''))}</span>`
     }
-    if (mathCache.size > 2000) mathCache.clear()
+    if (mathCache.size > 5000) mathCache.clear()
     mathCache.set(key, html)
   }
   return html

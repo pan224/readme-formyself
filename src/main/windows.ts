@@ -119,6 +119,8 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
     }
     saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } })
     if (w.path) rememberClosed(w.path)
+    // Reading places: the browser writes them out only now and then.
+    win.webContents.session.flushStorageData()
   })
   win.on('closed', () => {
     w.fileWatcher?.close()
