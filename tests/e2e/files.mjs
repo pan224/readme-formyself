@@ -68,6 +68,12 @@ await suite('files', {
     await t.type('needle')
     await t.page.waitForSelector('.search-hit')
     await t.shot('search')
+    // Results that come late must not fill a field that has been emptied, or stand under another word.
+    await t.press('Control+a')
+    await t.press('Delete')
+    await wait(t, () => !document.querySelector('.search-hit'))
+    await t.type('needle')
+    await t.page.waitForSelector('.search-hit')
     await t.page.locator('.search-hit').first().click()
     await wait(t, () => window.__app.name === 'c.md')
   },

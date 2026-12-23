@@ -34,7 +34,8 @@ export class MenuBar {
   }
 
   setTitle(name: string, dirty: boolean): void {
-    this.title.textContent = name
+    // Even the same text would make the browser draw a frame, and this comes after every key.
+    if (this.title.textContent !== name) this.title.textContent = name
     this.title.classList.toggle('dirty', dirty)
   }
 

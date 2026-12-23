@@ -17,17 +17,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props | 
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
 
-/** A style rule for script to change, for elements whose attributes are not ours to set, such as the blocks of the document. */
-export function ownRule(selector: string): CSSStyleRule {
-  const sheet = new CSSStyleSheet()
-  sheet.insertRule(`${selector} {}`)
-  document.adoptedStyleSheets.push(sheet)
-  return sheet.cssRules[0] as CSSStyleRule
-}
-
 /** Puts the stylesheet of a theme into the page. `loaded` tells whether it arrived; if not, the element is gone again. */
-export function themeLink(id: string): { link: HTMLLinkElement; loaded: Promise<boolean> } {
-  const link = h('link', { id: 'theme', data: { id }, rel: 'stylesheet', href: `cinnabar://theme/${encodeURIComponent(id)}.css?v=${Date.now()}` })
+export function themeLink(id: string, media = 'all'): { link: HTMLLinkElement; loaded: Promise<boolean> } {
+  const link = h('link', { id: 'theme', data: { id }, rel: 'stylesheet', media, href: `cinnabar://theme/${encodeURIComponent(id)}.css?v=${Date.now()}` })
   const loaded = new Promise<boolean>((done) => {
     link.onload = () => done(true)
     link.onerror = () => { link.remove(); done(false) }
@@ -36,10 +28,17 @@ export function themeLink(id: string): { link: HTMLLinkElement; loaded: Promise<
   return { link, loaded }
 }
 
-export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): ((...a: A) => void) & { cancel(): void } {
+/** Runs `fn` when no call has come for `ms`, and at the latest `most` after the first one. */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number, most = Infinity): ((...a: A) => void) & { cancel(): void } {
   let t = 0
-  const run = (...a: A) => { clearTimeout(t); t = window.setTimeout(() => fn(...a), ms) }
-  run.cancel = () => clearTimeout(t)
+  let first = 0
+  const run = (...a: A) => {
+    clearTimeout(t)
+    const now = performance.now()
+    first ||= now
+    t = window.setTimeout(() => { first = 0; fn(...a) }, Math.min(ms, Math.max(0, first + most - now)))
+  }
+  run.cancel = () => { clearTimeout(t); first = 0 }
   return run
 }
 

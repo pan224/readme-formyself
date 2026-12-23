@@ -4,7 +4,7 @@ import iconv from 'iconv-lite'
 import { constants, type Dirent } from 'node:fs'
 import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, sep } from 'node:path'
-import type { DocFile, FileEntry, FileSummary, LineEnding, SearchHit, SearchOptions } from '../shared/types'
+import type { DocFile, FileEntry, FileSummary, LineEnding, SearchHit, SearchOptions, SearchResult } from '../shared/types'
 import { tr } from '../shared/i18n'
 import { settings } from './store'
 
@@ -176,27 +176,56 @@ export function searchPattern(o: SearchOptions): RegExp {
   return new RegExp(source, o.caseSensitive ? 'gu' : 'giu')
 }
 
-export async function searchFolder(root: string, o: SearchOptions): Promise<SearchHit[]> {
-  if (!o.query) return []
+/** Most files a search reads, and most places it shows. */
+const MAX_SEARCHED = 50_000
+const MAX_HITS = 2000
+
+/** `stop` is for a search nobody waits for any more, because the next letter has been typed. */
+export async function searchFolder(root: string, o: SearchOptions, stop?: AbortSignal, most = MAX_SEARCHED): Promise<SearchResult> {
+  const none = { hits: [], searched: 0, more: false }
+  if (!o.query) return none
   let re: RegExp
-  try { re = searchPattern(o) } catch { return [] }
-  const hits: SearchHit[] = []
-  for await (const path of walk(root)) {
+  try { re = searchPattern(o) } catch { return none }
+  // Most files hold nothing, which is quicker to see in the whole text. An expression of the user's may count on the ends of lines.
+  const anywhere = o.regexp ? null : new RegExp(re.source, re.flags.replace('g', ''))
+  const look = async (path: string): Promise<SearchHit[]> => {
+    const hits: SearchHit[] = []
     const info = await stat(path).catch(() => null)
-    if (!info || info.size > 5_000_000) continue
+    if (!info || info.size > 5_000_000 || stop?.aborted) return hits
     const buf = await readFile(path).catch(() => null)
-    if (!buf) continue
-    const lines = decode(buf).content.split(/\r?\n/)
+    if (!buf || stop?.aborted) return hits
+    const { content } = decode(buf)
+    if (anywhere && !anywhere.test(content)) return hits
+    const lines = content.split(/\r?\n/)
     for (let i = 0; i < lines.length; i++) {
       for (const m of lines[i].matchAll(re)) {
         if (!m[0]) break
         const from = Math.max(0, m.index - 40)
         hits.push({ path, line: i, text: lines[i].slice(from, m.index + m[0].length + 120), start: m.index - from, end: m.index - from + m[0].length })
-        if (hits.length >= 2000) return hits
+        if (hits.length > MAX_HITS) return hits
       }
     }
+    return hits
   }
-  return hits
+  const hits: SearchHit[] = []
+  let searched = 0
+  let batch: string[] = []
+  const read = async () => {
+    const files = batch
+    batch = []
+    for (const found of await Promise.all(files.map(look))) hits.push(...found)
+    searched += files.length
+  }
+  // One more than is read, to know whether there are more.
+  for await (const path of walk(root, isMarkdown, most + 1)) {
+    if (searched + batch.length === most) { await read(); return { hits: hits.slice(0, MAX_HITS), searched, more: true } }
+    if (batch.push(path) < 32) continue
+    await read()
+    if (stop?.aborted) return none
+    if (hits.length > MAX_HITS) break
+  }
+  await read()
+  return { hits: hits.slice(0, MAX_HITS), searched, more: hits.length > MAX_HITS }
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)

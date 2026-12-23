@@ -231,11 +231,12 @@ export class App {
       if (!this.themeReady && old.at(-1)!.sheet) this.themeShown()
       return
     }
-    const { link, loaded } = themeLink(id)
+    // Not in force before the old one goes: with each change of style sheets everything is styled again.
+    const { link, loaded } = themeLink(id, 'not all')
     void loaded.then((ok) => {
       if (!ok) { if (id !== 'github') this.loadTheme('github'); return }
       if (!link.isConnected) return
-      this.editor.keepPlace(() => { for (const x of old) x.remove() })
+      this.editor.keepPlace(() => { link.media = 'all'; for (const x of old) x.remove() })
       this.themeShown()
     })
   }
@@ -345,7 +346,8 @@ export class App {
   private draftSoon = debounce(() => {
     if (this.dirty) window.cinnabar.saveDraft({ id: this.draftId, path: this.file.path, content: this.editor.getText(), time: Date.now() })
     else window.cinnabar.removeDraft(this.draftId)
-  }, 2000)
+    // Somebody who writes without a pause must not lose all of it.
+  }, 2000, 20_000)
 
   private dropDraft(): void {
     this.draftSoon.cancel()

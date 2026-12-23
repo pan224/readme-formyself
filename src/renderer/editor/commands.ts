@@ -36,11 +36,13 @@ export function inlineContext(state: EditorState, ctx: LiveContext) {
   return { node: $from.parent, text: $from.parent.textContent, start, from: $from.parentOffset, to: $to.parentOffset, tree: treeAt(state, $from.parent, ctx) }
 }
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+// Made when first needed: it takes the browser some milliseconds, which would come on top of every start.
+let words: Intl.Segmenter | undefined
+const segmenter = () => (words ??= new Intl.Segmenter(undefined, { granularity: 'word' }))
 export function wordAt(text: string, pos: number): { from: number; to: number } | null {
-  for (const s of segmenter.segment(text)) {
+  for (const s of segmenter().segment(text)) {
     const end = s.index + s.segment.length
-    if (s.isWordLike && s.index <= pos && pos <= end && !(pos === end && end < text.length && segmenter.segment(text).containing(end)?.isWordLike)) return { from: s.index, to: end }
+    if (s.isWordLike && s.index <= pos && pos <= end && !(pos === end && end < text.length && segmenter().segment(text).containing(end)?.isWordLike)) return { from: s.index, to: end }
   }
   return null
 }

@@ -295,13 +295,16 @@ export class Sidebar {
   private async runSearch(): Promise<void> {
     const query = this.search.input.value
     const { results } = this.search
-    if (!this.folder || !query) { results.replaceChildren(); return }
     const id = ++this.searchId
-    const hits = await window.cinnabar.searchFolder(this.folder, { query, ...this.search.flags })
-    if (id !== this.searchId) return
+    if (!this.folder || !query) results.replaceChildren()
+    if (!this.folder) return
+    // Nothing to look for ends the search that is going on.
+    const { hits, searched, more } = await window.cinnabar.searchFolder(this.folder, { query, ...this.search.flags })
+    if (id !== this.searchId || !query) return
     const groups = Map.groupBy(hits, (x: SearchHit) => x.path)
     results.replaceChildren(
       h('div', { className: 'search-summary' }, hits.length ? tr(`${groups.size} 个文件中有 ${hits.length} 个结果`, `${hits.length} results in ${groups.size} files`) : tr('无结果', 'No results')),
+      ...(more ? [h('div', { className: 'search-summary' }, tr(`这里不是全部：搜索了 ${searched} 个文件后就停了。`, `This is not all: the search stopped after ${searched} files.`))] : []),
       ...[...groups].map(([path, list]) => h('details', { open: true },
         h('summary', { title: path }, basename(path), h('span', { className: 'search-num' }, String(list.length))),
         ...list.map((x) => h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(path, { line: x.line, newWindow: e.ctrlKey }) },

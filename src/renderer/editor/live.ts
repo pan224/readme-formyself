@@ -7,8 +7,10 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { Mapping, StepMap } from 'prosemirror-transform'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
+import { eachBlock } from './block-decorations'
 import { columnStyles } from './columns'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
+import { later } from './later'
 import { hasInline, isSourceBlock, n } from './schema'
 import { parseLinkDef } from './parse'
 import { renderMath, safeStyle } from './render'
@@ -32,16 +34,26 @@ export const liveKey = new PluginKey<LiveState>('live-preview')
 
 const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
 
+/**
+ * Following a change costs time for every block of the document, so with many of them, as after formatting all
+ * of the text, decorating everything anew is much quicker. The parse trees of what stayed the same are kept.
+ */
+const MANY = 60
+
 export function inlineOptions(state: EditorState, ctx: LiveContext): InlineOptions {
   return { ...ctx.inline(), refs: liveKey.getState(state)?.refs ?? new Map() }
 }
 
 /** Parse tree of one textblock, cached on the (immutable) node. */
 export function inlineTree(node: PMNode, opts: InlineOptions, refsKey = ''): InlineNode[] {
-  const key = `${+opts.math}${+opts.sub}${+opts.sup}${+opts.highlight}${refsKey}`
   const hit = cache.get(node)
-  if (hit?.key === key) return hit.nodes
-  const nodes = parseInline(node.textContent, opts)
+  const flags = `${+opts.math}${+opts.sub}${+opts.sup}${+opts.highlight}`
+  // Without a bracket no reference can be meant, whatever is defined.
+  const plain = flags + '-'
+  if (hit && (hit.key === plain || hit.key === flags + refsKey)) return hit.nodes
+  const text = node.textContent
+  const key = text.includes('[') ? flags + refsKey : plain
+  const nodes = parseInline(text, opts)
   cache.set(node, { nodes, key })
   return nodes
 }
@@ -150,6 +162,15 @@ function mathPopup(html: string) {
   }
 }
 
+function inlineMath(tex: string, display: boolean) {
+  const make = widget('md-inline-math', '', true)
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const el = make(view, getPos)
+    later(el, () => { el.innerHTML = renderMath(tex, display) })
+    return el
+  }
+}
+
 function widget(cls: string, html: string, text: boolean) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const el = document.createElement('span')
@@ -203,7 +224,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             out.push(Decoration.widget(start + x.from, mathPopup(renderMath(tex, !!x.display)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
           } else {
             inline(x.from, x.to, { class: 'md-hide' })
-            wid(x.to, `m:${x.display}:${tex}`, widget('md-inline-math', renderMath(tex, !!x.display), false))
+            wid(x.to, `m:${x.display}:${tex}`, inlineMath(tex, !!x.display))
           }
           break
         }
@@ -284,26 +305,46 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     return decorate(node, pos + 1, sel, inlineTree(node, { ...ctx.inline(), refs }, refsKey), ctx)
   }
 
-  const full = (state: EditorState): LiveState => {
-    const { refs, key } = collectRefs(state.doc)
+  /** Decorations of the top-level blocks the caret is not in, as `full` made them. */
+  let made = new WeakMap<PMNode, { set: DecorationSet; refsKey: string }>()
+
+  /** `anew`: paths or settings have changed too, which the blocks do not show. */
+  const full = (state: EditorState, prev?: LiveState, anew = false): LiveState => {
+    if (anew) made = new WeakMap()
+    const { refs: found, key } = collectRefs(state.doc)
+    // What was worked out with them is remembered together with them.
+    const refs = prev?.refsKey === key ? prev.refs : found
     const active = activeBlock(state)
-    const all: Decoration[] = []
-    state.doc.descendants((node, pos) => {
-      if (hasInline(node)) all.push(...forBlock(node, pos, state, active, refs, key))
-      return !node.isTextblock
+    const deco = eachBlock(state.doc, (block, offset) => {
+      const inside = active >= offset && active < offset + block.nodeSize
+      const hit = inside ? undefined : made.get(block)
+      if (hit?.refsKey === key) return hit.set
+      const all: Decoration[] = []
+      const add = (node: PMNode, pos: number) => {
+        // Counted from the inside of the top-level block.
+        const start = pos - offset
+        const sel = pos === active ? { from: state.selection.from - pos - 1, to: state.selection.to - pos - 1 } : null
+        all.push(...decorate(node, start, sel, inlineTree(node, { ...ctx.inline(), refs }, key), ctx))
+      }
+      if (hasInline(block)) add(block, offset)
+      else block.descendants((node, pos) => { if (hasInline(node)) add(node, offset + 1 + pos); return !node.isTextblock })
+      const set = DecorationSet.create(block, all)
+      if (!inside) made.set(block, { set, refsKey: key })
+      return set
     })
-    return { deco: DecorationSet.create(state.doc, all), refs, refsKey: key, active }
+    return { deco, refs, refsKey: key, active }
   }
 
   const apply = (tr: Transaction, prev: LiveState, _old: EditorState, state: EditorState): LiveState => {
     const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
-    if (meta === 'all') return full(state)
+    if (meta === 'all') return full(state, prev, true)
+    if (tr.steps.length > MANY && !frozen) return full(state, prev)
     if (!tr.docChanged && !tr.selectionSet && !meta) return prev
 
     let { deco, refs, refsKey } = prev
     if (tr.docChanged) {
       const next = collectRefs(state.doc)
-      if (next.key !== refsKey) return full(state)
+      if (next.key !== refsKey) return full(state, prev)
       deco = deco.map(tr.mapping, tr.doc)
     }
     const oldActive = prev.active < 0 ? -1 : tr.mapping.map(prev.active)
@@ -321,6 +362,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
         state.doc.nodesBetween(a, b, (node, pos) => { if (hasInline(node)) dirty.add(pos); return !node.isTextblock })
       })
     })
+    if (dirty.size > MANY) return full(state, prev)
     const active = activeBlock(state)
     if (oldActive >= 0) dirty.add(oldActive)
     if (active >= 0) dirty.add(active)
@@ -419,7 +461,7 @@ export function tableColumns(ctx: LiveContext): Plugin<DecorationSet> {
       init: (_c, state) => full(state),
       apply(tr, prev, _old, state) {
         const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
-        if (meta === 'all') return full(state)
+        if (meta === 'all' || tr.steps.length > MANY && tr.getMeta('composition') === undefined) return full(state)
         if (!tr.docChanged && !meta) return prev
         let deco = tr.docChanged ? prev.map(tr.mapping, tr.doc) : prev
         // While an input method is composing the page is left alone; the live preview says when it is done.

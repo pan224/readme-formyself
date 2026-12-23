@@ -11,6 +11,7 @@ import type { Decoration, DecorationSource, EditorView, NodeView } from 'prosemi
 import { cmHighlighter, langOf, languageNames, loadLanguage } from './highlight'
 import type { Heading } from './headings'
 import { tocHtml } from './html'
+import { later } from './later'
 import { n, schema } from './schema'
 import { DIAGRAMS, mathPlaceholder, renderDiagram, renderHtmlBlock, renderMath } from './render'
 import type { PathContext } from './paths'
@@ -316,7 +317,7 @@ export class SourceBlockView implements NodeView {
   private draw(delay: number): void {
     clearTimeout(this.timer)
     this.dom.classList.toggle('md-has-preview', this.hasPreview)
-    if (!this.hasPreview) { this.preview!.replaceChildren(); void this.cm; return }
+    if (!this.hasPreview) { this.preview!.replaceChildren(); later(this.host, () => void this.cm); return }
     const id = ++this.renderId
     const run = async () => {
       const text = this.node.textContent
@@ -344,6 +345,8 @@ export class SourceBlockView implements NodeView {
       }
     }
     if (delay) this.timer = window.setTimeout(run, delay)
+    // Diagrams take their time, so they start at once.
+    else if (this.node.type === n.math_block) later(this.preview!, () => void run())
     else void run()
   }
 

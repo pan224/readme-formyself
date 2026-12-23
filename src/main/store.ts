@@ -90,19 +90,33 @@ export function patchSettings(patch: Partial<Settings>): Settings {
   return settings
 }
 
+let stateTimer: NodeJS.Timeout | undefined
+let written = ''
 export function saveState(patch: Partial<AppState> = {}): void {
+  clearTimeout(stateTimer)
+  stateTimer = undefined
   Object.assign(state, patch)
-  replaceFile(userDir('state.json'), JSON.stringify(state, null, 2))
+  const text = JSON.stringify(state, null, 2)
+  // Every save of a document comes by here, mostly with nothing new.
+  if (text === written) return
+  replaceFile(userDir('state.json'), text)
+  written = text
 }
+/** For what is noted on the way to showing something: waiting for the disk would hold that up. */
+function saveStateSoon(patch: Partial<AppState>): void {
+  Object.assign(state, patch)
+  stateTimer ??= setTimeout(saveState, 1000)
+}
+export const flushState = (): void => { if (stateTimer) saveState() }
 
 const bump = (list: string[], item: string, max = 20) => [item, ...list.filter((x) => x.toLowerCase() !== item.toLowerCase())].slice(0, max)
 
 export function rememberFile(path: string): void {
-  saveState({ recentFiles: bump(state.recentFiles, path), lastFile: path })
+  saveStateSoon({ recentFiles: bump(state.recentFiles, path), lastFile: path })
   if (!process.env.CINNABAR_E2E) app.addRecentDocument(path)
 }
 export function rememberFolder(path: string): void {
-  saveState({ recentFolders: bump(state.recentFolders, path, 10), lastFolder: path })
+  saveStateSoon({ recentFolders: bump(state.recentFolders, path, 10), lastFolder: path })
 }
 export function rememberClosed(path: string): void {
   saveState({ closedFiles: bump(state.closedFiles, path) })

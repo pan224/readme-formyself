@@ -13,7 +13,7 @@ import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_E
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { changeUpdateSource, checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
-import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
+import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, draftsDone, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
   detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, tell, unifiedFrame, watchFolder, windowFor, winOf, type Win
@@ -23,6 +23,8 @@ import {
 if (process.env.CINNABAR_USER_DATA) app.setPath('userData', process.env.CINNABAR_USER_DATA)
 
 registerScheme()
+// Or Electron makes one of its own, whose shortcuts would count until ours is there.
+Menu.setApplicationMenu(null)
 let prefs: BrowserWindow | null = null
 let menuTimer: NodeJS.Timeout | undefined
 const refreshMenu = () => {
@@ -283,7 +285,11 @@ function registerIpc(): void {
 
   handle('read-folder', (_w, path: string) => readFolder(path).catch(() => []))
   handle('list-files', (_w, path: string) => listFiles(path))
-  handle('search-folder', (_w, path: string, o: SearchOptions) => searchFolder(path, o))
+  handle('search-folder', (w, path: string, o: SearchOptions) => {
+    w.search?.abort()
+    w.search = new AbortController()
+    return searchFolder(path, o, w.search.signal)
+  })
   handle('choose-folder', async () => (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null)
   on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })
   handle('file-op', async (w, op: string, path: string, arg?: string) => {
@@ -393,6 +399,7 @@ else {
     for (const p of paths) void openPath(p)
   })
   app.on('window-all-closed', () => app.quit())
+  app.on('quit', flushState)
   void app.whenReady().then(async () => {
     loadStore()
     handleScheme(reachable)
@@ -401,7 +408,8 @@ else {
     session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
     setFocusHook(refreshMenu)
     nativeTheme.on('updated', () => { if (settings.colorMode === 'system') { broadcastSettings(); refreshMenu() } })
-    await buildMenu(dispatch)
+    // A native menu bar takes room in the window; the page asks for its own when it needs one.
+    if (settings.windowStyle === 'classic') await buildMenu(dispatch)
     await launch(process.argv)
     watchForUpdates()
   })

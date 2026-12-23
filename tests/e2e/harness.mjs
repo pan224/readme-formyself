@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,6 +10,9 @@ export const output = join(import.meta.dirname, 'output')
 mkdirSync(output, { recursive: true })
 /** Set CINNABAR_EXE to test a packaged build instead of `out/`. */
 const packaged = process.env.CINNABAR_EXE
+
+/** Playwright's process is only the first of several, and an app that hangs does not take the others along. */
+const endTree = (child) => spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
 
 /** Starts the built app with a throwaway profile and working folder, or with those of an earlier start (`reuse`). */
 export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse } = {}) {
@@ -33,7 +37,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   })
   const child = app.process()
   // A step can wait for ever, for example on an app that has gone. Ends below the limit in run.mjs, and takes the app along.
-  const watchdog = setTimeout(() => { console.log('  FAIL  the suite did not end in time'); child.kill(); process.exit(1) }, 85_000).unref()
+  const watchdog = setTimeout(() => { console.log('  FAIL  the suite did not end in time'); endTree(child); process.exit(1) }, 85_000).unref()
   const errors = []
   const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
   app.on('window', watch)

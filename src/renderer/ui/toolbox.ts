@@ -208,19 +208,22 @@ export class Toolbox {
     if (mixed && document.activeElement !== this.custom) this.custom.value = own
     this.custom.parentElement!.classList.toggle('on', mixed && own !== this.again.dataset.arg)
     this.sizeNow = this.percentOf(s?.size ?? null)
-    this.size.textContent = !s?.size ? tr('默认', 'Default') : /%$/.test(s.size) ? `${this.sizeNow}%` : s.size
+    setText(this.size, !s?.size ? tr('默认', 'Default') : /%$/.test(s.size) ? `${this.sizeNow}%` : s.size)
     this.smaller.disabled = !s?.text || !this.nextSize(-1)
     this.larger.disabled = !s?.text || !this.nextSize(1)
 
     const picture = !!s?.image
     this.pictures.hidden = !picture
     this.hint.hidden = picture
-    this.hint.textContent = s ? tr('点一下图片，这里就能调大小。', 'Click a picture to resize it here.') : tr('源代码模式下不能调图片大小。', 'Pictures cannot be resized in source mode.')
+    setText(this.hint, s ? tr('点一下图片，这里就能调大小。', 'Click a picture to resize it here.') : tr('源代码模式下不能调图片大小。', 'Pictures cannot be resized in source mode.'))
     if (picture && !this.dragging) this.readWidth()
     this.ownSize.disabled = !s?.image?.sized
     this.tables.hidden = !s?.inTable
   }
 }
+
+/** Putting the same text there again would cost a new layout. */
+const setText = (el: HTMLElement, text: string) => { if (el.textContent !== text) el.textContent = text }
 
 const inList = (s: FormatState) => ['bulletList', 'orderedList', 'taskList'].some((id) => s.on.has(id))
 const outsideTable = (s: FormatState) => s.text && !s.inTable

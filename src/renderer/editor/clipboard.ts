@@ -5,8 +5,9 @@ import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
 import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
-import { inlineText, parseInline, type InlineNode, type InlineOptions } from './inline'
+import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { parseMarkdown } from './parse'
+import { plainText } from './plain-text'
 import { Serializer, type SerializeOptions } from './serialize'
 import { hasInline, n, schema } from './schema'
 import { changeCells, selectLine } from './commands'
@@ -90,17 +91,6 @@ export function selectionMarkdown(state: EditorState, opts: SerializeOptions): s
   return doc ? new Serializer(opts).blocks(doc) : state.doc.textBetween(state.selection.from, state.selection.to, '\n\n')
 }
 
-/** Text between two positions with Markdown markers removed, one line per textblock. */
-export function plainText(doc: PMNode, from: number, to: number, opts: InlineOptions): string {
-  const out: string[] = []
-  doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isTextblock) return true
-    const text = node.textContent.slice(Math.max(0, from - pos - 1), Math.min(node.content.size, to - pos - 1))
-    out.push(hasInline(node) ? inlineText(text, parseInline(text, opts)) : text)
-    return false
-  })
-  return out.join('\n')
-}
 export const selectionPlain = (state: EditorState, opts: InlineOptions): string => plainText(state.doc, state.selection.from, state.selection.to, opts)
 
 /** Puts copied cells into the table the caret or cell selection is in. False when either is missing. */

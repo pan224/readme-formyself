@@ -9,7 +9,7 @@ import { EditorView as CM, keymap as cmKeymap } from '@codemirror/view'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { closeHistory, history } from 'prosemirror-history'
-import type { Node as PMNode } from 'prosemirror-model'
+import { Fragment, type Node as PMNode } from 'prosemirror-model'
 import { search } from 'prosemirror-search'
 import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
@@ -30,7 +30,8 @@ import { isSourceBlock, n, schema } from './schema'
 import { serializeMarkdown, type SerializeOptions } from './serialize'
 import { offsetInBlock, posInBlock } from './source-map'
 import { emptyOrigin, type Origin } from './origin'
-import { Offscreen } from './offscreen'
+import { buildLong } from './later'
+import { isLong, Offscreen } from './offscreen'
 import { tableTools } from './table-ui'
 
 /** Where the reader is in a document. */
@@ -107,7 +108,7 @@ export class Editor implements LiveContext {
     this.origin = origin
     this.savedDoc = doc
     this.view = this.makeView(mount, this.freshState(doc))
-    this.offscreen = new Offscreen(content, this.view.dom)
+    this.offscreen = new Offscreen(content, this.view.dom, (change) => (this.view as unknown as { domObserver: { stopped(f: () => void): void } }).domObserver.stopped(change))
     this.addresses = new AddressHistory(content, (src) => localFile(src, this.paths()))
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
@@ -335,9 +336,12 @@ export class Editor implements LiveContext {
     this.savedText = text.replace(/\r\n?/g, '\n')
     this.coming = doc
     const state = this.freshState(doc)
-    this.pickView(state)
-    this.offscreen.show(doc)
-    this.view.updateState(state)
+    buildLong(isLong(doc), () => {
+      this.pickView(state)
+      this.offscreen.show(doc)
+      this.view.updateState(state)
+    })
+    this.offscreen.built()
     this.coming = null
     if (caret) this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(caret, doc.content.size)))))
     this.updateHeadings()
@@ -432,8 +436,9 @@ export class Editor implements LiveContext {
     clearTimeout(this.sourceTimer)
     this.sourceTimer = 0
     if (!this.source) return
-    const { doc, origin } = parseMarkdown(this.source.state.doc.toString())
-    this.sourceDoc = doc
+    const { doc: read, origin } = parseMarkdown(this.source.state.doc.toString())
+    // Blocks that read as before stay the same objects, so that what is known about them need not be worked out again.
+    const doc = this.sourceDoc = sameBlocks(this.document, read)
     this.headings = this.withOffsets(collectHeadings(doc, this.inlineOptions()), origin)
     this.host.onHeadings(this.headings)
     this.host.onChange(false)
@@ -645,6 +650,15 @@ export class Editor implements LiveContext {
     else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc
     this.jumpToOffset(head)
   }
+}
+
+/** `doc` with those blocks of `old` that are equal, at the start and at the end. */
+function sameBlocks(old: PMNode, doc: PMNode): PMNode {
+  const [was, now] = [old.children, [...doc.children]]
+  let a = 0
+  while (a < was.length && a < now.length && was[a].eq(now[a])) { now[a] = was[a]; a++ }
+  for (let i = was.length, k = now.length; i > a && k > a && was[i - 1].eq(now[k - 1]);) now[--k] = was[--i]
+  return doc.copy(Fragment.from(now))
 }
 
 function offsetOfLine(text: string, line: number): number {

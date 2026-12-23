@@ -111,6 +111,14 @@ export interface SearchHit {
   end: number
 }
 
+export interface SearchResult {
+  hits: SearchHit[]
+  /** How many documents were read. */
+  searched: number
+  /** There are more places or more documents than one search takes. */
+  more: boolean
+}
+
 export interface SearchOptions {
   query: string
   caseSensitive: boolean
@@ -260,7 +268,8 @@ export interface Bridge {
 
   readFolder(path: string): Promise<FileEntry[]>
   listFiles(path: string): Promise<FileSummary[]>
-  searchFolder(path: string, o: SearchOptions): Promise<SearchHit[]>
+  /** Ends the search before it, if that is still going on; what that one returns then means nothing. */
+  searchFolder(path: string, o: SearchOptions): Promise<SearchResult>
   chooseFolder(): Promise<string | null>
   watchFolder(path: string | null): void
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>

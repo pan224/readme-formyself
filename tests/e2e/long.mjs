@@ -5,9 +5,9 @@ import { boxes, frames, measured, text, topOf, wait } from './long-text.mjs'
 await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { textWidth: 60 } }, {
   'blocks out of view are skipped, and every height is right once measured': async (t) => {
     assert.ok(await t.page.evaluate(() => document.querySelector('.md-long') && getComputedStyle(document.querySelector('#write > p:last-of-type')).contentVisibility === 'auto'))
-    // Blocks with a scroll bar of their own are the difficult ones.
-    assert.deepEqual(await t.page.evaluate(() => ['.md-table-scroll', '.md-math-block > .md-preview'].map((q) => [...document.querySelectorAll(q)].filter((e) => e.scrollWidth > e.clientWidth).length)), [10, 10])
     await measured(t)
+    // Blocks with a scroll bar of their own are the difficult ones. Formulas are not there before their block is drawn.
+    assert.deepEqual(await t.page.evaluate(() => ['.md-table-scroll', '.md-math-block > .md-preview'].map((q) => [...document.querySelectorAll(q)].filter((e) => e.scrollWidth > e.clientWidth).length)), [10, 10])
     const skipped = await boxes(t)
     await t.page.evaluate(() => document.getElementById('content').classList.remove('md-long'))
     const plain = await boxes(t)
@@ -56,6 +56,33 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
     await measured(t)
     await frames(t)
     assert.ok(Math.abs(await topOf(t, '第 60 节') - at) <= 3, `was ${at}, is ${await topOf(t, '第 60 节')}`)
+  },
+  'what comes into view is there, however one gets to it': async (t) => {
+    // Formulas and code editors are only made just before their block is drawn.
+    // What is in the page already would be used again.
+    const open = () => t.page.evaluate((x) => { window.__app.editor.load('空'); window.__app.editor.load(x) }, text)
+    const missing = () => t.page.evaluate(() => {
+      const c = document.getElementById('content').getBoundingClientRect()
+      const seen = (e) => { const r = e.getBoundingClientRect(); return r.bottom > c.top && r.top < c.bottom }
+      const blocks = [...document.querySelectorAll('#write > *')].filter(seen)
+      return blocks.flatMap((b) => [...b.querySelectorAll('.md-later')].map((e) => e.className).concat([...b.querySelectorAll('.md-inline-math')].filter((e) => !e.firstElementChild).map(() => 'empty formula'), b.matches('.md-fences') && !b.querySelector('.cm-line') ? ['no code'] : []))
+    })
+    await open()
+    assert.ok(await t.page.evaluate(() => document.querySelectorAll('.md-later').length) > 100, 'nothing waits')
+    for (const part of [0.5, 0.95, 0.2, 0.75, 0.35]) {
+      await t.page.evaluate((x) => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight * x }, part)
+      await frames(t)
+      assert.deepEqual(await missing(), [], `at ${part}`)
+    }
+    for (const go of [() => window.__app.editor.jumpToHeading(80), () => { window.__app.run('sourceMode'); window.__app.run('sourceMode') }, () => window.__app.loadTheme('github')]) {
+      await open()
+      await t.page.evaluate(`(${go})()`)
+      await frames(t)
+      assert.deepEqual(await missing(), [], String(go))
+    }
+    await measured(t)
+    assert.equal(await t.page.evaluate(() => document.querySelectorAll('.md-later').length), 0)
+    assert.equal(await t.text(), text)
   },
   'searching right after opening shows the match': async (t) => {
     await t.page.evaluate((x) => { window.__app.editor.load(x) }, text)
@@ -136,6 +163,22 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
         assert.ok(at[0] > lines * 0.2 && at[1] > at[0] && at[2] > at[1], `${lines} lines, caret at ${caret}: ${seen}`)
       }
     }
+  },
+  'formatting all of a long text takes no longer than it must': async (t) => {
+    // Every change used to go through the whole document: with these many blocks for minutes. The browser draws all that is
+    // selected, so right after opening nothing may be completed only because of that.
+    const many = Array.from({ length: 900 }, (_, i) => `## 第 ${i} 节\n\n一段 **文字** 和 $x_${i}$。\n\n$$\ny^${i}\n$$\n\n\`\`\`js\nf(${i})\n\`\`\`\n\n- 甲\n- 乙\n`).join('\n')
+    await t.load(many)
+    const took = await t.page.evaluate(async () => { const start = performance.now(); for (const id of ['selectAll', 'em', 'undo', 'strike']) { window.__app.run(id); await new Promise((r) => requestAnimationFrame(() => setTimeout(r))) } return performance.now() - start })
+    console.log(`        ${many.length} characters: all formatted, undone and formatted again in ${Math.round(took)} ms`)
+    assert.ok(took < 12_000, `${Math.round(took)} ms`)
+    const lines = (await t.text()).split('\n')
+    assert.ok(lines.includes('- ~~甲~~') && lines.some((x) => x.startsWith('~~一段 ')), lines.slice(0, 8).join('|'))
+    // What is styled is what the text says, also in blocks that kept their decorations.
+    const styled = (tag) => t.page.evaluate((x) => new Set([...document.querySelectorAll(`#write > p ${x}`)].map((e) => e.closest('p'))).size, tag)
+    assert.deepEqual([await styled('del'), await styled('strong')], [900, 900])
+    await t.cmd('undo')
+    assert.deepEqual([await styled('del'), await styled('strong')], [0, 900])
   },
   'short documents, and long ones with text flowing around something, are drawn as a whole': async (t) => {
     const long = () => t.page.evaluate(() => !!document.querySelector('.md-long'))

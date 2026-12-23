@@ -31,6 +31,8 @@ export interface Win {
   folderWatcher: FSWatcher | null
   /** Folder its side bar shows. */
   folder: string | null
+  /** The search in it that is going on. */
+  search: AbortController | null
   context: ContextMenuParams | null
 }
 
@@ -106,7 +108,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   const file = init.file ?? null
   const w: Win = {
     win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, waiting: [], hung: false, writing: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, context: null
+    init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, search: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
@@ -135,6 +137,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   win.on('closed', () => {
     w.fileWatcher?.close()
     w.folderWatcher?.close()
+    w.search?.abort()
     wins.delete(id)
     onFocusChange()
   })
