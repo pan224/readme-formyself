@@ -1,5 +1,6 @@
 /** Document -> HTML, for export, printing and the clipboard. Uses the same inline parser as the editor. */
 import type { Node as PMNode } from 'prosemirror-model'
+import { columnStyles } from './columns'
 import { escapeHtml } from './entities'
 import { highlightToHtml, langOf } from './highlight'
 import { collectHeadings, type Heading } from './headings'
@@ -18,6 +19,8 @@ export interface HtmlOptions {
   standalone: boolean
   /** For Pandoc: formulas stay TeX, and notes are marked for the filter in `main/pandoc.ts`. */
   convert?: boolean
+  /** For pages with this app's styles: tables carry the widths of their columns. */
+  columns?: boolean
 }
 
 /** A formula, rendered or as Pandoc reads it. */
@@ -205,12 +208,14 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
       case n.math_block: return keep(o.convert ? `<p>${mathHtml(text, true, o)}</p>\n` : `<div class="md-math-block">${renderMath(text, true)}</div>\n`)
       case n.html_block: return split ? withSources(text, o) + '\n' : sanitizeHtml(withSources(text, o)) + '\n'
       case n.table: {
-        const rows = node.children.map((row, r) => `<tr>${row.children.map((c) => {
+        const columns = o.columns ? columnStyles(node, (c) => parseInline(c.textContent, o.inline)) : null
+        const rows = node.children.map((row, r) => `<tr>${row.children.map((c, i) => {
           const tag = r === 0 ? 'th' : 'td'
-          return `<${tag}${c.attrs.align ? ` style="text-align:${c.attrs.align}"` : ''}>${inline(c.child(0))}</${tag}>`
+          const style = [c.attrs.align && `text-align:${c.attrs.align}`, columns && !r && `--w:${columns.widths[i]}`].filter(Boolean).join(';')
+          return `<${tag}${style ? ` style="${style}"` : ''}>${inline(c.child(0))}</${tag}>`
         }).join('')}</tr>\n`)
         const table = `<table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table>`
-        return o.convert ? table + '\n' : `<figure class="md-table-fig">${table}</figure>\n`
+        return o.convert ? table + '\n' : `<figure class="md-table-fig"${columns ? ` style="--fill:${columns.fill}"` : ''}>${table}</figure>\n`
       }
       case n.hr: return '<hr />\n'
       case n.toc: return headings.length && !o.convert ? `<div class="md-toc">${tocHtml(headings)}</div>\n` : ''

@@ -70,9 +70,11 @@
 :where(#write) .md-math-error { color: #c0392b; font: .85em var(--monospace); white-space: pre-wrap; }
 :where(#write) .md-diagram, :where(#write) .md-has-preview .md-preview { text-align: center; }
 :where(#write) .md-diagram svg, :where(#write) .md-preview svg { max-width: 100%; height: auto; }
-:where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; }
+:where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; container-type: inline-size; }
 :where(#write) table { width: 100%; border-collapse: collapse; border-spacing: 0; word-break: initial; text-align: left; }
-:where(#write) table th, :where(#write) table td { padding: 6px 13px; border: 1px solid var(--table-border-color); min-width: 32px; }
+:where(#write) table th, :where(#write) table td { padding: 6px 13px; border: 1px solid var(--table-border-color); }
+/* See editor/columns.ts. A table with very many columns scrolls rather than breaking words into single characters; paper and pictures cannot scroll (export.css). */
+:where(#write) .md-table-fig :is(th, td) { box-sizing: content-box; min-width: min(var(--w, 1em), max(var(--column-floor, 4em), var(--fill, 4em))); }
 :where(#write) table tr:first-child th { background: var(--table-head-bg-color); font-weight: 600; }
 :where(#write) hr { height: 2px; padding: 0; margin: 16px 0; border: 0; background: var(--table-border-color); }
 :where(#write) ul, :where(#write) ol { padding-left: 30px; }

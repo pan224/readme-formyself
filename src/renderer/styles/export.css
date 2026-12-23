@@ -6,7 +6,10 @@ body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-c
 .typora-export-pdf .typora-export-content { margin: 0; }
 /* Tinted paper would end at the margins and leave a coloured box on each page. */
 html:not(.dark-paper) > .typora-export-pdf { background: #fff !important; }
+/* Nothing scrolls on paper or in a picture: columns get as narrow as it takes. */
+.typora-export-pdf .md-table-fig, .typora-export-image .md-table-fig { --column-floor: 1em; }
 @media print {
+  .md-table-fig { --column-floor: 1em; }
   /* Not tables or code: a long one would leave the page before it empty. */
   #write img, #write .md-math-block, #write .md-diagram, #write tr { break-inside: avoid; }
   #write img, #write .md-diagram svg { max-height: 88vh; }

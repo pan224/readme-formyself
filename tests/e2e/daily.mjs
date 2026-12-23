@@ -167,6 +167,45 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     assert.equal(await t.page.evaluate(() => window.__app.name + ' ' + window.__app.editor.getText()), '后.md 后')
     await go('a.md')
   },
+  'short columns of a table keep to one line beside a long one': async (t) => {
+    const long = '抗多径算法详解：开头是厂家库对照表；开方、子空间（ESPRIT / 矩阵束 / MUSIC）、质量特征、卡尔曼、多位置、多锚点。'.repeat(3)
+    /** Lines in the fullest cell of each column, and how far the table reaches beyond its frame. */
+    const lines = () => t.page.evaluate(() => {
+      const fig = document.querySelector('#write .md-table-fig')
+      const rows = [...fig.querySelectorAll('tr')]
+      return { lines: [...rows[0].children].map((_, i) => Math.max(...rows.map((r) => { const x = r.children[i].firstElementChild; return Math.round(x.offsetHeight / parseFloat(getComputedStyle(x).lineHeight)) }))), over: fig.scrollWidth - fig.clientWidth }
+    })
+    const size = await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize())
+    await t.load(`| 章 | 内容 | 适合什么时候读 |\n|---|---|---|\n| 1 | 先 | 理解"为什么" |\n| 附录 | ${long} | **正文看不懂时** |\n| 3 | \`md_iq.py\` | 理解[现用](http://a.b/c/d/e/f)算法 |\n\n后`)
+    await t.caret('后')
+    for (const width of [560, 760, 1400]) {
+      await t.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, size[1]])
+      await t.page.waitForTimeout(150)
+      const is = await lines()
+      assert.deepEqual([is.lines[0], is.lines[2], is.over], [1, 1, 0], `at ${width}: ${JSON.stringify(is)}`)
+      assert.ok(is.lines[1] > 2)
+    }
+    await t.app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), size)
+    // The widths follow what is typed, and undo.
+    const first = () => t.page.evaluate(() => document.querySelector('#write th').style.getPropertyValue('--w'))
+    const was = await first()
+    await t.caret('附录', 2)
+    await t.type('和索引表')
+    assert.deepEqual((await lines()).lines[0], 1)
+    assert.notEqual(await first(), was)
+    await t.press('Control+z')
+    assert.equal(await first(), was)
+    // A new column gets its share at once; one that was added and deleted leaves nothing behind.
+    await t.load('| a | b |\n|---|---|\n| 1 | 2 |')
+    await t.caret('1')
+    await t.cmd('tableColAfter')
+    await t.page.waitForTimeout(50)
+    assert.equal(await t.page.evaluate(() => [...document.querySelectorAll('#write th')].filter((x) => x.style.getPropertyValue('--w')).length), 3)
+    // Many columns scroll instead of standing one character wide.
+    await t.load(['', '---|', '采集第一批数据|'].map((x, r) => '|' + (r ? x : '第一批|').repeat(24)).join('\n'))
+    const many = await lines()
+    assert.ok(many.over > 0 && Math.max(...many.lines) <= 2, JSON.stringify(many))
+  },
   'Shift and arrows select across code blocks': async (t) => {
     const at = () => t.page.evaluate(() => { const { $anchor, $head } = window.__app.editor.view.state.selection; return `${$anchor.parent.textContent}@${$anchor.parentOffset} ${$head.parent.textContent}@${$head.parentOffset}` })
     const press = async (key) => { await t.press(key); await t.page.waitForTimeout(50); return at() }

@@ -22,7 +22,7 @@ import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { forOtherPrograms, renderDoc, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
-import { focusMarks, inlineOptions, livePreview, type LiveContext } from './live'
+import { focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
@@ -232,6 +232,7 @@ export class Editor implements LiveContext {
       plugins: [
         ...this.host.plugins(),
         livePreview(this),
+        tableColumns(this),
         focusMarks(),
         markdownInputRules(),
         autoPair(settings),

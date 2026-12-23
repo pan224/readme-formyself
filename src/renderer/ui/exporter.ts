@@ -82,7 +82,8 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   const plain = format === 'html-plain'
   // Files on disk keep the author's image paths; in-app rendering needs loadable URLs.
   const local = format !== 'html' && !plain
-  const body = await docToHtml(editor.view.state.doc, editor.htmlOptions(true, local ? (s) => editor.src(s) : (s) => (/^[\\/](?![\\/])/.test(s) && localFile(s, editor.paths())) || s, dark))
+  const options = editor.htmlOptions(true, local ? (s) => editor.src(s) : (s) => (/^[\\/](?![\\/])/.test(s) && localFile(s, editor.paths())) || s, dark)
+  const body = await docToHtml(editor.view.state.doc, { ...options, columns: !plain })
   const heading = editor.frontMatter('title') ?? title
   const head = `<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(heading)}</title>`
   if (plain) return `<!DOCTYPE html>\n<html>\n<head>\n${head}\n</head>\n<body>\n${body}</body>\n</html>\n`

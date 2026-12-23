@@ -7,6 +7,7 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { Mapping, StepMap } from 'prosemirror-transform'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
+import { columnStyles } from './columns'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { hasInline, isSourceBlock, n } from './schema'
 import { parseLinkDef } from './parse'
@@ -333,3 +334,53 @@ export const focusMarks = (): Plugin => new Plugin({
     }
   }
 })
+
+const columnsKey = new PluginKey<DecorationSet>('table-columns')
+
+/** Keeps the column widths of tables in step with their text. Belongs after the live preview, whose parse trees it uses. */
+export function tableColumns(ctx: LiveContext): Plugin<DecorationSet> {
+  const forTable = (table: PMNode, pos: number, state: EditorState): Decoration[] => {
+    const { fill, widths } = columnStyles(table, (cell) => treeAt(state, cell, ctx))
+    const out = [Decoration.node(pos, pos + table.nodeSize, { style: `--fill:${fill}` })]
+    table.child(0).forEach((cell, at, i) => { out.push(Decoration.node(pos + 2 + at, pos + 2 + at + cell.nodeSize, { style: `--w:${widths[i]}` })) })
+    return out
+  }
+  const full = (state: EditorState) => {
+    const all: Decoration[] = []
+    state.doc.descendants((node, pos) => {
+      if (node.type === n.table) { all.push(...forTable(node, pos, state)); return false }
+      return !node.isTextblock
+    })
+    return DecorationSet.create(state.doc, all)
+  }
+  return new Plugin<DecorationSet>({
+    key: columnsKey,
+    state: {
+      init: (_c, state) => full(state),
+      apply(tr, prev, _old, state) {
+        const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
+        if (meta === 'all') return full(state)
+        if (!tr.docChanged && !meta) return prev
+        let deco = tr.docChanged ? prev.map(tr.mapping, tr.doc) : prev
+        // While an input method is composing the page is left alone; the live preview says when it is done.
+        if (tr.getMeta('composition') !== undefined && !meta) return deco
+        const tables = new Map<number, PMNode>()
+        const look = (from: number, to: number) => state.doc.nodesBetween(Math.max(0, from), Math.min(state.doc.content.size, to), (node, pos) => {
+          if (node.type === n.table) { tables.set(pos, node); return false }
+          return !node.isTextblock
+        })
+        tr.mapping.maps.forEach((map, i) => {
+          const rest = tr.mapping.slice(i + 1)
+          map.forEach((_a, _b, from, to) => look(rest.map(from, -1) - 1, rest.map(to, 1) + 1))
+        })
+        if (meta) look(state.selection.from, state.selection.to)
+        for (const [pos, table] of tables) {
+          deco = deco.remove(deco.find(pos, pos + table.nodeSize).filter((d) => d.from >= pos && d.to <= pos + table.nodeSize))
+          deco = deco.add(state.doc, forTable(table, pos, state))
+        }
+        return deco
+      }
+    },
+    props: { decorations: (state) => columnsKey.getState(state) }
+  })
+}
