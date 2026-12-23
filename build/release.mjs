@@ -24,12 +24,18 @@ const notes = section.replace(/^.*\n+/, '').trim() + `\n\n---\n\n下载 \`.exe\`
 const token = process.env.GH_TOKEN || /^password=(.*)$/m.exec(spawnSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).stdout)?.[1]
 if (!token) fail('no login for GitHub found')
 
+const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
 function api(method, url, { json, file } = {}) {
   const args = ['-sS', '--fail-with-body', '-K', '-', '-X', method, '-w', '\n%{http_code}', '-H', 'Accept: application/vnd.github+json', '-H', 'User-Agent: release-script']
-  if (json) args.push('-H', 'Content-Type: application/json', '--data-binary', JSON.stringify(json))
+  // Escaped, because curl for Windows reads its arguments in the code page of the system.
+  if (json) args.push('-H', 'Content-Type: application/json', '--data-binary', JSON.stringify(json).replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')))
   if (file) args.push('-H', 'Content-Type: application/octet-stream', '-T', file)
   else args.push('--max-time', '60', '--retry', method === 'GET' ? '4' : '0', '--retry-all-errors')
-  const r = spawnSync('curl', [...args, url.startsWith('https:') ? url : `https://api.github.com/repos/${REPO}${url}`], { input: `header = "Authorization: Bearer ${token}"\n`, encoding: 'utf8', maxBuffer: 1 << 26 })
+  const go = () => spawnSync('curl', [...args, url.startsWith('https:') ? url : `https://api.github.com/repos/${REPO}${url}`], { input: `header = "Authorization: Bearer ${token}"\n`, encoding: 'utf8', maxBuffer: 1 << 26 })
+  let r = go()
+  // No connection came about, so nothing has been done yet and it is safe to ask again.
+  for (let i = 0; i < 6 && [5, 6, 7, 35].includes(r.status); i++) { wait(3000); r = go() }
   const at = r.stdout.lastIndexOf('\n')
   const status = Number(r.stdout.slice(at + 1))
   const body = r.stdout.slice(0, at)
@@ -48,13 +54,15 @@ for (const path of files) {
   const name = basename(path).replaceAll(' ', '-')
   const digest = 'sha256:' + createHash('sha256').update(readFileSync(path)).digest('hex')
   const right = (a) => a.state === 'uploaded' && a.size === statSync(path).size && a.digest === digest
-  const there = release.assets.find((a) => a.name === name)
-  if (there && right(there)) { console.log(`${tag}  ${name} is there already`); continue }
-  // What an interrupted upload left in this draft.
-  if (there) need(api('DELETE', `/releases/assets/${there.id}`), 'removing an incomplete file')
-  const asset = need(api('POST', `https://uploads.github.com/repos/${REPO}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`, { file: path }), `uploading ${name}`)
-  if (!right(asset)) fail(`${name} arrived damaged: ${asset.size} bytes, ${asset.digest}`)
-  console.log(`${tag}  ${name} uploaded and checked`)
+  for (let i = 1; ; i++) {
+    const there = need(api('GET', `/releases/${release.id}/assets?per_page=100`), 'reading the files of the draft').find((a) => a.name === name)
+    if (there && right(there)) { console.log(`${tag}  ${name} uploaded and checked`); break }
+    // What an interrupted upload left in this draft.
+    if (there) need(api('DELETE', `/releases/assets/${there.id}`), 'removing an incomplete file')
+    if (i > 4) fail(`${name} could not be uploaded`)
+    const r = api('POST', `https://uploads.github.com/repos/${REPO}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`, { file: path })
+    if (r.status !== 201) { console.log(`${tag}  ${name}, attempt ${i}: HTTP ${r.status} ${r.body?.message ?? ''} ${r.error}`); wait(3000) }
+  }
 }
 const done = need(api('PATCH', `/releases/${release.id}`, { json: { draft: false, make_latest: String(latest) } }), 'publishing')
 console.log(`${tag}  published: ${done.html_url}`)
