@@ -10,6 +10,14 @@ Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在�
 
 用 TypeScript 和 Electron 写成。这是一个独立项目，编辑方式受 Typora 启发，与 Typora 及其开发者无关，也不含它的代码或素材。
 
+## 安装
+
+从 [Releases](https://github.com/pan224/readme-formyself/releases/latest) 下载 `Cinnabar-Setup-….exe` 运行，需要 64 位 Windows 10 或 11。每个版本的变化见[更新记录](CHANGELOG.md)。
+
+安装后，Markdown 文件的“打开方式”里会有 Cinnabar，文件夹的右键菜单里有“通过 Cinnabar 打开”（Windows 11 在“显示更多选项”里）。它不会抢走 `.md` 原来的默认程序，要换可以在 Windows 的“设置 → 应用 → 默认应用”里选。
+
+安装包没有代码签名，Windows 首次运行时可能会提示“未知发布者”。
+
 ## 能做什么
 
 - **所见即所得**：标题、列表、任务、表格、代码块、公式（KaTeX）、图表（Mermaid、flowchart.js）、脚注、提示块、目录、YAML 头。`Ctrl+/` 切换源码模式。
@@ -34,7 +42,7 @@ Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在�
 
 想自己做主题，在“偏好设置 → 外观”打开主题文件夹，放入 `.css` 文件即可。
 
-## 运行
+## 从源代码运行
 
 需要 Windows 和 [Node.js](https://nodejs.org) 22.12 以上。
 
@@ -50,10 +58,6 @@ npm run dist    # 生成安装包，在 release 文件夹里
 $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
 ```
-
-安装后，Markdown 文件的“打开方式”里会有 Cinnabar，文件夹的右键菜单里有“通过 Cinnabar 打开”（Windows 11 在“显示更多选项”里）。它不会抢走 `.md` 原来的默认程序，要换可以在 Windows 的“设置 → 应用 → 默认应用”里选。
-
-安装包没有代码签名，Windows 首次运行时可能会提示“未知发布者”。
 
 ## 更新
 
