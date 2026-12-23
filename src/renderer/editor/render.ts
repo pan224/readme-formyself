@@ -87,7 +87,7 @@ purify.addHook('afterSanitizeAttributes', (el) => {
 
 // Pictures of this computer: `src` was set by us, or is a path the author wrote.
 purify.addHook('uponSanitizeAttribute', (el, data) => {
-  if (data.attrName === 'src' && /^(?:IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName) && /^(?:mojian:\/\/file\/|file:|[a-z]:[\\/])/i.test(data.attrValue)) data.forceKeepAttr = true
+  if (data.attrName === 'src' && /^(?:IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName) && /^(?:cinnabar:\/\/file\/|file:|[a-z]:[\\/])/i.test(data.attrValue)) data.forceKeepAttr = true
 })
 
 /** `whole` keeps every id: in a finished document they are link targets, and no script of ours reads them. */

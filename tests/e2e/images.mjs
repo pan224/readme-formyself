@@ -24,7 +24,7 @@ const open = async (t, name) => {
   await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, name))
   await t.page.waitForFunction((n) => window.__app.name === n, name, { timeout: 5000 })
 }
-const set = async (t, patch) => { await t.page.evaluate((p) => window.mojian.setSettings(p), patch); await t.page.waitForTimeout(80) }
+const set = async (t, patch) => { await t.page.evaluate((p) => window.cinnabar.setSettings(p), patch); await t.page.waitForTimeout(80) }
 
 const pics = { 'pics/猫.svg': svg(11), 'pics/狗.svg': svg(12), 'pics/a (1).svg': svg(13), 'pics/鸟.svg': svg(14) }
 
@@ -148,7 +148,7 @@ await suite('images', {
   'a document moved in the file list takes its images along': async (t) => {
     mkdirSync(join(t.work, 'sub'))
     const [from, to] = [join(t.work, '笔记.md'), join(t.work, 'sub')]
-    const r = await t.page.evaluate(([a, b]) => window.mojian.fileOp('move', a, b), [from, to])
+    const r = await t.page.evaluate(([a, b]) => window.cinnabar.fileOp('move', a, b), [from, to])
     assert.ok(r.ok, r.message)
     assert.equal(list(t, 'sub/image_md').length, 5)
     assert.equal(list(t).filter((f) => f.startsWith('二、购物车-')).length, 0)

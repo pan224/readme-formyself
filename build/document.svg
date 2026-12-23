@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Markdown files in the Explorer: a sheet with the seal in its corner. -->
+  <defs><linearGradient id="ink" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#dc4a2f"/><stop offset="1" stop-color="#b3261a"/></linearGradient></defs>
+  <path fill="#fffdf9" stroke="#b9b2a6" stroke-width="12" stroke-linejoin="round" d="M92 22 H314 L420 128 V490 H92 Z"/>
+  <path fill="#e9e3d8" stroke="#b9b2a6" stroke-width="12" stroke-linejoin="round" d="M314 22 V128 H420 Z"/>
+  <g fill="#c9c2b6"><rect x="142" y="126" width="118" height="22" rx="4"/><rect x="142" y="190" width="228" height="16" rx="4"/><rect x="142" y="232" width="228" height="16" rx="4"/></g>
+  <g transform="translate(188 282) scale(.36)">
+    <rect x="22" y="22" width="468" height="468" rx="72" fill="url(#ink)"/>
+    <path fill="#fff4e4" d="M400 108 V182 H194 Q182 182 182 194 V318 Q182 330 194 330 H400 V404 H166 Q108 404 108 346 V166 Q108 108 166 108 Z M300 192 L346 256 L300 320 L254 256 Z"/>
+  </g>
+</svg>

@@ -123,7 +123,7 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     writeFileSync(join(t.work, 'long.md'), '短')
     await go('long.md')
     assert.equal((await place()).caret, '短')
-    await t.page.evaluate(() => window.mojian.mainCommand('clearRecent'))
+    await t.page.evaluate(() => window.cinnabar.mainCommand('clearRecent'))
     await t.page.waitForFunction(() => localStorage.getItem('places') === null)
     await go('a.md')
   },

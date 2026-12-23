@@ -8,14 +8,14 @@ import { h } from './ui/dom'
 import { reportFrame } from './ui/menubar'
 import { themeChooser } from './ui/themes'
 
-const { mojian } = window
-const init = await mojian.init()
+const { cinnabar } = window
+const init = await cinnabar.init()
 setLocale(init.locale)
 document.documentElement.lang = init.locale === 'zh' ? 'zh-CN' : 'en'
 document.title = document.getElementById('prefs-title')!.textContent = tr('偏好设置', 'Preferences')
 let settings = init.settings
 let activeTheme = init.theme
-const themes: ThemeInfo[] = await mojian.themes()
+const themes: ThemeInfo[] = await cinnabar.themes()
 
 /** Dresses this window in the active theme's colours, without the rules it has for documents. */
 function applyTheme(id: string): void {
@@ -29,7 +29,7 @@ function applyTheme(id: string): void {
 }
 
 type Key<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings]
-const set = (p: Partial<Settings>) => { Object.assign(settings, p); void mojian.setSettings(p) }
+const set = (p: Partial<Settings>) => { Object.assign(settings, p); void cinnabar.setSettings(p) }
 const row = (label: string, control: HTMLElement, note?: string) => h('label', { className: 'row' }, h('span', null, label, note && h('small', null, note)), control)
 const check = (key: Key<boolean>, label: string, note?: string) =>
   row(label, h('input', { type: 'checkbox', checked: settings[key], id: `pref-${key}`, onchange: (e: Event) => { set({ [key]: (e.target as HTMLInputElement).checked }) } }), note)
@@ -41,7 +41,7 @@ const number = (key: Key<number>, label: string, min: number, max: number, note?
   row(label, h('input', { type: 'number', id: `pref-${key}`, min, max, value: settings[key], onchange: (e: Event) => { const i = e.target as HTMLInputElement; const v = Math.max(min, Math.min(max, Number(i.value) || min)); i.value = String(v); set({ [key]: v }) } }), note)
 const text = (key: Key<string>, label: string, placeholder: string, note?: string) =>
   row(label, h('input', { type: 'text', id: `pref-${key}`, value: settings[key], placeholder, spellcheck: false, onchange: (e: Event) => set({ [key]: (e.target as HTMLInputElement).value }) }), note)
-const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => mojian.mainCommand(command) }, action), note)
+const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => cinnabar.mainCommand(command) }, action), note)
 const title = (t: string) => h('h3', null, t)
 const themeOptions = () => themes.map((t): [string, string] => [t.id, t.label])
 
@@ -128,7 +128,7 @@ function show(i: number): void {
 }
 show(0)
 applyTheme(activeTheme)
-mojian.onSettings((s, theme) => {
+cinnabar.onSettings((s, theme) => {
   if (theme !== activeTheme) applyTheme(theme)
   const changed = JSON.stringify(s) !== JSON.stringify(settings)
   settings = s

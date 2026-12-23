@@ -1,12 +1,12 @@
 {
-  "name": "mojian",
-  "productName": "Mojian",
-  "version": "0.4.0",
-  "description": "墨笺 — a seamless live-preview Markdown editor for Windows",
+  "name": "cinnabar",
+  "productName": "Cinnabar",
+  "version": "0.5.0",
+  "description": "Cinnabar — a seamless live-preview Markdown editor for Windows",
   "main": "out/main/index.js",
   "type": "module",
   "private": true,
-  "author": "Mojian",
+  "author": "Cinnabar",
   "license": "UNLICENSED",
   "scripts": {
     "dev": "electron-vite dev",

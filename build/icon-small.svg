@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- icon.svg for 16 to 32 pixels: on the pixel grid, without what would only blur. -->
+  <rect width="16" height="16" rx="3" fill="#c93a25"/>
+  <path fill="#fff7ec" d="M13 3 V5 H5.5 Q5 5 5 5.5 V10.500 Q5 11 5.500 11 H13 V13 H5 Q3 13 3 11 V5 Q3 3 5 3 Z"/>
+  <path fill="#fff7ec" d="M10 6 L12 8 L10 10 L8 8 Z"/>
+</svg>

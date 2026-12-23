@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Bridge, DocFile, Draft, ExportRequest, ImageMove, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
@@ -18,7 +19,7 @@ import {
 } from './windows'
 
 // Tests run against a throwaway profile.
-if (process.env.MOJIAN_USER_DATA) app.setPath('userData', process.env.MOJIAN_USER_DATA)
+if (process.env.CINNABAR_USER_DATA) app.setPath('userData', process.env.CINNABAR_USER_DATA)
 
 registerScheme()
 let prefs: BrowserWindow | null = null
@@ -111,7 +112,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   emojiPanel: () => app.showEmojiPanel(),
   checkUpdate: () => checkForUpdate(),
   about: (w) => dialog.showMessageBox(w!.win, {
-    title: 'Mojian', message: `墨笺 Mojian ${app.getVersion()}`,
+    title: 'Cinnabar', message: `Cinnabar ${app.getVersion()}`,
     detail: tr('所见即所得的 Markdown 编辑器。\n独立实现，与 Typora 及其开发者无关。', 'A seamless live-preview Markdown editor.\nAn independent project, not affiliated with Typora.')
       + `\n\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}`
   })
@@ -326,7 +327,7 @@ function registerIpc(): void {
 
   handle('export-doc', async (w, r: ExportRequest) => {
     // Lets the end-to-end test export without a native dialog.
-    const res = await exportDoc(w.win, r, process.env.MOJIAN_EXPORT_TO && `${process.env.MOJIAN_EXPORT_TO}.${r.format === 'image' ? 'png' : r.format}`)
+    const res = await exportDoc(w.win, r, process.env.CINNABAR_EXPORT_TO && `${process.env.CINNABAR_EXPORT_TO}.${r.format === 'image' ? 'png' : r.format}`)
     if (!res.ok && res.message) dialog.showErrorBox(tr('导出失败', 'Export failed'), res.message)
     return res
   })
@@ -371,9 +372,9 @@ async function launch(argv: string[]): Promise<void> {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.setAppUserModelId('app.mojian.editor')
+  app.setAppUserModelId('app.cinnabar.editor')
   app.on('second-instance', (_e, argv, cwd) => {
-    const paths = pathArgs(argv.map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
+    const paths = pathArgs(argv.map(cleanArg).map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
     if (!paths.length) void startFolder().then((folder) => createWindow({ folder }))
     for (const p of paths) void openPath(p)
   })

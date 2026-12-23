@@ -1,5 +1,7 @@
 /** Path helpers for the sandboxed renderer (no Node `path`). Windows paths, either slash. */
 
+const FILE_URL = 'cinnabar://file/'
+
 export const dirname = (p: string): string => p.replace(/[\\/][^\\/]*$/, '')
 export const basename = (p: string): string => p.replace(/^.*[\\/]/, '')
 export const stem = (p: string): string => basename(p).replace(/\.[^.]+$/, '')
@@ -40,11 +42,11 @@ export function resolveSrc(src: string, ctx: PathContext): string {
   }
   const path = s.replace(/\//g, '\\')
   const version = ctx.versions?.get(path.toLowerCase())
-  return 'mojian://file/' + encodeURIComponent(path) + (version ? '?v=' + version : '')
+  return FILE_URL + encodeURIComponent(path) + (version ? '?v=' + version : '')
 }
 
 /** The local file an image address leads to, or null. */
 export function localFile(src: string, ctx: PathContext): string | null {
   const url = resolveSrc(src, ctx)
-  return url.startsWith('mojian://file/') ? decodeURIComponent(url.slice(14).replace(/\?.*$/, '')) : null
+  return url.startsWith(FILE_URL) ? decodeURIComponent(url.slice(FILE_URL.length).replace(/\?.*$/, '')) : null
 }

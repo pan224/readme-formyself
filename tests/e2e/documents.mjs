@@ -7,7 +7,7 @@ const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 8000 })
 const hasPandoc = !spawnSync('pandoc', ['--version'], { windowsHide: true }).error
 
 await suite('documents', {
-  open: 'a.md', env: { MOJIAN_EXPORT_TO: join(output, 'pandoc') },
+  open: 'a.md', env: { CINNABAR_EXPORT_TO: join(output, 'pandoc') },
   files: { 'a.md': 'one\n', 'other.md': '# Other\n\n## Deep Part\n\ntext\n', 'in.html': '<h1>Hi</h1><p>a <b>b</b></p>' }
 }, {
   'keeping my version, then saving': async (t) => {
@@ -38,11 +38,11 @@ await suite('documents', {
   'the alerts preference changes how quotes are read': async (t) => {
     await t.load('> [!NOTE]\n> hi')
     assert.equal(await t.page.locator('#write .md-alert').count(), 1)
-    await t.page.evaluate(() => window.mojian.setSettings({ alerts: false }))
+    await t.page.evaluate(() => window.cinnabar.setSettings({ alerts: false }))
     await wait(t, () => !document.querySelector('#write .md-alert'))
     assert.equal(await t.text(), '> [!NOTE]\n> hi')
     assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
-    await t.page.evaluate(() => window.mojian.setSettings({ alerts: true }))
+    await t.page.evaluate(() => window.cinnabar.setSettings({ alerts: true }))
     await wait(t, () => document.querySelector('#write .md-alert'))
   },
   'heading links jump, file links open': async (t) => {

@@ -2,5 +2,5 @@
 import type { Bridge } from '../shared/types'
 
 declare global {
-  interface Window { mojian: Bridge }
+  interface Window { cinnabar: Bridge }
 }

@@ -61,4 +61,4 @@ const bridge: Bridge = {
   readClipboardText: call('read-clipboard-text')
 }
 
-contextBridge.exposeInMainWorld('mojian', bridge)
+contextBridge.exposeInMainWorld('cinnabar', bridge)

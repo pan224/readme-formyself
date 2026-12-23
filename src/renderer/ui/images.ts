@@ -78,7 +78,7 @@ export class ImageActions {
     const place = this.place(pos)
     const out: string[] = []
     for (const { from, alt } of list) {
-      const r = await window.mojian.importImage({ ...from, docPath: this.docPath(), copyTo: this.copyTo, inserted: true, place })
+      const r = await window.cinnabar.importImage({ ...from, docPath: this.docPath(), copyTo: this.copyTo, inserted: true, place })
       if (!r.ok) { toast(r.message ?? tr('插入图片失败', 'Could not insert the image')); continue }
       const plain = r.src!.replace(/^<(.*)>$/, '$1')
       const key = this.file(plain)?.toLowerCase() ?? ''
@@ -96,7 +96,7 @@ export class ImageActions {
   async insertFiles(files: File[], pos?: number): Promise<void> {
     await this.insert(await Promise.all(files.map(async (f) => {
       // Files copied in Explorer have a path; screenshots only have bytes.
-      const path = window.mojian.pathForFile(f)
+      const path = window.cinnabar.pathForFile(f)
       return path ? { from: { source: path }, alt: altOf(path) } : { from: { data: await f.arrayBuffer(), mime: f.type }, alt: 'image' }
     })), pos)
   }
@@ -138,11 +138,11 @@ export class ImageActions {
       const chapter = [...items.values()].find((x) => x.chapter.toLowerCase() === name.chapter)?.chapter
       if (chapter) items.set(key, { src, chapter, original })
     }
-    const moves = items.size ? await window.mojian.arrangeImages({ docPath, copyTo: this.copyTo, items: [...items.values()] }) : []
+    const moves = items.size ? await window.cinnabar.arrangeImages({ docPath, copyTo: this.copyTo, items: [...items.values()] }) : []
     if (!moves.length) return null
     await this.follow(moves)
     return async () => {
-      await window.mojian.unarrangeImages(docPath, moves)
+      await window.cinnabar.unarrangeImages(docPath, moves)
       await this.follow(moves.map((m) => ({ from: m.to.replace(/^<(.*)>$/, '$1'), to: m.from })))
     }
   }
@@ -162,7 +162,7 @@ export class ImageActions {
       counts.set(name.toLowerCase(), n)
       items.set(r.src, { src: r.src, waits: this.waiting.has(r.src), place: { chapter: name, n } })
     }
-    const moves = items.size ? await window.mojian.carryImages({ from, to, copyTo: this.copyTo, items: [...items.values()] }) : []
+    const moves = items.size ? await window.cinnabar.carryImages({ from, to, copyTo: this.copyTo, items: [...items.values()] }) : []
     const next = new Map(moves.map((m) => [m.from, m.to]))
     for (const m of moves) if (m.original !== undefined) { const src = m.to.replace(/^<(.*)>$/, '$1'); this.managed.set(this.file(src)!.toLowerCase(), { original: m.original, src }) }
     this.waiting.clear()
@@ -190,7 +190,7 @@ export class ImageActions {
     this.editor.setAddresses((r) => next.get(this.file(r.src)?.toLowerCase() ?? ''), true)
   }
 
-  async pick(): Promise<void> { await this.insertPaths(await window.mojian.pickImages()) }
+  async pick(): Promise<void> { await this.insertPaths(await window.cinnabar.pickImages()) }
 
   /** Reads the image under the caret without changing it. */
   current(): { href: string; html: boolean } | null {
@@ -216,8 +216,8 @@ export class ImageActions {
   async fileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal'): Promise<void> {
     const img = this.current()
     if (!img) { toast(tr('请先选中一张图片', 'Select an image first')); return }
-    if (op === 'delete' && await window.mojian.confirm(tr('删除图片文件？', 'Delete the image file?'), img.href, [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
-    const r = await window.mojian.imageFileOp(op, img.href, this.docPath())
+    if (op === 'delete' && await window.cinnabar.confirm(tr('删除图片文件？', 'Delete the image file?'), img.href, [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+    const r = await window.cinnabar.imageFileOp(op, img.href, this.docPath())
     if (!r.ok) { if (r.message) toast(r.message); return }
     if (op === 'delete') this.editor.run(editImage(this.editor, () => ''))
     else if (r.src) this.editor.run(this.setHref(r.src))
@@ -231,17 +231,17 @@ export class ImageActions {
   }
 
   async copyAll(): Promise<void> {
-    const dir = await window.mojian.chooseFolder()
+    const dir = await window.cinnabar.chooseFolder()
     if (!dir) return
     await this.rewriteAll(async (href) => {
-      const r = await window.mojian.importImage({ source: this.file(href) ?? href, docPath: this.docPath(), copyTo: dir })
+      const r = await window.cinnabar.importImage({ source: this.file(href) ?? href, docPath: this.docPath(), copyTo: dir })
       return r.ok ? r.src! : null
     })
   }
   async clean(): Promise<void> {
     const docPath = this.docPath()
     if (!docPath) { toast(tr('请先保存文档', 'Save the document first')); return }
-    const { removed, message } = await window.mojian.cleanImages({ docPath, copyTo: this.copyTo, text: this.editor.getText() })
+    const { removed, message } = await window.cinnabar.cleanImages({ docPath, copyTo: this.copyTo, text: this.editor.getText() })
     for (const p of removed) this.managed.delete(p.toLowerCase())
     if (message) toast(message)
   }
@@ -250,7 +250,7 @@ export class ImageActions {
     await this.rewriteAll(async (href) => {
       const path = this.file(href)
       if (!path) return null
-      const r = await window.mojian.importImage({ source: path, docPath: this.docPath(), copyTo: '@upload' })
+      const r = await window.cinnabar.importImage({ source: path, docPath: this.docPath(), copyTo: '@upload' })
       if (!r.ok && r.message) toast(r.message)
       return r.ok ? r.src! : null
     })

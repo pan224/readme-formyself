@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, start } from './harness.mjs'
 
-const installer = Buffer.alloc(3_000_000, 'mojian')
+const installer = Buffer.alloc(3_000_000, 'cinnabar')
 const sha = (b) => createHash('sha512').update(b).digest('base64')
 let release = { version: '99.0.0', file: 'S.exe', sha512: sha(installer) }
 let served = installer
@@ -19,10 +19,10 @@ const server = createServer((req, res) => {
 server.unref()
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const until = async (fn, what, ms = 6000) => { const end = Date.now() + ms; for (;;) { const x = await fn(); if (x) return x; if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise((r) => setTimeout(r, 40)) } }
-const leftovers = () => readdirSync(tmpdir()).filter((f) => f.startsWith('mojian-update-'))
+const leftovers = () => readdirSync(tmpdir()).filter((f) => f.startsWith('cinnabar-update-'))
 const before = new Set(leftovers())
 
-const env = { MOJIAN_UPDATE_FROM: `http://127.0.0.1:${server.address().port}` }
+const env = { CINNABAR_UPDATE_FROM: `http://127.0.0.1:${server.address().port}` }
 // Whoever does not want it is not looked after.
 const quiet = await start({ env, settings: { checkUpdates: false } })
 await quiet.page.waitForTimeout(1200)
@@ -63,7 +63,7 @@ await step('says so when there is nothing', async () => {
   await settle()
 })
 await step('a declined update downloads nothing', async () => {
-  release = { version: '99.0.0', file: 'Mojian-Setup-99.0.0.exe', sha512: sha(installer) }
+  release = { version: '99.0.0', file: 'Cinnabar-Setup-99.0.0.exe', sha512: sha(installer) }
   asked.length = 0
   assert.match((await check(2))[0], /有新版本 99\.0\.0/)
   await settle()
@@ -101,7 +101,7 @@ await step('the installer starts when the app has ended', async () => {
   assert.ok(await Promise.race([gone.then(() => true), new Promise((r) => setTimeout(r, 8000, false))]), 'the app did not end')
   assert.deepEqual(asked, [])
   const [path, args] = JSON.parse(readFileSync(note, 'utf8'))
-  assert.match(path, /mojian-update-[^\\]+\\Mojian-Setup-99\.0\.0\.exe$/)
+  assert.match(path, /cinnabar-update-[^\\]+\\Cinnabar-Setup-99\.0\.0\.exe$/)
   assert.deepEqual(readFileSync(path), installer)
   assert.deepEqual(args, ['--updated', '--force-run'])
 })

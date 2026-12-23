@@ -195,7 +195,7 @@ export type SaveResult =
   | { ok: true; file: DocFile }
   | { ok: false; reason: 'cancelled' | 'conflict' | 'error'; message?: string }
 
-/** The API the preload script exposes as `window.mojian`. */
+/** The API the preload script exposes as `window.cinnabar`. */
 export interface Bridge {
   init(): Promise<InitialState>
   onCommand(cb: (id: string, arg?: unknown) => void): void

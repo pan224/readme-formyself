@@ -80,7 +80,7 @@ export class App {
       current: () => this.file.path,
       jump: (i) => this.editor.jumpToHeading(i),
       // By way of the main process, which remembers the folder for the next start.
-      setFolder: (p) => window.mojian.openPath(p, false),
+      setFolder: (p) => window.cinnabar.openPath(p, false),
       moved: (from, to) => {
         const { path } = this.file
         if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
@@ -118,7 +118,7 @@ export class App {
   private detach(): void {
     this.file = this.blank()
     this.draftId = crypto.randomUUID()
-    window.mojian.detachFile()
+    window.cinnabar.detachFile()
   }
   get name(): string { return this.file.path ? basename(this.file.path) : tr('未命名', 'Untitled') + '.md' }
   get dirty(): boolean { return this.editor.dirty }
@@ -130,7 +130,7 @@ export class App {
     // Apply at once; the main process stores it and echoes it to every window.
     Object.assign(this.settings, p)
     this.applyLayout()
-    void window.mojian.setSettings(p)
+    void window.cinnabar.setSettings(p)
   }
 
   private applyLayout(): void {
@@ -155,7 +155,7 @@ export class App {
 
   private pushMenu(): void {
     const s = this.settings
-    window.mojian.setMenuState({
+    window.cinnabar.setMenuState({
       sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
       sidebarVisible: s.sidebarVisible, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
     })
@@ -180,14 +180,14 @@ export class App {
     }
     link.onload = ready
     link.onerror = () => { link.remove(); if (id !== 'github') this.loadTheme('github') }
-    link.href = `mojian://theme/${encodeURIComponent(id)}.css?v=${Date.now()}`
+    link.href = `cinnabar://theme/${encodeURIComponent(id)}.css?v=${Date.now()}`
     document.head.append(link)
   }
 
   private listen(): void {
-    const { mojian } = window
-    mojian.onCommand((id, arg) => { if (!this.run(id, arg)) this.passOn(id) })
-    mojian.onSettings((s, theme) => {
+    const { cinnabar } = window
+    cinnabar.onCommand((id, arg) => { if (!this.run(id, arg)) this.passOn(id) })
+    cinnabar.onSettings((s, theme) => {
       const before = this.settings
       this.settings = s
       this.applyLayout()
@@ -201,10 +201,10 @@ export class App {
       this.countSoon()
       this.themePanel?.update()
     })
-    mojian.onLoadFile((f) => this.show(f))
-    mojian.onFileChanged((f) => void this.externalChange(f))
-    mojian.onFolderChanged(() => void this.sidebar.refresh())
-    mojian.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
+    cinnabar.onLoadFile((f) => this.show(f))
+    cinnabar.onFileChanged((f) => void this.externalChange(f))
+    cinnabar.onFolderChanged(() => void this.sidebar.refresh())
+    cinnabar.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
     // Hides the placeholder while an input method is composing into the empty document.
     $('content').addEventListener('compositionstart', () => document.body.classList.add('composing'))
     $('content').addEventListener('compositionend', () => document.body.classList.remove('composing'))
@@ -218,13 +218,13 @@ export class App {
     $('content').addEventListener('scroll', () => this.placeSoon(), { passive: true })
     window.addEventListener('beforeunload', () => this.keepPlace())
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
-    $('source').addEventListener('contextmenu', () => void window.mojian.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
+    $('source').addEventListener('contextmenu', () => void window.cinnabar.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
     // Files dropped outside the text open instead of navigating.
     document.addEventListener('dragover', (e) => e.preventDefault())
     document.addEventListener('drop', (e) => {
       if (e.defaultPrevented) return
       e.preventDefault()
-      for (const f of e.dataTransfer?.files ?? []) { const p = mojian.pathForFile(f); if (MARKDOWN_FILE.test(p)) mojian.openPath(p, false) }
+      for (const f of e.dataTransfer?.files ?? []) { const p = cinnabar.pathForFile(f); if (MARKDOWN_FILE.test(p)) cinnabar.openPath(p, false) }
     })
     this.footnoteTips()
   }
@@ -258,7 +258,7 @@ export class App {
 
   private syncState = debounce(() => {
     const { dirty } = this
-    window.mojian.setDocState({ dirty, title: `${dirty ? '• ' : ''}${this.name} - Mojian` })
+    window.cinnabar.setDocState({ dirty, title: `${dirty ? '• ' : ''}${this.name} - Cinnabar` })
     this.menuBar?.setTitle(this.name, dirty)
   }, 30)
   private countSoon = debounce(() => {
@@ -268,13 +268,13 @@ export class App {
   private recountSoon = debounce(() => this.find.updateCount(), 200)
   private autoSaveSoon = debounce(() => { if (this.dirty && this.file.path) void this.save({ quiet: true }) }, 1500)
   private draftSoon = debounce(() => {
-    if (this.dirty) window.mojian.saveDraft({ id: this.draftId, path: this.file.path, content: this.editor.getText(), time: Date.now() })
-    else window.mojian.removeDraft(this.draftId)
+    if (this.dirty) window.cinnabar.saveDraft({ id: this.draftId, path: this.file.path, content: this.editor.getText(), time: Date.now() })
+    else window.cinnabar.removeDraft(this.draftId)
   }, 2000)
 
   private dropDraft(): void {
     this.draftSoon.cancel()
-    window.mojian.removeDraft(this.draftId)
+    window.cinnabar.removeDraft(this.draftId)
   }
 
   private recover(draft: Draft, file: DocFile | null): void {
@@ -328,7 +328,7 @@ export class App {
     if (!this.dirty) return true
     // When saving fails, go on to the question: it offers to leave without saving.
     if (this.settings.autoSave && this.file.path && await this.save()) return true
-    const choice = await window.mojian.confirmDiscard(this.name)
+    const choice = await window.cinnabar.confirmDiscard(this.name)
     if (choice === 'cancel') return false
     if (choice === 'save') return this.save()
     this.dropDraft()
@@ -337,9 +337,9 @@ export class App {
 
   private async openPath(path: string, o: { newWindow?: boolean; line?: number } = {}): Promise<void> {
     if (path.toLowerCase() === this.file.path?.toLowerCase()) { if (o.line !== undefined) this.editor.jumpToLine(o.line); this.editor.focus(); return }
-    if (o.newWindow) { window.mojian.openPath(path, true); return }
+    if (o.newWindow) { window.cinnabar.openPath(path, true); return }
     if (!await this.settle()) return
-    const f = await window.mojian.openFile(path)
+    const f = await window.cinnabar.openFile(path)
     if (f) this.show(f, o.line)
   }
 
@@ -359,7 +359,7 @@ export class App {
     const content = this.editor.getText()
     const hadPath = !!before
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
-    const r = await window.mojian.save({
+    const r = await window.cinnabar.save({
       path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
       saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled')
     })
@@ -380,9 +380,9 @@ export class App {
     await undoNames?.().catch(() => { /* the text goes on naming the files as they are now */ })
     if (r.reason === 'conflict') {
       if (o.quiet) return false
-      const pick = await window.mojian.confirm(tr('磁盘上的文件已被其他程序修改。', 'The file was changed by another program.'), this.file.path ?? '', [tr('覆盖', 'Overwrite'), tr('重新加载', 'Reload'), tr('取消', 'Cancel')], 2)
+      const pick = await window.cinnabar.confirm(tr('磁盘上的文件已被其他程序修改。', 'The file was changed by another program.'), this.file.path ?? '', [tr('覆盖', 'Overwrite'), tr('重新加载', 'Reload'), tr('取消', 'Cancel')], 2)
       if (pick === 0) return this.write({ ...o, force: true })
-      if (pick === 1) { const f = await window.mojian.openFile(this.file.path!); if (f) this.show(f) }
+      if (pick === 1) { const f = await window.cinnabar.openFile(this.file.path!); if (f) this.show(f) }
       return false
     }
     if (r.reason === 'error') toast(tr('保存失败：', 'Could not save: ') + r.message)
@@ -396,7 +396,7 @@ export class App {
     if (!here()) return
     if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) { this.file = { ...f }; return }
     if (this.dirty) {
-      const pick = await window.mojian.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
+      const pick = await window.cinnabar.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
       if (!here()) return
       // Having chosen, the next save may overwrite this version without asking again.
       if (pick !== 1) { this.file.mtime = f.mtime; return }
@@ -413,16 +413,16 @@ export class App {
 
   private openLink(href: string): void {
     if (href.startsWith('#')) { if (!this.editor.jumpTo(href.slice(1))) toast(tr('找不到标题：', 'Heading not found: ') + href); return }
-    void window.mojian.openExternal(href, this.file.path)
+    void window.cinnabar.openExternal(href, this.file.path)
   }
 
   private dropFiles(files: File[], pos: number): boolean {
-    const paths = files.map((f) => window.mojian.pathForFile(f)).filter(Boolean)
+    const paths = files.map((f) => window.cinnabar.pathForFile(f)).filter(Boolean)
     const images = paths.filter((p) => IMAGE_FILE.test(p))
     const others = paths.filter((p) => !IMAGE_FILE.test(p) && !MARKDOWN_FILE.test(p))
     if (images.length) void this.images.insertPaths(images, pos)
     else if (others.length) this.editor.insertAt(others.map((p) => this.linkTo(p)).join(' '), pos)
-    for (const p of paths) if (MARKDOWN_FILE.test(p)) window.mojian.openPath(p, false)
+    for (const p of paths) if (MARKDOWN_FILE.test(p)) window.cinnabar.openPath(p, false)
     return true
   }
 
@@ -434,7 +434,7 @@ export class App {
   }
 
   private dropSidebarPath(e: DragEvent, pos: number): boolean {
-    const path = e.dataTransfer?.getData('application/x-mojian-path')
+    const path = e.dataTransfer?.getData('application/x-cinnabar-path')
     if (!path) return false
     this.editor.insertAt(this.linkTo(path), pos)
     return true
@@ -482,27 +482,27 @@ export class App {
   private html = (tag: string) => this.wrap(`<${tag}>`, `</${tag}>`, (x) => x.type === 'html' && x.value === tag)
 
   private handlers: Record<string, Handler> = {
-    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.mojian.closeWindow(true) } },
+    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.cinnabar.closeWindow(true) } },
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
     notice: (text) => toast(String(text)),
-    updateFound: (v) => toast(tr(`有新版本 ${v}`, `Version ${v} is available`), { label: tr('更新…', 'Update…'), run: () => window.mojian.mainCommand('checkUpdate') }, 20_000),
+    updateFound: (v) => toast(tr(`有新版本 ${v}`, `Version ${v} is available`), { label: tr('更新…', 'Update…'), run: () => window.cinnabar.mainCommand('checkUpdate') }, 20_000),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (p) => this.setPath(String(p)),
     save: () => this.save(),
     saveAs: () => this.save({ as: true }),
     quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
-    reopenEncoding: async (enc) => { if (this.file.path && await this.settle()) { const f = await window.mojian.openFile(this.file.path, String(enc)); if (f) this.show(f) } },
-    revealFile: () => { if (this.file.path) window.mojian.reveal(this.file.path) },
+    reopenEncoding: async (enc) => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.file.path, String(enc)); if (f) this.show(f) } },
+    revealFile: () => { if (this.file.path) window.cinnabar.reveal(this.file.path) },
     revealInSidebar: () => { if (this.file.path) this.sidebar.reveal(this.file.path) },
     deleteFile: async () => {
       const { path } = this.file
-      if (!path || await window.mojian.confirm(tr(`确定要删除“${this.name}”吗？`, `Delete "${this.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
-      const r = await window.mojian.fileOp('trash', path)
-      if (r.ok) { this.dropDraft(); window.mojian.closeWindow(true) } else if (r.message) toast(r.message)
+      if (!path || await window.cinnabar.confirm(tr(`确定要删除“${this.name}”吗？`, `Delete "${this.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+      const r = await window.cinnabar.fileOp('trash', path)
+      if (r.ok) { this.dropDraft(); window.cinnabar.closeWindow(true) } else if (r.message) toast(r.message)
     },
     import: async () => {
-      const r = await window.mojian.importDoc()
+      const r = await window.cinnabar.importDoc()
       if (!r || !await this.settle()) return
       this.detach()
       this.load(r.markdown)
@@ -511,7 +511,7 @@ export class App {
       this.syncState()
     },
     export: (f) => this.export(f as ExportFormat),
-    print: async () => window.mojian.print(await this.exportHtml('pdf')),
+    print: async () => window.cinnabar.print(await this.exportHtml('pdf')),
     lineEnding: (v) => { if (this.file.lineEnding !== v) { this.file.lineEnding = v as LineEnding; this.editor.markUnsaved(); this.syncState(); this.pushMenu() } },
 
     undo: () => { const s = this.editor.source; return s ? cmUndo(s) : this.editor.run(undo) },
@@ -520,7 +520,7 @@ export class App {
     copyPlain: () => this.copyAs('plain'),
     copyHtml: () => this.copyAs('html'),
     pastePlain: async () => {
-      const text = await window.mojian.readClipboardText()
+      const text = await window.cinnabar.readClipboardText()
       const { source, view } = this.editor
       if (source) source.dispatch(source.state.replaceSelection(text))
       else if (isSourceBlock(view.state.selection.$from.parent) && view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')))
@@ -595,7 +595,7 @@ export class App {
     clearFormat: () => !this.editor.source && this.editor.run(cmd.clearFormat(this.editor)),
     link: () => this.insertLink(),
     openLink: () => { const l = this.linkAtCaret(); if (l) this.openLink(l.href!) },
-    copyLink: () => { const l = this.linkAtCaret(); if (l) window.mojian.writeClipboard({ text: l.href }) },
+    copyLink: () => { const l = this.linkAtCaret(); if (l) window.cinnabar.writeClipboard({ text: l.href }) },
     image: () => this.insertImage(),
     localImage: () => this.images.pick(),
     imageZoom: this.visual((z) => this.images.zoom(Number(z))),
@@ -655,7 +655,7 @@ export class App {
   run(id: string, arg?: unknown): boolean {
     const m = /^heading([1-6])$/.exec(id)
     const handler = m ? this.pm(cmd.setHeading(Number(m[1]))) : this.handlers[id]
-    if (!handler) { window.mojian.mainCommand(id, arg); return true }
+    if (!handler) { window.cinnabar.mainCommand(id, arg); return true }
     const r = handler(arg)
     if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
     return r !== false
@@ -670,19 +670,19 @@ export class App {
 
   private copyAs(kind: 'markdown' | 'plain' | 'html'): void {
     const { state } = this.editor.view
-    if (this.editor.source) { const { main } = this.editor.source.state.selection; window.mojian.writeClipboard({ text: this.editor.source.state.sliceDoc(main.from, main.to) }); return }
+    if (this.editor.source) { const { main } = this.editor.source.state.selection; window.cinnabar.writeClipboard({ text: this.editor.source.state.sliceDoc(main.from, main.to) }); return }
     if (state.selection.empty) return
-    if (kind === 'plain') window.mojian.writeClipboard({ text: selectionPlain(state, this.editor.inlineOptions()) })
+    if (kind === 'plain') window.cinnabar.writeClipboard({ text: selectionPlain(state, this.editor.inlineOptions()) })
     else {
       const markdown = selectionMarkdown(state, this.editor.serializeOptions())
-      if (kind === 'markdown') window.mojian.writeClipboard({ text: markdown })
-      else void docToHtml(parseMarkdown(markdown).doc, this.editor.htmlOptions(false)).then((html) => window.mojian.writeClipboard({ text: html }))
+      if (kind === 'markdown') window.cinnabar.writeClipboard({ text: markdown })
+      else void docToHtml(parseMarkdown(markdown).doc, this.editor.htmlOptions(false)).then((html) => window.cinnabar.writeClipboard({ text: html }))
     }
   }
 
   private async writeRich(doc: Parameters<typeof docToHtml>[0]): Promise<void> {
     const { Serializer } = await import('./editor/serialize')
-    window.mojian.writeClipboard({ text: new Serializer(this.editor.serializeOptions()).blocks(doc), html: forOtherPrograms(await docToHtml(doc, this.editor.htmlOptions(false))) })
+    window.cinnabar.writeClipboard({ text: new Serializer(this.editor.serializeOptions()).blocks(doc), html: forOtherPrograms(await docToHtml(doc, this.editor.htmlOptions(false))) })
   }
 
   private async insertTable(): Promise<void> {
@@ -709,7 +709,7 @@ export class App {
       this.editor.run((s, d) => { d?.(s.tr.insertText(at.text.slice(existing.openEnd, existing.closeStart), at.start + existing.from, at.start + existing.to)); return true })
       return
     }
-    const clip = (await window.mojian.readClipboardText()).trim()
+    const clip = (await window.cinnabar.readClipboardText()).trim()
     const url = /^(https?:\/\/|mailto:)\S+$/i.test(clip) ? clip : ''
     const { from, to } = view.state.selection
     const text = view.state.doc.textBetween(from, to)
@@ -721,7 +721,7 @@ export class App {
 
   private async insertImage(): Promise<void> {
     const { view, source } = this.editor
-    const clip = (await window.mojian.readClipboardText()).trim()
+    const clip = (await window.cinnabar.readClipboardText()).trim()
     const url = /^https?:\/\/\S+$/i.test(clip) || IMAGE_FILE.test(clip) && !/\s/.test(clip) ? clip : ''
     if (source) { source.dispatch(source.state.replaceSelection(`![](${url})`)); return }
     const { from } = view.state.selection
@@ -748,7 +748,7 @@ export class App {
     // Paper is white: a dark screen theme would print dark pages.
     const paper = format === 'pdf' && this.themeDark && !this.settings.exportTheme
     if (this.editor.source) this.run('sourceMode')
-    const dark = this.settings.exportTheme ? !!(await window.mojian.themes()).find((t) => t.id === theme)?.dark : this.themeDark && !paper
+    const dark = this.settings.exportTheme ? !!(await window.cinnabar.themes()).find((t) => t.id === theme)?.dark : this.themeDark && !paper
     return buildHtml(this.editor, this.settings, stem(this.name), format, paper ? 'github' : theme, dark)
   }
 
@@ -757,8 +757,8 @@ export class App {
     const title = stem(this.name)
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
-    const r = await window.mojian.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor), meta } : { html: await this.exportHtml(format) }) })
-    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.mojian.reveal(r.path!) })
+    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor), meta } : { html: await this.exportHtml(format) }) })
+    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) })
     return r.ok ? r.path! : null
   }
 
@@ -784,7 +784,7 @@ export class App {
     ]
   }
   private async tableMenu(): Promise<void> {
-    const id = await window.mojian.popupMenu(this.tableItems())
+    const id = await window.cinnabar.popupMenu(this.tableItems())
     if (id) this.run(id)
   }
 
@@ -819,7 +819,7 @@ export class App {
         { id: 'table', label: tr('表格', 'Table') }, { id: 'codeBlock', label: tr('代码块', 'Code Fences') }, { id: 'mathBlock', label: tr('公式块', 'Math Block') }, { id: 'toc', label: tr('内容目录', 'Table of Contents') }, { id: 'frontMatter', label: 'YAML Front Matter' }, { separator: true },
         { id: 'insertBefore', label: tr('段落（上方）', 'Paragraph (before)') }, { id: 'insertAfter', label: tr('段落（下方）', 'Paragraph (after)') }] }
     ]
-    const id = await window.mojian.popupMenu(items)
+    const id = await window.cinnabar.popupMenu(items)
     if (id?.startsWith('zoom:')) this.run('imageZoom', Number(id.slice(5)))
     else if (id) this.run(id)
   }

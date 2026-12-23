@@ -14,9 +14,9 @@ import { saveState, settings, state } from './store'
 import { allWins, focused } from './windows'
 
 const PAGE = 'https://github.com/pan224/readme-formyself/releases'
-const test = process.env.MOJIAN_E2E ? process.env.MOJIAN_UPDATE_FROM : undefined
+const test = process.env.CINNABAR_E2E ? process.env.CINNABAR_UPDATE_FROM : undefined
 const SOURCE = test ?? `${PAGE}/latest/download`
-const PREFIX = 'mojian-update-'
+const PREFIX = 'cinnabar-update-'
 const DAY = 24 * 3_600_000
 
 /** Whether this copy was put here by the installer; one that was merely unpacked is not replaced by it. */
@@ -78,7 +78,7 @@ async function download({ version, file, sha512 }: Release): Promise<void> {
 async function offerInstall(): Promise<void> {
   const { response } = await box({
     type: 'question', message: tr(`${ready!.version} 已下载好，现在安装吗？`, `${ready!.version} is ready. Install it now?`),
-    detail: tr('安装时会关闭墨笺，没有保存的内容会先询问。', 'Mojian closes for this and asks about unsaved text first.'),
+    detail: tr('安装时会关闭 Cinnabar，没有保存的内容会先询问。', 'Cinnabar closes for this and asks about unsaved text first.'),
     buttons: [tr('关闭并安装', 'Close and Install'), tr('退出时再安装', 'Install When I Quit')], defaultId: 0, cancelId: 1
   })
   if (response === 0) app.quit()
@@ -93,7 +93,7 @@ export async function checkForUpdate(): Promise<void> {
     const release = await latest()
     const now = app.getVersion()
     if (!release) { await box({ type: 'info', message: tr('还没有发布过安装包', 'Nothing has been released yet'), detail: tr(`当前版本 ${now}`, `This is ${now}`) }); return }
-    if (!isNewer(release.version, now)) { await box({ type: 'info', message: tr('已经是最新版本', 'Mojian is up to date'), detail: tr(`当前版本 ${now}`, `This is ${now}`) }); return }
+    if (!isNewer(release.version, now)) { await box({ type: 'info', message: tr('已经是最新版本', 'Cinnabar is up to date'), detail: tr(`当前版本 ${now}`, `This is ${now}`) }); return }
     const message = tr(`有新版本 ${release.version}`, `Version ${release.version} is available`)
     if (!installed()) {
       const { response } = await box({

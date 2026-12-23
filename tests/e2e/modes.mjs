@@ -5,7 +5,7 @@ import { assert, output, root, suite } from './harness.mjs'
 const MD = '# Title\n\nPara with **bold** and *it*.\n\n```mermaid\ngraph LR\n  A-->B\n```\n\n$$\nx^2\n$$\n\n| a | b |\n|---|:-:|\n| 1 | $y$ |\n\n- [x] done\n\n> [!NOTE]\n> hi\n\n```js\nlet a = 1\n```\n\nEnd[^1].\n\n[^1]: note\n'
 
 // Chromium logs a CSP notice when the sanitizer parses an inline handler, before stripping it.
-await suite('modes', { ignore: /inline event handler/, files: { 'doc.md': MD }, open: 'doc.md', env: { MOJIAN_EXPORT_TO: join(output, 'export') } }, {
+await suite('modes', { ignore: /inline event handler/, files: { 'doc.md': MD }, open: 'doc.md', env: { CINNABAR_EXPORT_TO: join(output, 'export') } }, {
   'source mode round trip': async (t) => {
     await t.caret('bold', 2)
     await t.press('Control+/')
@@ -71,7 +71,7 @@ await suite('modes', { ignore: /inline event handler/, files: { 'doc.md': MD }, 
     assert.equal(readFileSync(join(output, 'export.pdf')).subarray(0, 5).toString(), '%PDF-')
     const html = readFileSync(join(output, 'export.html'), 'utf8')
     for (const bit of ['<h1 id="title">Title</h1>', '<strong>bold</strong>', '<svg', 'class="katex', 'cm-keyword', 'md-alert-note', 'class="footnotes"', 'font/woff2;base64']) assert.ok(html.includes(bit), bit)
-    assert.ok(!html.includes('mojian://'))
+    assert.ok(!html.includes('cinnabar://'))
     assert.ok(readFileSync(join(output, 'export.png')).length > 10000)
   },
   'preferences window writes settings': async (t) => {
@@ -96,7 +96,7 @@ await suite('modes', { ignore: /inline event handler/, files: { 'doc.md': MD }, 
   'menus build in both languages': async (t) => {
     const labels = () => t.app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label))
     assert.deepEqual((await labels()).length, 7)
-    await t.page.evaluate(() => window.mojian.setSettings({ language: 'en' }))
+    await t.page.evaluate(() => window.cinnabar.setSettings({ language: 'en' }))
     await t.page.waitForTimeout(150)
     assert.equal((await labels())[0], '&File')
   }

@@ -11,7 +11,7 @@ await suite('windows', {
 }, {
   'a second launch opens in the running app': async (t) => {
     const opened = t.app.waitForEvent('window', { timeout: 10000 })
-    const second = spawn(...(process.env.MOJIAN_EXE ? [process.env.MOJIAN_EXE, [join(t.work, 'b.md')]] : [join(root, 'node_modules/electron/dist/electron.exe'), [root, join(t.work, 'b.md')]]), { env: { ...process.env, MOJIAN_USER_DATA: t.profile, MOJIAN_E2E: '1' }, stdio: 'ignore' })
+    const second = spawn(...(process.env.CINNABAR_EXE ? [process.env.CINNABAR_EXE, [join(t.work, 'b.md')]] : [join(root, 'node_modules/electron/dist/electron.exe'), [root, join(t.work, 'b.md')]]), { env: { ...process.env, CINNABAR_USER_DATA: t.profile, CINNABAR_E2E: '1' }, stdio: 'ignore' })
     const win = await opened
     await win.waitForFunction(() => window.__app?.name === 'b.md')
     if (second.exitCode === null) await new Promise((r) => { second.once('exit', r); setTimeout(() => { second.kill(); r() }, 5000) })
@@ -28,8 +28,8 @@ await suite('windows', {
   },
   'upload command supplies the address': async (t) => {
     writeFileSync(join(t.dir, 'up.cjs'), 'console.log("Upload Success:"); console.log("https://img.test/" + require("path").basename(process.argv[2]))')
-    await t.page.evaluate((c) => window.mojian.setSettings({ imageUploadCommand: c, imageInsertAction: 'upload' }), `"${process.execPath}" "${join(t.dir, 'up.cjs')}"`)
-    const r = await t.page.evaluate((p) => window.mojian.importImage({ source: p, docPath: null, copyTo: null }), join(t.work, 'pic one.png'))
+    await t.page.evaluate((c) => window.cinnabar.setSettings({ imageUploadCommand: c, imageInsertAction: 'upload' }), `"${process.execPath}" "${join(t.dir, 'up.cjs')}"`)
+    const r = await t.page.evaluate((p) => window.cinnabar.importImage({ source: p, docPath: null, copyTo: null }), join(t.work, 'pic one.png'))
     assert.deepEqual(r, { ok: true, src: 'https://img.test/pic one.png' })
   },
   'drag and drop moves text': async (t) => {
@@ -48,7 +48,7 @@ await suite('windows', {
   },
   'autosave writes without asking': async (t) => {
     await t.load('')
-    await t.page.evaluate((p) => { window.mojian.setSettings({ autoSave: true }); return window.__app.openPath(p) }, join(t.work, 'b.md'))
+    await t.page.evaluate((p) => { window.cinnabar.setSettings({ autoSave: true }); return window.__app.openPath(p) }, join(t.work, 'b.md'))
     await t.page.waitForFunction(() => window.__app.name === 'b.md')
     await t.press('Control+End')
     await t.type(' saved')

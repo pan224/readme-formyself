@@ -4,6 +4,7 @@ import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState } from '../shared/types'
+import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { readDoc, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
@@ -87,7 +88,7 @@ export function unifiedFrame() {
 export function createWindow(init: Partial<Win['init']> = {}): Win {
   const ownTitleBar = settings.windowStyle !== 'classic'
   const win = new BrowserWindow({
-    ...nextBounds(), minWidth: 480, minHeight: 300, show: false, title: 'Mojian',
+    ...nextBounds(), minWidth: 480, minHeight: 300, show: false, title: 'Cinnabar',
     ...(ownTitleBar ? unifiedFrame() : { backgroundColor: themeColors(activeTheme()).color }),
     webPreferences: { preload: preloadPath(), sandbox: true, contextIsolation: true, spellcheck: true }
   })
@@ -104,7 +105,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   win.webContents.on('context-menu', (_e, params) => { w.context = params })
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(settings.zoom))
   // Tests must not steal focus from whoever is using the computer.
-  win.once('ready-to-show', () => (process.env.MOJIAN_E2E ? win.showInactive() : win.show()))
+  win.once('ready-to-show', () => (process.env.CINNABAR_E2E ? win.showInactive() : win.show()))
   win.on('focus', () => onFocusChange())
   win.on('enter-full-screen', () => win.webContents.send('fullscreen', true))
   win.on('leave-full-screen', () => win.webContents.send('fullscreen', false))
@@ -274,5 +275,5 @@ export async function pendingDrafts(): Promise<Draft[]> {
 }
 
 /** Files and folders named on a command line; "Open with" may name any kind of file. In development Electron's own app path is among the arguments. */
-export const pathArgs = (argv: string[]) => argv.slice(1).filter((a) => !a.startsWith('-') && existsSync(a) &&
+export const pathArgs = (argv: string[]) => argv.slice(1).map(cleanArg).filter((a) => !a.startsWith('-') && existsSync(a) &&
   (app.isPackaged || resolve(a) !== resolve(app.getAppPath())))

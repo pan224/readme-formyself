@@ -98,7 +98,7 @@ export class Sidebar {
     this.rows.clear()
     this.left.clear()
     this.expanded.clear()
-    window.mojian.watchFolder(path)
+    window.cinnabar.watchFolder(path)
     if (path) this.expandTo(this.host.current())
     void this.draw()
   }
@@ -152,7 +152,7 @@ export class Sidebar {
     if (this.mode === 'outline') { this.drawOutline(); return }
     if (!this.folder) {
       this.fill('none', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),
-        h('button', { onclick: async () => { const p = await window.mojian.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…')))])
+        h('button', { onclick: async () => { const p = await window.cinnabar.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…')))])
       return
     }
     // Redrawing would remove the field a name is being typed into; the drawing follows when that is done.
@@ -209,7 +209,7 @@ export class Sidebar {
 
   private async level(dir: string): Promise<FileEntry[]> {
     let l = this.levels.get(dir)
-    if (!l) this.levels.set(dir, l = window.mojian.readFolder(dir))
+    if (!l) this.levels.set(dir, l = window.cinnabar.readFolder(dir))
     const group = this.host.settings().groupByFolder
     return [...await l].sort((a, b) => (group ? Number(b.isDir) - Number(a.isDir) : 0) || this.compare(a, b))
   }
@@ -231,7 +231,7 @@ export class Sidebar {
       style: `padding-left:${10 + depth * 14}px`, title: e.path, draggable: true, data: { path: e.path },
       onclick: (ev: MouseEvent) => { if (e.isDir) this.toggle(e.path); else this.host.open(e.path, { newWindow: ev.ctrlKey }) },
       oncontextmenu: (ev: Event) => { ev.preventDefault(); void this.menu(e) },
-      ondragstart: (ev: DragEvent) => { ev.dataTransfer!.setData('application/x-mojian-path', e.path); ev.dataTransfer!.setData('text/plain', e.path) }
+      ondragstart: (ev: DragEvent) => { ev.dataTransfer!.setData('application/x-cinnabar-path', e.path); ev.dataTransfer!.setData('text/plain', e.path) }
     }, e.isDir ? h('span', { className: 'file-caret' }, icon('chevron')) : h('span', { className: 'file-caret' }), icon(e.isDir ? 'folder' : 'file'), h('span', { className: 'file-name' }, e.isDir ? e.name : e.name.replace(/\.(md|markdown)$/i, '')))
     if (e.isDir) {
       row.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.stopPropagation(); row.classList.add('drop') })
@@ -247,7 +247,7 @@ export class Sidebar {
   }
 
   private async list(root: string): Promise<HTMLElement[]> {
-    const files = [...await (this.files ??= window.mojian.listFiles(root))].sort((a, b) => this.compare(a, b))
+    const files = [...await (this.files ??= window.cinnabar.listFiles(root))].sort((a, b) => this.compare(a, b))
     const item = (f: FileSummary) => this.row(f.path, `list ${f.mtime} ${f.excerpt}`, () => h('div', {
       className: 'article', title: f.path,
       onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey }),
@@ -295,7 +295,7 @@ export class Sidebar {
     const { results } = this.search
     if (!this.folder || !query) { results.replaceChildren(); return }
     const id = ++this.searchId
-    const hits = await window.mojian.searchFolder(this.folder, { query, ...this.search.flags })
+    const hits = await window.cinnabar.searchFolder(this.folder, { query, ...this.search.flags })
     if (id !== this.searchId) return
     const groups = Map.groupBy(hits, (x: SearchHit) => x.path)
     results.replaceChildren(
@@ -308,8 +308,8 @@ export class Sidebar {
 
   // File operations -------------------------------------------------------------------------------
 
-  private async op(op: Parameters<typeof window.mojian.fileOp>[0], path: string, arg?: string): Promise<string | null> {
-    const r = await window.mojian.fileOp(op, path, arg)
+  private async op(op: Parameters<typeof window.cinnabar.fileOp>[0], path: string, arg?: string): Promise<string | null> {
+    const r = await window.cinnabar.fileOp(op, path, arg)
     if (!r.ok && r.message) toast(r.message)
     if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.moved(path, r.path)
     await this.refresh()
@@ -349,12 +349,12 @@ export class Sidebar {
 
   private async dropOn(e: DragEvent, dir: string): Promise<void> {
     e.preventDefault()
-    const own = e.dataTransfer?.getData('application/x-mojian-path')
+    const own = e.dataTransfer?.getData('application/x-cinnabar-path')
     if (own) { if (dirname(own) !== dir) await this.op('move', own, dir); return }
     for (const item of [...e.dataTransfer?.items ?? []]) {
       const folder = item.webkitGetAsEntry()?.isDirectory
       const file = item.getAsFile()
-      const path = file && window.mojian.pathForFile(file)
+      const path = file && window.cinnabar.pathForFile(file)
       if (!path) continue
       if (folder) this.host.setFolder(path)
       else if (/\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i.test(path)) this.host.open(path)
@@ -373,7 +373,7 @@ export class Sidebar {
       { id: 'copyPath', label: tr('复制文件路径', 'Copy File Path') }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer') }, { id: 'refresh', label: tr('刷新', 'Refresh') }
     ]
     const path = e?.path ?? this.folder!
-    switch (await window.mojian.popupMenu(items)) {
+    switch (await window.cinnabar.popupMenu(items)) {
       case 'open': if (e!.isDir) this.toggle(path); else this.host.open(path); break
       case 'window': this.host.open(path, { newWindow: true }); break
       case 'newFile': await this.create('newFile', dir); break
@@ -382,10 +382,10 @@ export class Sidebar {
       case 'rename': await this.rename(e!); break
       case 'duplicate': await this.op('duplicate', path); break
       case 'trash':
-        if (await window.mojian.confirm(tr(`确定要删除“${e!.name}”吗？`, `Delete "${e!.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) === 0) await this.op('trash', path)
+        if (await window.cinnabar.confirm(tr(`确定要删除“${e!.name}”吗？`, `Delete "${e!.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) === 0) await this.op('trash', path)
         break
-      case 'copyPath': window.mojian.writeClipboard({ text: path }); break
-      case 'reveal': window.mojian.reveal(path); break
+      case 'copyPath': window.cinnabar.writeClipboard({ text: path }); break
+      case 'reveal': window.cinnabar.reveal(path); break
       case 'refresh': await this.refresh(); break
     }
   }
@@ -393,7 +393,7 @@ export class Sidebar {
   private async sortMenu(): Promise<void> {
     const s = this.host.settings()
     const sort = (id: Settings['fileSort'], label: string): PopupItem => ({ id: 'sort:' + id, label, checked: s.fileSort === id })
-    const id = await window.mojian.popupMenu([
+    const id = await window.cinnabar.popupMenu([
       { id: 'group', label: tr('按文件夹分组', 'Group by Folder'), checked: s.groupByFolder }, { separator: true },
       sort('natural', tr('自然排序', 'Natural Order')), sort('name', tr('按名称', 'By Name')), sort('modified', tr('按修改时间', 'By Modified Date')), sort('created', tr('按创建时间', 'By Created Date')), { separator: true },
       { id: 'asc', label: tr('升序', 'Ascending'), checked: !s.fileSortDesc }, { id: 'desc', label: tr('降序', 'Descending'), checked: s.fileSortDesc }
@@ -406,14 +406,14 @@ export class Sidebar {
   }
 
   private async folderMenu(): Promise<void> {
-    const { folders } = await window.mojian.recent()
-    const id = await window.mojian.popupMenu([
+    const { folders } = await window.cinnabar.recent()
+    const id = await window.cinnabar.popupMenu([
       { id: 'choose', label: tr('打开文件夹…', 'Open Folder…') }, { id: 'refresh', label: tr('刷新', 'Refresh') }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer') }, { separator: true },
       ...folders.map((f) => ({ id: 'go:' + f, label: f.replaceAll('&', '&&'), checked: f === this.folder }))
     ])
-    if (id === 'choose') { const p = await window.mojian.chooseFolder(); if (p) this.host.setFolder(p) }
+    if (id === 'choose') { const p = await window.cinnabar.chooseFolder(); if (p) this.host.setFolder(p) }
     else if (id === 'refresh') void this.refresh()
-    else if (id === 'reveal') window.mojian.reveal(this.folder!)
+    else if (id === 'reveal') window.cinnabar.reveal(this.folder!)
     else if (id?.startsWith('go:')) this.host.setFolder(id.slice(3))
   }
 }

@@ -8,13 +8,13 @@ import { tr } from '../shared/i18n'
 import { userDir } from './store'
 
 /**
- * `mojian://` hosts:
+ * `cinnabar://` hosts:
  *   app/…            built renderer files
  *   file/<encoded>   local media referenced by a document (extension allow-list)
  *   theme/<path>     theme CSS and its assets; user themes shadow built-in ones
  *   export/<id>      in-memory HTML being printed or converted
  */
-export const SCHEME = 'mojian'
+export const SCHEME = 'cinnabar'
 const MEDIA = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif', '.apng', '.tif', '.tiff',
   '.mp4', '.webm', '.ogv', '.mov', '.m4v', '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.pdf'])
 

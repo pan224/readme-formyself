@@ -1,6 +1,6 @@
 import { app, nativeTheme } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { Settings } from '../shared/types'
 import { defaultSettings, migrateSettings, sanitizeSettings, SETTINGS_VERSION } from '../shared/settings'
 import { setLocale } from '../shared/i18n'
@@ -56,7 +56,17 @@ export function shortcuts(): Record<string, string> {
 export const locale = (): 'zh' | 'en' =>
   settings.language === 'auto' ? (app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en') : settings.language
 
+/** Up to version 0.4 the app was called Mojian. What that left is copied once, and stays where it is as well. */
+function adoptOldProfile(): void {
+  const old = join(dirname(app.getPath('userData')), 'Mojian')
+  if (!existsSync(old) || existsSync(userDir('settings.json')) || existsSync(userDir('state.json'))) return
+  for (const name of ['settings.json', 'state.json', 'conf.user.json', 'themes', 'drafts', 'Custom Dictionary.txt']) {
+    try { if (existsSync(join(old, name))) cpSync(join(old, name), userDir(name), { recursive: true }) } catch { /* the rest is still worth having */ }
+  }
+}
+
 export function loadStore(): void {
+  adoptOldProfile()
   mkdirSync(userDir('themes'), { recursive: true })
   settings = sanitizeSettings(migrateSettings(readJson(userDir('settings.json'))))
   nativeTheme.themeSource = settings.colorMode
@@ -83,7 +93,7 @@ const bump = (list: string[], item: string, max = 20) => [item, ...list.filter((
 
 export function rememberFile(path: string): void {
   saveState({ recentFiles: bump(state.recentFiles, path), lastFile: path })
-  if (!process.env.MOJIAN_E2E) app.addRecentDocument(path)
+  if (!process.env.CINNABAR_E2E) app.addRecentDocument(path)
 }
 export function rememberFolder(path: string): void {
   saveState({ recentFolders: bump(state.recentFolders, path, 10), lastFolder: path })

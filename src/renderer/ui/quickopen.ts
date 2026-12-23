@@ -54,11 +54,11 @@ export async function quickOpen(folder: string | null, open: (path: string, newW
   document.body.append(panel)
   input.focus()
 
-  const recent = (await window.mojian.recent()).files
+  const recent = (await window.cinnabar.recent()).files
   files = recent
   draw()
   if (folder) {
-    const here = (await window.mojian.listFiles(folder)).map((f) => f.path)
+    const here = (await window.cinnabar.listFiles(folder)).map((f) => f.path)
     files = [...new Set([...recent, ...here])]
     if (panel.isConnected) draw()
   }

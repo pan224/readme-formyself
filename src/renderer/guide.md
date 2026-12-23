@@ -1,4 +1,4 @@
-# 墨笺快速上手 Quick Start
+# Cinnabar 快速上手 Quick Start
 
 [toc]
 

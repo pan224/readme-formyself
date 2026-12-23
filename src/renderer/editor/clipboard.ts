@@ -12,7 +12,7 @@ import { hasInline, n, schema } from './schema'
 import { changeCells, selectLine } from './commands'
 import type { Settings } from '../../shared/types'
 
-const MIME = 'application/x-mojian-slice'
+const MIME = 'application/x-cinnabar-slice'
 
 export interface ClipboardContext {
   settings(): Settings

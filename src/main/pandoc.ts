@@ -29,7 +29,7 @@ export function requirePandoc(): string {
 /** Runs Pandoc with a Lua filter over `input`. */
 async function pandoc(args: string[], filter: string, input: string | null, cwd?: string): Promise<string> {
   const exe = requirePandoc()
-  const lua = join(app.getPath('temp'), `mojian-${randomUUID()}.lua`)
+  const lua = join(app.getPath('temp'), `cinnabar-${randomUUID()}.lua`)
   await writeFile(lua, filter)
   try {
     return await new Promise((resolve, reject) => {

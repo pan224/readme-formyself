@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- document.svg for 16 to 24 pixels. -->
+  <path fill="#fffdf9" stroke="#a49c8f" stroke-linejoin="round" d="M2.500 .5 H9.500 L13.500 4.500 V15.500 H2.500 Z"/>
+  <path fill="none" stroke="#a49c8f" stroke-linejoin="round" d="M9.500 .5 V4.500 H13.500"/>
+  <rect x="5" y="6" width="7" height="7" rx="1" fill="#c93a25"/>
+  <path fill="#fff7ec" d="M7 8 H11 V9 H8 V10 H11 V11 H7 Z"/>
+</svg>

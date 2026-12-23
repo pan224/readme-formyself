@@ -1,6 +1,7 @@
 /** Starting the app without a file: it opens the folder the user opened last. */
 import { spawn } from 'node:child_process'
-import { renameSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, root, start } from './harness.mjs'
 
@@ -43,7 +44,7 @@ t = await step('the folder comes back, with its files in view', {}, async (t, pr
   assert.deepEqual([is.folder, is.tab, is.shown, is.text.trim(), is.dirty], [project, '文件', true, '', false])
   // Starting the app once more opens a second window on the same folder.
   const opened = t.app.waitForEvent('window', { timeout: 10000 })
-  const again = spawn(...(process.env.MOJIAN_EXE ? [process.env.MOJIAN_EXE, []] : [join(root, 'node_modules/electron/dist/electron.exe'), [root]]), { env: { ...process.env, MOJIAN_USER_DATA: t.profile, MOJIAN_E2E: '1' }, stdio: 'ignore' })
+  const again = spawn(...(process.env.CINNABAR_EXE ? [process.env.CINNABAR_EXE, []] : [join(root, 'node_modules/electron/dist/electron.exe'), [root]]), { env: { ...process.env, CINNABAR_USER_DATA: t.profile, CINNABAR_E2E: '1' }, stdio: 'ignore' })
   const win = await opened
   await win.waitForFunction((p) => window.__app?.sidebar.folder === p, project)
   if (again.exitCode === null) await new Promise((r) => { again.once('exit', r); setTimeout(() => { again.kill(); r() }, 5000) })
@@ -55,10 +56,10 @@ t = await step('a hidden side bar stays hidden', { settings: { sidebarVisible: f
   assert.equal((await sees(t.page)).shown, false)
   // A folder asked for by name is shown all the same.
   const opened = t.app.waitForEvent('window', { timeout: 10000 })
-  await t.page.evaluate((p) => window.mojian.openPath(p, true), join(project, '笔记'))
+  await t.page.evaluate((p) => window.cinnabar.openPath(p, true), join(project, '笔记'))
   const win = await opened
   await win.waitForFunction(() => window.__app && !document.getElementById('sidebar').hidden && document.querySelector('#sidebar-content')?.textContent.includes('一'))
-  await t.page.evaluate((p) => window.mojian.openPath(p, false), project)
+  await t.page.evaluate((p) => window.cinnabar.openPath(p, false), project)
   await folderIs(t, project)
 })
 await t.close({ keep: true })
@@ -66,7 +67,7 @@ await t.close({ keep: true })
 t = await step('an unsaved, unnamed text comes back beside the folder', { drafts: { 'd.json': { id: 'd', path: null, content: '草稿\n', time: 1 } } }, async (t, project) => {
   await folderIs(t, project)
   assert.equal((await sees(t.page)).text, '草稿\n')
-  await t.page.evaluate(() => window.mojian.removeDraft('d'))
+  await t.page.evaluate(() => window.cinnabar.removeDraft('d'))
   await t.page.waitForTimeout(100)
 })
 await t.close({ keep: true })
@@ -81,4 +82,26 @@ t = await step('a folder that is gone gives way to the one shown last', {}, asyn
   assert.notEqual((await sees(t.page)).folder, join(t.work, '项目'))
 })
 await t.close()
+
+// The app had another name before: its settings, drafts and themes come along.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'cinnabar-e2e-'))
+  const old = join(dir, 'Mojian')
+  for (const d of ['drafts', 'themes', '../work/旧']) mkdirSync(join(old, d), { recursive: true })
+  const settings = JSON.stringify({ version: 2, language: 'zh', colorMode: 'light', theme: 'mine', onLaunch: 'new', sidebarVisible: true, fontSize: 19 })
+  writeFileSync(join(old, 'settings.json'), settings)
+  writeFileSync(join(old, 'state.json'), JSON.stringify({ lastFolder: join(dir, 'work/旧'), recentFiles: [] }))
+  writeFileSync(join(old, 'themes/mine.css'), ':root { --bg-color: #abcdef; }')
+  writeFileSync(join(old, 'drafts/d.json'), JSON.stringify({ id: 'd', path: null, content: '没保存的\n', time: 1 }))
+  dirs = { dir }
+  const t = await start({ reuse: dirs, settings: null })
+  try {
+    await folderIs(t, join(dir, 'work/旧'))
+    const is = await t.page.evaluate(() => ({ text: window.__app.editor.getText(), size: window.__app.settings.fontSize, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg-color').trim() }))
+    assert.deepEqual(is, { text: '没保存的\n', size: 19, bg: '#abcdef' })
+    assert.equal(readFileSync(join(old, 'settings.json'), 'utf8'), settings)
+    console.log('  ok    launch › what the app left under its old name comes along')
+  } catch (e) { failed++; console.log(`  FAIL  launch › what the app left under its old name comes along\n        ${String(e.message).split('\n').slice(0, 20).join('\n        ')}`) }
+  await t.close()
+}
 process.exitCode = failed ? 1 : 0

@@ -40,7 +40,7 @@ export class MenuBar {
 
   /** Reads the menu again, for example after the language changed. */
   async load(): Promise<void> {
-    this.roots = await window.mojian.menu()
+    this.roots = await window.cinnabar.menu()
     this.names.replaceChildren(...this.roots.map((r, i) => h('button', {
       type: 'button', tabIndex: -1, role: 'menuitem', ariaHasPopup: 'menu', className: 'menu-name',
       onmousedown: () => { if (this.current === i && this.panels.length) this.close(); else void this.open(i) },
@@ -69,7 +69,7 @@ export class MenuBar {
     this.trim(0)
     this.highlight(i)
     // Read it afresh: check marks and recent files change.
-    const roots = await window.mojian.menu()
+    const roots = await window.cinnabar.menu()
     if (request !== this.request) return
     this.roots = roots
     const at = this.names.children[i].getBoundingClientRect()
@@ -137,7 +137,7 @@ export class MenuBar {
     this.select(panel, i)
     if (node.type === 'submenu') { this.enter(panel, false); return }
     this.close()
-    window.mojian.menuClick([...panel.path, i])
+    window.cinnabar.menuClick([...panel.path, i])
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -178,5 +178,5 @@ export function reportFrame(dark: boolean): void {
   const style = getComputedStyle(at)
   const clear = /^(transparent|rgba\(.*, 0\))$/
   const color = clear.test(style.backgroundColor) ? getComputedStyle(document.body).backgroundColor : style.backgroundColor
-  window.mojian.setFrame({ dark, color, symbol: style.color })
+  window.cinnabar.setFrame({ dark, color, symbol: style.color })
 }

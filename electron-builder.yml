@@ -1,5 +1,5 @@
-appId: app.mojian.editor
-productName: Mojian
+appId: app.cinnabar.editor
+productName: Cinnabar
 directories:
   output: release
   buildResources: build
@@ -9,21 +9,20 @@ files:
 extraResources:
   - from: resources/themes
     to: themes
+  # The icon of Markdown files in the Explorer, see build/installer.nsh.
+  - from: build/document.ico
+    to: document.ico
 asar: true
 win:
-  icon: build/icon.png
+  icon: build/icon.ico
   target: nsis
 nsis:
   # No spaces: GitHub would replace them, and latest.yml would name a file that is not there.
-  artifactName: Mojian-Setup-${version}.${ext}
+  artifactName: Cinnabar-Setup-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  shortcutName: 墨笺 Mojian
-fileAssociations:
-  - ext: [md, markdown, mdown, mkd]
-    name: Markdown Document
-    role: Editor
+  shortcutName: Cinnabar
 electronLanguages: [en-US, zh-CN]
 # Makes the build write latest.yml, which src/main/update.ts reads. Nothing is uploaded: the scripts pass --publish never.
 publish:

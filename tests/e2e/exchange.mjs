@@ -36,13 +36,13 @@ await suite('exchange', {
     assert.equal(iconv.decode(readFileSync(join(t.work, 'gbk.md')), 'gb18030').trimEnd(), readme.trimEnd() + '新增一句')
     await open(t, 'broken.md')
     assert.match(await t.text(), /^# 中文文档\n\n这里坏了一个字节\uFFFD，其余都好。/)
-    const list = await t.page.evaluate((p) => window.mojian.listFiles(p), t.work)
+    const list = await t.page.evaluate((p) => window.cinnabar.listFiles(p), t.work)
     assert.match(list.find((f) => f.name === 'gbk2.md').excerpt, /标题 内容/)
   },
   'other kinds of files are refused, hidden ones saved': async (t) => {
     writeFileSync(join(t.work, 'x.bin'), Buffer.from([1, 0, 2, 0, 0, 9]))
     await t.app.evaluate(({ dialog }) => { globalThis.__box = null; dialog.showErrorBox = (_t, text) => { globalThis.__box = text } })
-    await t.page.evaluate((p) => window.mojian.openPath(p), join(t.work, 'x.bin'))
+    await t.page.evaluate((p) => window.cinnabar.openPath(p), join(t.work, 'x.bin'))
     for (let i = 0; i < 40 && !await t.app.evaluate(() => globalThis.__box); i++) await t.page.waitForTimeout(50)
     assert.match(await t.app.evaluate(() => globalThis.__box), /不是文本文件/)
     writeFileSync(join(t.work, 'hidden.md'), 'a long first version')
@@ -55,11 +55,11 @@ await suite('exchange', {
   'folders with open files can be renamed and deleted': async (t) => {
     mkdirSync(join(t.work, 'del/deep'), { recursive: true })
     writeFileSync(join(t.work, 'del/deep/x.md'), 'x')
-    const [win] = await Promise.all([t.app.waitForEvent('window'), t.page.evaluate((p) => window.mojian.openPath(p, true), join(t.work, 'del/deep/x.md'))])
+    const [win] = await Promise.all([t.app.waitForEvent('window'), t.page.evaluate((p) => window.cinnabar.openPath(p, true), join(t.work, 'del/deep/x.md'))])
     await win.waitForFunction(() => window.__app?.name === 'x.md')
     await win.evaluate(() => window.__app.run('fileList'))
     await win.waitForTimeout(100)
-    const op = (...a) => t.page.evaluate((x) => window.mojian.fileOp(...x), a)
+    const op = (...a) => t.page.evaluate((x) => window.cinnabar.fileOp(...x), a)
     assert.deepEqual(await op('rename', join(t.work, 'del'), 'moved'), { ok: true, path: join(t.work, 'moved') })
     await win.waitForFunction((p) => window.__app.file.path === p && window.__app.sidebar.folder === p.slice(0, -5), join(t.work, 'moved/deep/x.md'), { timeout: 5000 })
     // The real Recycle Bin is left alone.
@@ -77,7 +77,7 @@ await suite('exchange', {
     symlinkSync(join(t.dir, 'far'), join(t.work, 'link'), 'junction')
     mkdirSync(join(t.work, 'loop'))
     symlinkSync(t.work, join(t.work, 'loop/back'), 'junction')
-    const [tree, list] = await t.page.evaluate(async (p) => [await window.mojian.readFolder(p), await window.mojian.listFiles(p)], t.work)
+    const [tree, list] = await t.page.evaluate(async (p) => [await window.cinnabar.readFolder(p), await window.cinnabar.listFiles(p)], t.work)
     assert.ok(tree.find((e) => e.name === 'link').isDir)
     assert.equal(list.filter((f) => f.name === 'linked.md').length, 1)
     assert.equal(list.filter((f) => f.name === 'a.md').length, 1)
@@ -85,7 +85,7 @@ await suite('exchange', {
   'a file named twice opens once': async (t) => {
     writeFileSync(join(t.work, 'twice.log'), 'twice')
     const path = join(t.work, 'twice.log')
-    await t.app.evaluate(({ app }, p) => { app.emit('second-instance', {}, ['mojian.exe', p, p], '') }, path)
+    await t.app.evaluate(({ app }, p) => { app.emit('second-instance', {}, ['cinnabar.exe', p, p], '') }, path)
     await t.page.waitForTimeout(900)
     const names = await Promise.all(t.app.windows().map((w) => w.evaluate(() => window.__app?.name)))
     assert.equal(names.filter((x) => x === 'twice.log').length, 1)
@@ -125,7 +125,7 @@ await suite('exchange', {
     const png = readFileSync(await exportTo(t, 'image', 'long.png'))
     const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)]
     assert.ok(width === 900 && height > 30_000, `${width} x ${height}`)
-    const seen = await t.page.evaluate(async (p) => { const i = new Image(); i.src = p; await i.decode(); return [i.naturalWidth, i.naturalHeight] }, 'mojian://file/' + encodeURIComponent(join(t.work, 'long.png')))
+    const seen = await t.page.evaluate(async (p) => { const i = new Image(); i.src = p; await i.decode(); return [i.naturalWidth, i.naturalHeight] }, 'cinnabar://file/' + encodeURIComponent(join(t.work, 'long.png')))
     assert.deepEqual(seen, [width, height])
   },
   'PDF keeps wide formulas and long tables on the page': async (t) => {

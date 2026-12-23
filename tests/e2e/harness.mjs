@@ -7,12 +7,12 @@ import { _electron } from 'playwright-core'
 export const root = resolve(import.meta.dirname, '../..')
 export const output = join(import.meta.dirname, 'output')
 mkdirSync(output, { recursive: true })
-/** Set MOJIAN_EXE to test a packaged build instead of `out/`. */
-const packaged = process.env.MOJIAN_EXE
+/** Set CINNABAR_EXE to test a packaged build instead of `out/`. */
+const packaged = process.env.CINNABAR_EXE
 
 /** Starts the built app with a throwaway profile and working folder, or with those of an earlier start (`reuse`). */
 export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse } = {}) {
-  const dir = reuse?.dir ?? mkdtempSync(join(tmpdir(), 'mojian-e2e-'))
+  const dir = reuse?.dir ?? mkdtempSync(join(tmpdir(), 'cinnabar-e2e-'))
   const work = join(dir, 'work')
   const profile = join(dir, 'profile')
   mkdirSync(work, { recursive: true })
@@ -22,12 +22,13 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     writeFileSync(join(work, name), body)
   }
   for (const [name, body] of Object.entries(drafts)) writeFileSync(join(profile, 'drafts', name), JSON.stringify(body))
-  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', ...settings }))
+  // `null`: a profile without settings, as on the very first start.
+  if (settings) writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', ...settings }))
   const app = await _electron.launch({
     // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.
     args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(packaged ? [] : [root]), ...(open ? [join(work, open)] : [])],
     executablePath: packaged ?? join(root, 'node_modules/electron/dist/electron.exe'),
-    env: { ...process.env, MOJIAN_USER_DATA: profile, MOJIAN_E2E: '1', ...env }
+    env: { ...process.env, CINNABAR_USER_DATA: profile, CINNABAR_E2E: '1', ...env }
   })
   const child = app.process()
   // A step can wait for ever, for example on an app that has gone. Ends below the limit in run.mjs, and takes the app along.

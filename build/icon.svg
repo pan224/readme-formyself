@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A seal in cinnabar: an angular C around a crystal, after the old form of 丹, a dot of cinnabar in a frame. -->
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#dc4a2f"/><stop offset="1" stop-color="#b3261a"/></linearGradient>
+  </defs>
+  <path fill="url(#ink)" d="M100 24 L236 23 L246 28 L258 23 L414 25 Q487 26 488 98 L489 330 L483 341 L488 352 L488 412 Q487 487 412 488 L182 489 L170 484 L160 489 L98 488 Q25 486 24 414 L23 196 L28 186 L23 176 L24 98 Q26 25 100 24 Z"/>
+  <g fill="#fff4e4">
+    <path d="M400 110 L394 178 L192 177 Q177 177 177 192 L178 320 Q178 335 193 335 L394 334 L400 402 L168 401 Q110 400 110 343 L111 168 Q112 111 168 110 Z"/>
+    <path d="M298 194 L342 256 L298 318 L254 256 Z"/>
+  </g>
+  <path fill="#f3c9b4" d="M298 194 L342 256 L298 318 L310 256 Z"/>
+  <path fill="#ffffff" d="M298 194 L310 256 L254 256 Z"/>
+</svg>

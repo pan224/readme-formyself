@@ -61,7 +61,7 @@ await suite('safety', { open: 'a.md', files }, {
     writeFileSync(join(t.work, 'saved-as.md'), '与指南无关\n')
     await t.page.waitForTimeout(450)
     assert.doesNotMatch(await t.text(), /与指南无关/)
-    await t.page.evaluate((p) => window.mojian.openPath(p, false), join(t.work, 'saved-as.md'))
+    await t.page.evaluate((p) => window.cinnabar.openPath(p, false), join(t.work, 'saved-as.md'))
     await t.page.waitForFunction(() => window.__app.name === 'saved-as.md')
   },
   'the search stays in force in the next file': async (t) => {
@@ -123,20 +123,20 @@ await suite('safety', { open: 'a.md', files }, {
   'images on other computers are not looked for': async (t) => {
     writeFileSync(join(t.work, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
     const unc = join(t.work, 'pic.png').replace(/^([A-Z]):/i, '\\\\127.0.0.1\\$1$')
-    const get = (p) => t.page.evaluate((x) => fetch('mojian://file/' + encodeURIComponent(x)).then((r) => r.status), p)
+    const get = (p) => t.page.evaluate((x) => fetch('cinnabar://file/' + encodeURIComponent(x)).then((r) => r.status), p)
     assert.equal(await get(join(t.work, 'pic.png')), 200)
     assert.equal(await get(unc), 404)
     if (!existsSync(unc)) return
-    const src = await t.page.evaluate((p) => window.mojian.importImage({ source: p, docPath: null, copyTo: null }), unc)
+    const src = await t.page.evaluate((p) => window.cinnabar.importImage({ source: p, docPath: null, copyTo: null }), unc)
     assert.equal(src.ok, false)
-    const chosen = await t.page.evaluate((p) => window.mojian.importImage({ source: p, docPath: null, copyTo: null, inserted: true }), unc)
+    const chosen = await t.page.evaluate((p) => window.cinnabar.importImage({ source: p, docPath: null, copyTo: null, inserted: true }), unc)
     assert.match(chosen.src, /^file:\/\/127\.0\.0\.1\//)
     assert.equal(await get(unc), 200)
   },
   'an image address cannot add commands to the upload': async (t) => {
     const mark = join(t.work, 'owned.txt')
-    await t.page.evaluate(() => window.mojian.setSettings({ imageUploadCommand: 'echo https://example.com/x.png' }))
-    const up = (source) => t.page.evaluate((s) => window.mojian.importImage({ source: s, docPath: null, copyTo: '@upload' }), source)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ imageUploadCommand: 'echo https://example.com/x.png' }))
+    const up = (source) => t.page.evaluate((s) => window.cinnabar.importImage({ source: s, docPath: null, copyTo: '@upload' }), source)
     assert.equal((await up(`${t.work}\\a" & echo x> "${mark}" & ".png`)).ok, false)
     assert.equal((await up(join(t.work, '%PATH%.png'))).ok, false)
     assert.equal((await up(join(t.work, 'missing.png'))).ok, false)
@@ -148,10 +148,10 @@ await suite('safety', { open: 'a.md', files }, {
     writeFileSync(join(t.work, 'doc.pdf'), 'x')
     await t.app.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push('open ' + p.split('\\').pop()); return '' }; shell.showItemInFolder = (p) => { globalThis.__opened.push('show ' + p.split('\\').pop()) } })
     const base = join(t.work, 'a.md')
-    for (const f of ['run.py', 'doc.pdf']) await t.page.evaluate(([u, b]) => window.mojian.openExternal(u, b), [f, base])
+    for (const f of ['run.py', 'doc.pdf']) await t.page.evaluate(([u, b]) => window.cinnabar.openExternal(u, b), [f, base])
     assert.deepEqual(await t.app.evaluate(() => globalThis.__opened), ['show run.py', 'open doc.pdf'])
     await listen(t, 1)
-    await t.page.evaluate((b) => window.mojian.openExternal('\\\\another-pc\\share\\x.pdf', b), base)
+    await t.page.evaluate((b) => window.cinnabar.openExternal('\\\\another-pc\\share\\x.pdf', b), base)
     assert.match((await asked(t))[0], /another-pc/)
   },
   'an unknown command does not bounce between the processes': async (t) => {
@@ -185,7 +185,7 @@ await suite('safety', { open: 'a.md', files }, {
 }
 
 // With auto-save, a file that cannot be written must not trap the window. Also: a Pandoc planted beside the document.
-await suite('safety', { open: 'locked.md', files: { 'locked.md': 'x\n' }, settings: { autoSave: true }, env: { MOJIAN_EXPORT_TO: undefined } }, {
+await suite('safety', { open: 'locked.md', files: { 'locked.md': 'x\n' }, settings: { autoSave: true }, env: { CINNABAR_EXPORT_TO: undefined } }, {
   'a pandoc.exe beside the document is not run': async (t) => {
     copyFileSync('C:/Windows/System32/whoami.exe', join(t.work, 'pandoc.exe'))
     await t.app.evaluate(({ dialog }) => { globalThis.__errors = []; dialog.showErrorBox = (_t, m) => { globalThis.__errors.push(m) } })

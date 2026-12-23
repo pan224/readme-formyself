@@ -1,4 +1,8 @@
-# 墨笺 Mojian
+<img src="build/icon.png" width="96" alt="Cinnabar 的图标：一方朱红的印章，刻着字母 C">
+
+# Cinnabar
+
+Cinnabar 是朱砂，印泥和朱批用的红。
 
 Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在处出现，其余时候看到的就是成稿。
 
@@ -46,6 +50,8 @@ npm run dist    # 生成安装包，在 release 文件夹里
 $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
 ```
+
+安装后，Markdown 文件的“打开方式”里会有 Cinnabar，文件夹的右键菜单里有“通过 Cinnabar 打开”（Windows 11 在“显示更多选项”里）。它不会抢走 `.md` 原来的默认程序，要换可以在 Windows 的“设置 → 应用 → 默认应用”里选。
 
 安装包没有代码签名，Windows 首次运行时可能会提示“未知发布者”。
 

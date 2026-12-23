@@ -38,9 +38,9 @@ function themeSwatches(themes: ThemeInfo[], current: string, pick: (id: string) 
  * Every choice goes to the main process; `update` shows the settings that come back.
  */
 export function themeChooser(themes: ThemeInfo[], settings: () => Settings): { el: HTMLElement; update(): void } {
-  const { mojian } = window
+  const { cinnabar } = window
   const modes = ([['light', tr('白天', 'Day')], ['dark', tr('黑夜', 'Night')], ['system', tr('跟随系统', 'System')]] as const).map(([mode, label]) =>
-    h('button', { type: 'button', role: 'radio', data: { mode }, onclick: () => mojian.mainCommand('colorMode', mode) }, label))
+    h('button', { type: 'button', role: 'radio', data: { mode }, onclick: () => cinnabar.mainCommand('colorMode', mode) }, label))
   const bar = h('div', { className: 'mode-switch', role: 'radiogroup', ariaLabel: tr('白天或黑夜', 'Day or night') }, ...modes)
   bar.addEventListener('keydown', (e) => {
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
@@ -50,7 +50,7 @@ export function themeChooser(themes: ThemeInfo[], settings: () => Settings): { e
     next.focus()
     next.click()
   })
-  const pick = (id: string) => mojian.mainCommand('theme', id)
+  const pick = (id: string) => cinnabar.mainCommand('theme', id)
   const s = settings()
   const day = tr('白天的主题', 'Day themes')
   const night = tr('黑夜的主题', 'Night themes')
@@ -82,7 +82,7 @@ export interface ThemePanel { update(): void; close(): void }
 
 /** The panel above the status bar for changing the look of the document while seeing it. */
 export async function openThemePanel(anchor: HTMLElement, host: PanelHost): Promise<ThemePanel> {
-  const chooser = themeChooser(await window.mojian.themes(), host.settings)
+  const chooser = themeChooser(await window.cinnabar.themes(), host.settings)
   const size = h('output')
   const resize = (by: number) => { host.fontSize(Math.max(10, Math.min(32, host.settings().fontSize + by))); update() }
   const slider = h('input', { type: 'range', id: 'text-width', min: 40, max: 100, step: 1, ariaLabel: tr('正文宽度', 'Text width') })

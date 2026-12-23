@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-墨笺 / Mojian: a Typora-style live-preview Markdown editor for Windows (TypeScript + Electron). It is an independent work: no Typora names, assets or theme CSS.
+Cinnabar: a Typora-style live-preview Markdown editor for Windows (TypeScript + Electron). It is an independent work: no Typora names, assets or theme CSS. Up to version 0.4 it was called 墨笺 / Mojian; `adoptOldProfile` in `store.ts` copies the profile of that time.
 
 ## Commands
 
@@ -18,9 +18,11 @@ MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed
 node tests/e2e/gallery.mjs sujian night       # screenshots of themes (default: all) in tests/e2e/output/themes
 npm run pack                                  # unpacked app in release/win-unpacked
 npm run dist                                  # NSIS installer in release/
+node tests/installer/registry.mjs             # what the installer writes to the registry, in a key of its own
+npx electron build/make-icons.mjs             # icon.ico, icon.png and document.ico from the SVG files in build/
 ```
 
-- End-to-end suites drive `out/`, so rebuild (`npx electron-vite build`) after changing `src/`. Set `MOJIAN_EXE` to test a packaged exe instead.
+- End-to-end suites drive `out/`, so rebuild (`npx electron-vite build`) after changing `src/`. Set `CINNABAR_EXE` to test a packaged exe instead.
 - If downloads from GitHub fail, set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` and `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`.
 - There is no linter.
 
@@ -67,11 +69,11 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 
 ### Processes
 
-- `src/shared/types.ts` defines `Bridge`, the `window.mojian` API. A new call needs changes there, in `src/preload/index.ts` and in `registerIpc` in `src/main/index.ts`.
+- `src/shared/types.ts` defines `Bridge`, the `window.cinnabar` API. A new call needs changes there, in `src/preload/index.ts` and in `registerIpc` in `src/main/index.ts`.
 - Commands are string ids. `src/shared/keys.ts` maps ids to shortcuts, `src/main/menu.ts` lists them, and they are implemented in `App.handlers` (renderer) or `mainCommands` (main). The renderer handles every key press; native menu accelerators are display only.
 - Settings live in the main process. The renderer sends patches and receives the full object back in every window. When a default changes, raise `SETTINGS_VERSION` and extend `migrateSettings`: the file holds every setting, so old defaults would stay.
 - `colorMode` decides between `theme` (day) and `darkTheme` (night); `activeTheme` in `store.ts` is the only place that combines them.
-- Local files, images and themes reach the renderer only through the `mojian://` protocol (`src/main/protocol.ts`), which has an extension allow-list. User HTML always passes through DOMPurify in `editor/render.ts`.
+- Local files, images and themes reach the renderer only through the `cinnabar://` protocol (`src/main/protocol.ts`), which has an extension allow-list. User HTML always passes through DOMPurify in `editor/render.ts`.
 - Files on other computers (`\\server\...`, `file://server/...`) are only touched when `reachable` in `src/main/windows.ts` allows it: opening one sends the Windows login to that server, so a document must not be able to cause it. Links open programs only through the `SAFE_TO_OPEN` allow-list.
 - With `windowStyle: 'unified'` the title bar and menu are HTML (`ui/menubar.ts`), drawn from the same `src/main/menu.ts` template as the native menu.
 - Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.
@@ -79,6 +81,7 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 - Closing always asks the renderer (`requestClose`), because the dirty flag in the main process lags by a debounce.
 - Starting without a file opens `state.openedFolder`, the folder the user opened as such; `lastFolder` is whatever a side bar showed, often just where some file lies. Only `openNow` in `windows.ts` sets the former, so every way of choosing a folder must go through `openPath`.
 - `src/main/update.ts` updates from GitHub Releases without a library: it reads `latest.yml`, checks the installer's SHA-512, and starts it when the app has ended. A release needs the tag `v<version>` and, as assets, the `.exe` and `latest.yml` from the same build. Builds never upload anything (`--publish never`).
+- `build/installer.nsh` registers "Open with" for files and folders. It never replaces the program a file type already has, and uninstalling must take back exactly what it wrote; run `tests/installer/registry.mjs` after changing it.
 - UI strings are written inline as `tr('中文', 'English')`.
 
 ### Styles
@@ -87,4 +90,4 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 
 ### Environment variables for tests
 
-`MOJIAN_USER_DATA` (profile folder), `MOJIAN_E2E` (no focus stealing, no recent-file entries), `MOJIAN_EXPORT_TO` (export path prefix, skips the save dialog), `MOJIAN_UPDATE_FROM` (address to update from, only with `MOJIAN_E2E`). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.
+`CINNABAR_USER_DATA` (profile folder), `CINNABAR_E2E` (no focus stealing, no recent-file entries), `CINNABAR_EXPORT_TO` (export path prefix, skips the save dialog), `CINNABAR_UPDATE_FROM` (address to update from, only with `CINNABAR_E2E`). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.

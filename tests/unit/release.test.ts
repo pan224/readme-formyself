@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { cleanArg } from '../../src/shared/args'
 import { isNewer, parseRelease } from '../../src/shared/release'
 
 const sum = 'A'.repeat(86) + '=='
-const yml = (o = {}) => Object.entries({ version: '0.4.0', path: 'Mojian-Setup-0.4.0.exe', sha512: sum, ...o }).map(([k, v]) => `${k}: ${v}`).join('\n')
+const yml = (o = {}) => Object.entries({ version: '0.4.0', path: 'Cinnabar-Setup-0.4.0.exe', sha512: sum, ...o }).map(([k, v]) => `${k}: ${v}`).join('\n')
 
 describe('release information', () => {
   it('is read as electron-builder writes it', () => {
-    const text = `version: 0.4.0\nfiles:\n  - url: Mojian-Setup-0.4.0.exe\n    sha512: ${'B'.repeat(86)}==\n    size: 116283981\npath: Mojian-Setup-0.4.0.exe\nsha512: ${sum}\nreleaseDate: '2026-12-23T02:49:00.000Z'\n`
-    expect(parseRelease(text)).toEqual({ version: '0.4.0', file: 'Mojian-Setup-0.4.0.exe', sha512: sum })
+    const text = `version: 0.4.0\nfiles:\n  - url: Cinnabar-Setup-0.4.0.exe\n    sha512: ${'B'.repeat(86)}==\n    size: 116283981\npath: Cinnabar-Setup-0.4.0.exe\nsha512: ${sum}\nreleaseDate: '2026-12-23T02:49:00.000Z'\n`
+    expect(parseRelease(text)).toEqual({ version: '0.4.0', file: 'Cinnabar-Setup-0.4.0.exe', sha512: sum })
     expect(parseRelease(text.replaceAll('\n', '\r\n'))?.version).toBe('0.4.0')
   })
   it('is refused if anything about it is odd', () => {
@@ -19,5 +20,13 @@ describe('release information', () => {
     expect(isNewer('1.0.0', '0.99.99')).toBe(true)
     expect(isNewer('0.4.0', '0.4.0')).toBe(false)
     expect(isNewer('0.3.9', '0.4.0')).toBe(false)
+  })
+})
+
+describe('folders on the command line', () => {
+  it('include the roots of drives', () => {
+    expect(cleanArg('D:"')).toBe('D:\\')
+    expect(cleanArg('D:\\a b')).toBe('D:\\a b')
+    expect(cleanArg('--flag')).toBe('--flag')
   })
 })

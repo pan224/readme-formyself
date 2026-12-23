@@ -58,7 +58,7 @@ async function themeStyles(id: string, embed: boolean): Promise<{ imports: strin
     const done = await Promise.all(parts)
     return css.replace(/\0(\d+)\0/g, (_m, i) => done[Number(i)])
   }
-  const css = await load(await window.mojian.themeCss(id), `mojian://theme/${encodeURIComponent(id)}.css`, 0)
+  const css = await load(await window.cinnabar.themeCss(id), `cinnabar://theme/${encodeURIComponent(id)}.css`, 0)
   return { imports: remote.join('\n'), css }
 }
 
