@@ -64,8 +64,10 @@ try {
         const file = join(dirname(join(t.work, '文.md')), decodeURIComponent(m[1]))
         assert.ok(existsSync(file), `missing ${m[1]}`)
         assert.match(readFileSync(file, 'utf8'), new RegExp(`width="${m[2]}"`), `${m[1]} shows another picture`)
-        if (!chapter || seen.has(file)) continue
+        // An image shown twice is named after its first place.
+        if (seen.has(file)) continue
         seen.add(file)
+        if (!chapter) continue
         const n = (count.get(chapter) ?? 0) + 1
         count.set(chapter, n)
         assert.ok(m[1].includes(`/${chapter}-${n}-`), `${m[1]} should be ${chapter}-${n}`)

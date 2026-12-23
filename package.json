@@ -1,7 +1,7 @@
 {
   "name": "mojian",
   "productName": "Mojian",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "墨笺 — a seamless live-preview Markdown editor for Windows",
   "main": "out/main/index.js",
   "type": "module",

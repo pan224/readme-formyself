@@ -44,6 +44,8 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 - Replacing a node with an equal copy counts as an edit and reformats that block.
 - `Serializer` output must parse back to the same structure. Paragraph text that looks like block syntax is escaped in `guardParagraph`; a missed case can swallow the rest of the file on reopening. `tests/unit/fuzz.test.ts` and `tests/e2e/monkey.mjs` exist to catch this, so run both after touching `parse.ts` or `serialize.ts`.
 
+`editor/source-map.ts` relates positions in a block to offsets in its Markdown, for switching to source mode and back, search results and the outline.
+
 ### Images
 
 `shared/image-names.ts` defines the names of copied images (`chapter-number-original.ext`), `editor/image-refs.ts` finds image addresses and chapters in a document. `ImageActions` (`ui/images.ts`) keeps names in step with the document:
@@ -52,6 +54,12 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 - Only "managed" images are renamed: inserted in this session, or named after the chapter they stood in when the document was loaded. Files that other Markdown files in the folder mention keep their names.
 - `Editor.setAddresses(…, quiet)` changes addresses outside the undo history and patches `origin`, so untouched blocks are still written back verbatim. Undo, redo and the clipboard hold addresses from before a rename; `editor/address-history.ts` brings them up to date by when the text was recorded, since an old name may belong to another picture by now.
 - A file name can come to hold another picture; `imageVersions` adds `?v=` to its URL then, because the browser would show the old one.
+
+- `unusedImages` (`main/images.ts`) decides what may be cleaned up. It says "used" whenever any text around the document contains the file name in any spelling; keep it that way.
+
+### Sidebar
+
+Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away.
 
 ### Processes
 
