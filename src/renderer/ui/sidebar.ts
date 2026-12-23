@@ -67,17 +67,17 @@ export class Sidebar {
     this.body.addEventListener('drop', (e) => { if (this.mode === 'files' && this.folder) void this.dropOn(e, this.folder) })
     this.mode = host.settings().sidebarMode
     const width = localStorage.getItem('sidebar-width')
-    if (width) document.documentElement.style.setProperty('--sidebar-width', width)
+    if (width) root.style.width = width
   }
   private searchBox: HTMLElement
 
   private resize(e: MouseEvent, root: HTMLElement): void {
     e.preventDefault()
-    const move = (ev: MouseEvent) => document.documentElement.style.setProperty('--sidebar-width', `${Math.max(180, Math.min(520, ev.clientX - root.getBoundingClientRect().left))}px`)
+    const move = (ev: MouseEvent) => { root.style.width = `${Math.max(180, Math.min(520, ev.clientX - root.getBoundingClientRect().left))}px` }
     const up = () => {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
-      localStorage.setItem('sidebar-width', document.documentElement.style.getPropertyValue('--sidebar-width'))
+      if (root.style.width) localStorage.setItem('sidebar-width', root.style.width)
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)

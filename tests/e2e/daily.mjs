@@ -171,7 +171,7 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     const long = '抗多径算法详解：开头是厂家库对照表；开方、子空间（ESPRIT / 矩阵束 / MUSIC）、质量特征、卡尔曼、多位置、多锚点。'.repeat(3)
     /** Lines in the fullest cell of each column, and how far the table reaches beyond its frame. */
     const lines = () => t.page.evaluate(() => {
-      const fig = document.querySelector('#write .md-table-fig')
+      const fig = document.querySelector('#write .md-table-scroll')
       const rows = [...fig.querySelectorAll('tr')]
       return { lines: [...rows[0].children].map((_, i) => Math.max(...rows.map((r) => { const x = r.children[i].firstElementChild; return Math.round(x.offsetHeight / parseFloat(getComputedStyle(x).lineHeight)) }))), over: fig.scrollWidth - fig.clientWidth }
     })

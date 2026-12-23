@@ -48,6 +48,15 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 
 `editor/source-map.ts` relates positions in a block to offsets in its Markdown, for switching to source mode and back, search results and the outline.
 
+### Long documents
+
+`editor/offscreen.ts` puts `md-long` on `#content` for documents over 15,000 characters; blocks out of view then have `content-visibility: auto` (`editor.css`) and cost neither style, layout nor paint. Every block is drawn once in idle time, so that the browser knows its height; until then (`exact` is false) heights are estimates, and code that computes a scroll position calls `drawAround` first. Consequences:
+
+- Nobody may be able to tell: `tests/e2e/long.mjs` compares the box of every block with and without it. A block with a scroll bar of its own needs the bar on an inner element, and blocks whose inner margins join with those outside cannot take part.
+- Reading a position or `scrollTop` inside a block out of view lays that block out. Listeners for scrolling and resizing that do so for every block undo the gain; CodeMirror's are held back by `relayScrolling` and `inView` in `nodeviews.ts`.
+- What changes while something is dragged must not be a CSS variable on the root or on `#content`: every element inherits it and is restyled at each step.
+- The theme is loaded before the document (`main.ts`), or everything would be laid out twice.
+
 ### Table columns
 
 `editor/columns.ts` estimates how wide each column wants to be and hands that to the stylesheet as `--w` (first row) and `--fill` (figure); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.

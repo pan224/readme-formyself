@@ -10,12 +10,12 @@ import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipb
 import { Editor } from './editor/editor'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode } from './editor/inline'
-import { refreshTocs } from './editor/nodeviews'
+import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { basename, dirname, isInside, stem } from './editor/paths'
 import { isSourceBlock, n, schema } from './editor/schema'
 import reference from './guide.md?raw'
-import { $, ask, debounce, h, icon, toast } from './ui/dom'
+import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { ImageActions } from './ui/images'
@@ -45,6 +45,7 @@ export class App {
   private themePanel: ThemePanel | null = null
   private themeDark = false
   private themeReady = false
+  private width = ''
   private focusMode = false
   private draftId: string = crypto.randomUUID()
   private saving: Promise<boolean> | null = null
@@ -142,12 +143,19 @@ export class App {
     $('titlebar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
     const size = `${s.fontSize}px`
-    const width = s.textWidth ? `${s.textWidth}%` : ''
+    // In a small window a small share would leave too little, so there is a floor.
+    const width = s.textWidth ? `max(${s.textWidth}%, min(100%, 480px))` : ''
     const root = document.documentElement.style
-    if (root.fontSize !== size || root.getPropertyValue('--text-width') !== width) {
-      const change = () => { root.fontSize = size; root.setProperty('--text-width', width); document.body.classList.toggle('own-width', !!width) }
-      if (this.editor) this.editor.keepPlace(change)
-      else change()
+    if (root.fontSize !== size || this.width !== width) {
+      this.width = width
+      const change = () => {
+        root.fontSize = size
+        // Not as a variable further up: everything in the document would inherit it, and each step of the slider restyle it all.
+        this.editor.view.dom.style.setProperty('max-width', width, 'important')
+        $('source').style.setProperty('--text-width', width)
+        document.body.classList.toggle('own-width', !!width)
+      }
+      this.editor.keepPlace(change)
     }
     setAlertsEnabled(s.alerts)
     this.pushMenu()
@@ -164,24 +172,27 @@ export class App {
   private loadTheme(id: string): void {
     // While one theme is still loading there are two; the last is the one asked for.
     const old = [...document.querySelectorAll<HTMLLinkElement>('#theme')]
-    if (old.at(-1)?.dataset.id === id) return
-    const link = h('link', { id: 'theme', data: { id } }) as HTMLLinkElement
-    link.rel = 'stylesheet'
-    const ready = () => {
-      if (!link.isConnected) return
-      for (const x of old) x.remove()
-      const dark = paperIsDark()
-      document.body.classList.toggle('dark', dark)
-      document.documentElement.classList.toggle('dark-paper', dark)
-      document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-      this.themeReady = true
-      reportFrame(dark)
-      if (dark !== this.themeDark) { this.themeDark = dark; this.editor.refresh() }
+    if (old.at(-1)?.dataset.id === id) {
+      // main.ts has already loaded it.
+      if (!this.themeReady && old.at(-1)!.sheet) this.themeShown()
+      return
     }
-    link.onload = ready
-    link.onerror = () => { link.remove(); if (id !== 'github') this.loadTheme('github') }
-    link.href = `cinnabar://theme/${encodeURIComponent(id)}.css?v=${Date.now()}`
-    document.head.append(link)
+    const { link, loaded } = themeLink(id)
+    void loaded.then((ok) => {
+      if (!ok) { if (id !== 'github') this.loadTheme('github'); return }
+      if (!link.isConnected) return
+      this.editor.keepPlace(() => { for (const x of old) x.remove() })
+      this.themeShown()
+    })
+  }
+  private themeShown(): void {
+    const dark = paperIsDark()
+    document.body.classList.toggle('dark', dark)
+    document.documentElement.classList.toggle('dark-paper', dark)
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    this.themeReady = true
+    reportFrame(dark)
+    if (dark !== this.themeDark) { this.themeDark = dark; this.editor.refresh() }
   }
 
   private listen(): void {
@@ -227,6 +238,7 @@ export class App {
       for (const f of e.dataTransfer?.files ?? []) { const p = cinnabar.pathForFile(f); if (MARKDOWN_FILE.test(p)) cinnabar.openPath(p, false) }
     })
     this.footnoteTips()
+    relayScrolling($('content'))
   }
 
   private onKey(e: KeyboardEvent): void {

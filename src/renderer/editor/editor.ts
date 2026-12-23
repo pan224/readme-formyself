@@ -30,6 +30,7 @@ import { isSourceBlock, n, schema } from './schema'
 import { serializeMarkdown, type SerializeOptions } from './serialize'
 import { offsetInBlock, posInBlock } from './source-map'
 import { emptyOrigin, type Origin } from './origin'
+import { Offscreen } from './offscreen'
 import { tableTools } from './table-ui'
 
 /** Where the reader is in a document. */
@@ -68,6 +69,7 @@ export class Editor implements LiveContext {
   typewriter = false
   private sourceDoc: PMNode | null = null
   private sourceTimer = 0
+  private offscreen: Offscreen
 
   constructor(private content: HTMLElement, private sourceHost: HTMLElement, private host: EditorHost) {
     const mount = document.createElement('div')
@@ -91,7 +93,7 @@ export class Editor implements LiveContext {
         const state = before.apply(tr)
         this.view.updateState(state)
         const changed = !state.doc.eq(before.doc)
-        if (changed) this.updateHeadings()
+        if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
         if (changed || !state.selection.eq(before.selection)) {
           if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
           host.onChange(changed)
@@ -99,7 +101,7 @@ export class Editor implements LiveContext {
         const old = this.addresses?.track(before, tr, state)
         if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
       },
-      handleScrollToSelection: () => (this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
+      handleScrollToSelection: () => (this.offscreen.drawAround(this.view.state.selection.$head.index(0)), this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
       scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
       scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
       handleDrop: (view, e, _slice, moved) => {
@@ -109,6 +111,7 @@ export class Editor implements LiveContext {
         return files.length ? host.dropFiles(files, pos) : host.dropText(e, pos)
       }
     })
+    this.offscreen = new Offscreen(content, this.view.dom)
     this.addresses = new AddressHistory(this.view.dom, (src) => localFile(src, this.paths()))
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
@@ -202,6 +205,7 @@ export class Editor implements LiveContext {
     const top = this.atTop()
     change()
     if (top) this.bringToTop(top)
+    this.offscreen.measureSoon()
   }
 
   /** Where the reader is, or null at the very start. */
@@ -213,6 +217,7 @@ export class Editor implements LiveContext {
   set place(p: Place) {
     const { state } = this.view
     this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(p.caret, state.doc.content.size)))))
+    this.offscreen.drawAround(p.block)
     if (p.block || p.above) this.bringToTop(p)
   }
 
@@ -270,6 +275,7 @@ export class Editor implements LiveContext {
     this.savedDoc = doc
     this.savedText = text.replace(/\r\n?/g, '\n')
     const state = this.freshState(doc)
+    this.offscreen.show(doc)
     this.view.updateState(state)
     if (caret) this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(caret, doc.content.size)))))
     this.updateHeadings()
@@ -391,6 +397,7 @@ export class Editor implements LiveContext {
     this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(pos, state.doc.content.size)))))
     this.view.focus()
     const { $from } = this.view.state.selection
+    this.offscreen.drawAround($from.index(0))
     // A code block only draws the lines in view, so it has to say where the line will be.
     const code = isSourceBlock($from.parent) ? CM.findFromDOM(this.view.nodeDOM($from.before()) as HTMLElement) : null
     const top = (code ? code.documentTop + code.lineBlockAt(Math.min($from.parentOffset, code.state.doc.length)).top : this.view.coordsAtPos($from.pos).top) - this.content.getBoundingClientRect().top
@@ -409,6 +416,7 @@ export class Editor implements LiveContext {
 
   centerCaret(): void {
     requestAnimationFrame(() => {
+      this.offscreen.drawAround(this.view.state.selection.$head.index(0))
       const active = document.activeElement?.closest('.cm-editor') ? window.getSelection()?.getRangeAt(0).getBoundingClientRect() : null
       const c = active?.height ? active : this.view.coordsAtPos(this.view.state.selection.head)
       const box = this.content.getBoundingClientRect()
@@ -449,6 +457,7 @@ export class Editor implements LiveContext {
   refresh(): void {
     refreshLive(this.view)
     refreshSourceBlocks()
+    this.offscreen.measureSoon()
     this.updateHeadings()
     this.view.dom.spellcheck = this.host.settings().spellcheck
     this.source?.dispatch({ effects: this.sourceOptions.reconfigure(this.sourceExtensions()) })

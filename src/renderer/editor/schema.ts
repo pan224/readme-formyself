@@ -87,7 +87,7 @@ const nodes: Record<string, NodeSpec> = {
   toc: { group: 'block', atom: true, selectable: true, toDOM: () => ['div', { class: 'md-toc' }] },
 
   ...tables,
-  table: { ...tables.table, toDOM: () => ['figure', { class: 'md-table-fig' }, ['table', { class: 'md-table' }, ['tbody', 0]]] },
+  table: { ...tables.table, toDOM: () => ['figure', { class: 'md-table-fig' }, ['div', { class: 'md-table-scroll' }, ['table', { class: 'md-table' }, ['tbody', 0]]]] },
   cell_text: {
     content: 'text*', whitespace: 'pre',
     toDOM: () => ['span', { class: 'td-span' }, 0]

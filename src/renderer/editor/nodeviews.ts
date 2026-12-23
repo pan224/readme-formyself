@@ -41,9 +41,25 @@ const live = new Set<SourceBlockView>()
 /** Applies changed settings or theme to every mounted block. */
 export const refreshSourceBlocks = (): void => { for (const v of live) v.refresh() }
 
+/**
+ * Every CodeMirror listens to the scrolling of the page and then reads its own position. For blocks out of view that
+ * means laying out what offscreen.ts has skipped, so only those in view are told. Has to come after all other listeners
+ * for the scrolling of `container`, and before the first document.
+ */
+export function relayScrolling(container: HTMLElement): void {
+  container.addEventListener('scroll', (e) => {
+    if (e.target !== container) return
+    e.stopImmediatePropagation()
+    for (const v of live) v.scrolled()
+  })
+}
+
 export class SourceBlockView implements NodeView {
   dom: HTMLElement
-  private cm: CM
+  private host = document.createElement('div')
+  /** Made when first needed: blocks with a preview show it only while they are edited, and a document can have hundreds. */
+  private made: CM | null = null
+  private marks: { from: number; to: number; active: boolean }[] = []
   private preview: HTMLElement | null = null
   private langInput: HTMLInputElement | null = null
   private updating = false
@@ -60,22 +76,8 @@ export class SourceBlockView implements NodeView {
     this.dom = document.createElement(node.type === n.fence || node.type === n.front_matter ? 'pre' : 'div')
     this.dom.className = { fence: 'md-fences md-end-block', math_block: 'md-math-block md-rawblock md-end-block', html_block: 'md-htmlblock md-rawblock md-end-block', front_matter: 'md-meta-block md-end-block' }[node.type.name]!
     this.dom.spellcheck = false
-    const host = document.createElement('div')
-    host.className = 'md-source cm-s-inner'
-    this.cm = new CM({
-      parent: host,
-      state: CMState.create({
-        doc: node.textContent,
-        extensions: [
-          keymap.of([...this.keys(), ...closeBracketsKeymap, { key: 'Enter', run: insertNewlineAndIndent }, ...defaultKeymap.filter((k) => !/^(Mod|Ctrl|Alt)-/.test(k.key ?? k.win ?? ''))]),
-          syntaxHighlighting(cmHighlighter), bracketMatching(), searchMarks,
-          this.language.of([]), this.options.of(this.optionExtensions()),
-          CM.updateListener.of((u) => this.forward(u)),
-          CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' })
-        ]
-      })
-    })
-    this.dom.append(host)
+    this.host.className = 'md-source cm-s-inner'
+    this.dom.append(this.host)
     if (node.type === n.fence) this.makeLangInput()
     this.preview = document.createElement('div')
     this.preview.className = 'md-preview'
@@ -91,6 +93,34 @@ export class SourceBlockView implements NodeView {
     this.loadLang()
     this.draw(0)
   }
+
+  private get cm(): CM {
+    if (this.made) return this.made
+    this.made = new CM({
+      parent: this.host,
+      state: CMState.create({
+        doc: this.node.textContent,
+        extensions: [
+          keymap.of([...this.keys(), ...closeBracketsKeymap, { key: 'Enter', run: insertNewlineAndIndent }, ...defaultKeymap.filter((k) => !/^(Mod|Ctrl|Alt)-/.test(k.key ?? k.win ?? ''))]),
+          syntaxHighlighting(cmHighlighter), bracketMatching(), searchMarks,
+          this.language.of([]), this.options.of(this.optionExtensions()),
+          CM.updateListener.of((u) => this.forward(u)),
+          CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' })
+        ]
+      })
+    })
+    // As with scrolling: every change of the window's size makes it measure itself.
+    const { made } = this
+    const measure = made.requestMeasure
+    made.requestMeasure = (request) => { if (this.inView) measure.call(made, request as never) }
+    this.dom.addEventListener('contentvisibilityautostatechange', () => made.requestMeasure())
+    this.loadLang()
+    this.showMarks()
+    return this.made
+  }
+
+  private get inView(): boolean { return this.host.checkVisibility({ contentVisibilityAuto: true }) }
+  scrolled(): void { if (this.made && this.inView) this.made.scrollDOM.dispatchEvent(new Event('scroll')) }
 
   private optionExtensions(): Extension {
     const s = this.ctx.settings()
@@ -259,8 +289,12 @@ export class SourceBlockView implements NodeView {
     const key = JSON.stringify(marks)
     if (key === this.marksKey) return
     this.marksKey = key
+    this.marks = marks
+    if (this.made) this.showMarks()
+  }
+  private showMarks(): void {
     const max = this.cm.state.doc.length
-    this.cm.dispatch({ effects: setMarks.of(marks.filter((m) => m.to <= max)) })
+    if (this.marks.length || this.cm.state.field(searchMarks).size) this.cm.dispatch({ effects: setMarks.of(this.marks.filter((m) => m.to <= max)) })
   }
 
   private get hasPreview(): boolean {
@@ -271,9 +305,9 @@ export class SourceBlockView implements NodeView {
   private loadLang(): void {
     const info = this.node.type === n.fence ? this.node.attrs.lang : { math_block: 'latex', html_block: 'html', front_matter: 'yaml' }[this.node.type.name] ?? ''
     const name = langOf(info)
-    if (name === this.loadedLang) return
-    this.loadedLang = name
     this.dom.setAttribute('lang', name)
+    if (name === this.loadedLang || !this.made) return
+    this.loadedLang = name
     void loadLanguage(info).then((l: LanguageSupport | null) => {
       if (this.loadedLang === name && live.has(this)) this.cm.dispatch({ effects: this.language.reconfigure(l ?? []) })
     })
@@ -282,7 +316,7 @@ export class SourceBlockView implements NodeView {
   private draw(delay: number): void {
     clearTimeout(this.timer)
     this.dom.classList.toggle('md-has-preview', this.hasPreview)
-    if (!this.hasPreview) { this.preview!.replaceChildren(); return }
+    if (!this.hasPreview) { this.preview!.replaceChildren(); void this.cm; return }
     const id = ++this.renderId
     const run = async () => {
       const text = this.node.textContent
@@ -314,7 +348,7 @@ export class SourceBlockView implements NodeView {
   }
 
   refresh(): void {
-    this.cm.dispatch({ effects: this.options.reconfigure(this.optionExtensions()) })
+    this.made?.dispatch({ effects: this.options.reconfigure(this.optionExtensions()) })
     this.draw(0)
   }
 
@@ -323,8 +357,8 @@ export class SourceBlockView implements NodeView {
     const prev = this.node
     this.node = node
     const next = node.textContent
-    const cur = this.cm.state.doc.toString()
-    if (next !== cur) {
+    const cur = this.made?.state.doc.toString()
+    if (cur !== undefined && next !== cur) {
       let from = 0
       let endA = cur.length
       let endB = next.length
@@ -351,9 +385,9 @@ export class SourceBlockView implements NodeView {
 
   selectNode(): void { this.dom.classList.add('ProseMirror-selectednode') }
   deselectNode(): void { this.dom.classList.remove('ProseMirror-selectednode') }
-  stopEvent(e: Event): boolean { return !/^drag|^drop/.test(e.type) || this.cm.dom.contains(e.target as Node) }
+  stopEvent(e: Event): boolean { return !/^drag|^drop/.test(e.type) || this.host.contains(e.target as Node) }
   ignoreMutation(): boolean { return true }
-  destroy(): void { clearTimeout(this.timer); live.delete(this); this.cm.destroy() }
+  destroy(): void { clearTimeout(this.timer); live.delete(this); this.made?.destroy() }
 }
 
 const tocs = new Set<TocView>()

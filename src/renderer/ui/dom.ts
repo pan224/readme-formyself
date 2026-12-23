@@ -17,6 +17,25 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props | 
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
 
+/** A style rule for script to change, for elements whose attributes are not ours to set, such as the blocks of the document. */
+export function ownRule(selector: string): CSSStyleRule {
+  const sheet = new CSSStyleSheet()
+  sheet.insertRule(`${selector} {}`)
+  document.adoptedStyleSheets.push(sheet)
+  return sheet.cssRules[0] as CSSStyleRule
+}
+
+/** Puts the stylesheet of a theme into the page. `loaded` tells whether it arrived; if not, the element is gone again. */
+export function themeLink(id: string): { link: HTMLLinkElement; loaded: Promise<boolean> } {
+  const link = h('link', { id: 'theme', data: { id }, rel: 'stylesheet', href: `cinnabar://theme/${encodeURIComponent(id)}.css?v=${Date.now()}` })
+  const loaded = new Promise<boolean>((done) => {
+    link.onload = () => done(true)
+    link.onerror = () => { link.remove(); done(false) }
+  })
+  document.head.append(link)
+  return { link, loaded }
+}
+
 export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): ((...a: A) => void) & { cancel(): void } {
   let t = 0
   const run = (...a: A) => { clearTimeout(t); t = window.setTimeout(() => fn(...a), ms) }

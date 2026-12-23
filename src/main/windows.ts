@@ -52,9 +52,10 @@ export function reveal(w: Win): void {
 }
 
 export const preloadPath = () => join(import.meta.dirname, '../preload/index.cjs')
+/** The page is told its theme in the address, so that it can load it before anything else. */
 export function loadPage(win: BrowserWindow, page: string): void {
   const dev = process.env.ELECTRON_RENDERER_URL
-  void win.loadURL(dev && !app.isPackaged ? `${dev}/${page}` : `${SCHEME}://app/${page}`)
+  void win.loadURL(`${dev && !app.isPackaged ? dev : `${SCHEME}://app`}/${page}?theme=${encodeURIComponent(activeTheme())}`)
 }
 
 /** Blocks navigation away from the app and routes new windows to the default browser. */
