@@ -92,6 +92,7 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 - With `windowStyle: 'unified'` the title bar and menu are HTML (`ui/menubar.ts`), drawn from the same `src/main/menu.ts` template as the native menu.
 - Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.
 - Pandoc (`src/main/pandoc.ts`) gets this app's own HTML, not the Markdown: with `convert: true`, `editor/html.ts` leaves formulas as TeX and marks notes for a Lua filter. Its input must not name files on other computers or contain frames, because Pandoc fetches both.
+- Messages from the main process to a page go through `tell` in `windows.ts`: a page hears nothing before it has asked for `init`, so what comes earlier is kept for it. Settings and the update state need no `tell`, being part of `init`.
 - Closing always asks the renderer (`requestClose`), because the dirty flag in the main process lags by a debounce.
 - `save` in `src/main/index.ts` writes the new text to the drafts first: the document itself is overwritten in place (a rename would lose its attributes and links), so it is broken if the power fails meanwhile. While it runs, `Win.writing` keeps the watcher from taking it for another program's change. Drafts are written and removed one after the other (`inTurn` in `windows.ts`), and a window closes only when that is done.
 - After somebody else has deleted the open file, `App.gone` keeps quiet saves from bringing it back.

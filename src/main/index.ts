@@ -16,7 +16,7 @@ import { changeUpdateSource, checkForUpdate, downloadUpdate, installUpdate, paus
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, draftsDone, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
-  detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, unifiedFrame, watchFolder, windowFor, winOf, type Win
+  detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, tell, unifiedFrame, watchFolder, windowFor, winOf, type Win
 } from './windows'
 
 // Tests run against a throwaway profile.
@@ -78,7 +78,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     saveState({ recentFiles: [], recentFolders: [] })
     app.clearRecentDocuments()
     // The places in documents are kept by the pages, which share them.
-    allWins()[0]?.win.webContents.send('cmd', 'forgetPlaces')
+    tell(allWins()[0], 'cmd', 'forgetPlaces')
     refreshMenu()
   },
   reopenClosed: async (w) => {
@@ -127,7 +127,7 @@ function dispatch(id: string, arg?: unknown, from?: Win): void {
   const w = from ?? focused()
   const run = Object.hasOwn(mainCommands, id) ? mainCommands[id] : null
   if (run) void run(w, arg)
-  else w?.win.webContents.send('cmd', id, arg)
+  else tell(w, 'cmd', id, arg)
 }
 
 /** Files a link may open directly. Anything else could run code, so it is only shown in its folder. */
@@ -296,14 +296,14 @@ function registerIpc(): void {
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const x of held.files) {
       // The window that asked for it knows.
-      if (r.ok && op === 'trash') { if (x !== w) x.win.webContents.send('file-changed', null); continue }
+      if (r.ok && op === 'trash') { if (x !== w) tell(x, 'file-changed', null); continue }
       if (r.ok && r.path) x.path = r.path + x.path!.slice(path.length)
       attach(x, { path: x.path, mtime: x.mtime } as DocFile)
-      if (r.ok && x !== w) x.win.webContents.send('cmd', 'pathChanged', x.path)
+      if (r.ok && x !== w) tell(x, 'cmd', 'pathChanged', x.path)
     }
     for (const x of held.folders) {
       if (!r.ok) watchFolder(x, x.folder)
-      else x.win.webContents.send('cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
+      else tell(x, 'cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
     }
     return r
   })

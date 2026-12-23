@@ -17,6 +17,8 @@ export interface Win {
   dirty: boolean
   forceClose: boolean
   ready: boolean
+  /** What came for its page before that was listening. */
+  waiting: [channel: string, ...args: unknown[]][]
   hung: boolean
   /** Its document is being saved: what the file looks like meanwhile is nobody else's doing. */
   writing: boolean
@@ -36,6 +38,12 @@ const wins = new Map<number, Win>()
 export const allWins = () => [...wins.values()]
 export const winOf = (contentsId: number) => wins.get(contentsId)
 export const focused = () => allWins().find((w) => w.win.isFocused()) ?? allWins().at(-1)
+/** Sends to the page of a window. While that is still loading it does not listen, so it gets it afterwards. */
+export function tell(w: Win | undefined, channel: string, ...args: unknown[]): void {
+  if (!w || w.win.isDestroyed()) return
+  if (w.ready) w.win.webContents.send(channel, ...args)
+  else w.waiting.push([channel, ...args])
+}
 let onFocusChange: () => void = () => {}
 export const setFocusHook = (fn: () => void) => { onFocusChange = fn }
 
@@ -97,7 +105,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   })
   const file = init.file ?? null
   const w: Win = {
-    win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, hung: false, writing: false, menu: null, ownTitleBar, shownMenu: null,
+    win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, waiting: [], hung: false, writing: false, menu: null, ownTitleBar, shownMenu: null,
     init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
@@ -141,6 +149,8 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
 export function initialState(w: Win): Omit<InitialState, 'update'> {
   const { file, folder, draft, asked } = w.init
   w.ready = true
+  // After the answer this is part of, with which the page begins to listen.
+  setImmediate(() => { for (const m of w.waiting.splice(0)) tell(w, ...m) })
   return {
     settings, locale: locale(), theme: activeTheme(), ownTitleBar: w.ownTitleBar, keys: shortcuts(),
     file, draft, folder: folder ?? (w.path ? dirname(w.path) : null),
@@ -182,7 +192,7 @@ function watchFile(w: Win): void {
         if (mtime === w.mtime) return
         w.mtime = mtime
         const file = mtime ? await readDoc(path).catch(() => null) : null
-        if (!w.win.isDestroyed()) w.win.webContents.send('file-changed', file)
+        tell(w, 'file-changed', file)
       }, 250)
     })
     w.fileWatcher.on('error', () => w.fileWatcher?.close())
@@ -210,7 +220,7 @@ export function watchFolder(w: Win, path: string | null): void {
     w.folderWatcher = watch(path, { recursive: true }, (type, name) => {
       if (timer) return
       void (name === null ? Promise.resolve(true) : showsInSidebar(path, name, type === 'rename')).then((yes) => {
-        if (yes) timer ??= setTimeout(() => { timer = undefined; if (!w.win.isDestroyed() && w.folder === path) w.win.webContents.send('folder-changed') }, 400)
+        if (yes) timer ??= setTimeout(() => { timer = undefined; if (w.folder === path) tell(w, 'folder-changed') }, 400)
       })
     })
     w.folderWatcher.on('error', () => w.folderWatcher?.close())
@@ -226,7 +236,7 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
     if (statSync(path).isDirectory()) {
       const { from } = opts
       saveState({ openedFolder: path })
-      if (from && !opts.newWindow) from.win.webContents.send('cmd', 'setFolder', path)
+      if (from && !opts.newWindow) tell(from, 'cmd', 'setFolder', path)
       else createWindow({ folder: path, asked: true })
       return
     }
@@ -236,7 +246,7 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
     const { from } = opts
     if (from && !opts.newWindow && !from.path && !from.dirty) {
       attach(from, file)
-      from.win.webContents.send('load-file', file)
+      tell(from, 'load-file', file)
       reveal(from)
     } else {
       rememberFile(path)

@@ -82,7 +82,10 @@ await suite('documents', {
     // Keep the process alive so the result can be read after the window is gone.
     await t.app.evaluate(({ app }) => { app.removeAllListeners('window-all-closed'); app.on('window-all-closed', () => {}) })
     await t.cmd('close')
-    for (let i = 0; i < 40 && !existsSync(join(t.work, 'closed.md')); i++) await new Promise((r) => setTimeout(r, 50))
+    // The file is there, but empty, before the text is in it. Once the window has gone it must be complete.
+    const open = () => t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+    for (let i = 0; i < 100 && await open(); i++) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(await open(), 0)
     assert.equal(readFileSync(join(t.work, 'closed.md'), 'utf8').trim(), 'final')
   }
 })

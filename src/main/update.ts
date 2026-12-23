@@ -13,7 +13,7 @@ import { isNewer, parseRelease, shownVersion, type Release } from '../shared/rel
 import type { UpdateState } from '../shared/types'
 import { already, DamagedFile, download, type Fetch, NoSource, type Progress, type Source, type Wanted } from './download'
 import { settings, userDir } from './store'
-import { allWins, focused } from './windows'
+import { allWins, focused, tell } from './windows'
 
 const PAGE = 'https://github.com/pan224/readme-formyself/releases'
 const test = process.env.CINNABAR_E2E ? process.env.CINNABAR_UPDATE_FROM : undefined
@@ -48,7 +48,7 @@ function set(next: Partial<UpdateState> & Pick<UpdateState, 'phase'>): void {
   }
 }
 /** Opens the card in the window the user is in. */
-const show = () => focused()?.win.webContents.send('cmd', 'updateCard')
+const show = () => tell(focused(), 'cmd', 'updateCard')
 
 /** A folder for each release, so that parts of different files never meet. */
 const folder = () => userDir('update')

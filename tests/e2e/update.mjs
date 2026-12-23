@@ -55,7 +55,7 @@ const unasked = [...asked]
 const alone = await quiet.page.locator('.status-update').innerText()
 await quiet.close()
 
-let t = await start({ open: 'a.md', files: { 'a.md': 'x\n' }, env })
+let t = await start({ open: 'a.md', files: { 'a.md': 'x\n', 'b.md': 'second\n' }, env })
 const now = (await t.app.evaluate(({ app }) => app.getVersion())).replace('+', '.')
 const label = () => t.page.locator('.status-update').innerText()
 const labelled = (text) => t.page.waitForFunction((x) => document.querySelector('.status-update').innerText.includes(x), text, { timeout: 8000 })
@@ -94,6 +94,24 @@ await step('later means later: the note stays, and a click opens the card again'
   await says('有新版本 99.0.0')
   assert.deepEqual(asked, ['/latest.yml'])
   await t.page.locator('.update-close').click()
+})
+await step('a window that is still loading shows the card, and the file it was given, once it is there', async () => {
+  const fresh = t.app.waitForEvent('window')
+  // Within one go, so that the page of the new window cannot be listening yet.
+  await t.app.evaluate(({ Menu, dialog }, path) => {
+    const { showOpenDialog } = dialog
+    dialog.showOpenDialog = async () => { dialog.showOpenDialog = showOpenDialog; return { canceled: false, filePaths: [path] } }
+    const all = (items) => items.flatMap((i) => [i, ...(i.submenu ? all(i.submenu.items) : [])])
+    const items = all(Menu.getApplicationMenu().items)
+    for (const label of ['新建窗口', '检查更新', '打开…']) items.find((i) => i.label.startsWith(label)).click()
+  }, join(t.work, 'b.md'))
+  const page = await fresh
+  const shows = (text) => page.waitForFunction((x) => { const c = document.getElementById('update-card'); return !!c && !c.hidden && c.innerText.includes(x) }, text, { timeout: 5000 })
+  await shows('有新版本 99.0.0')
+  await page.waitForFunction(() => window.__app.name === 'b.md' && window.__app.editor.getText() === 'second\n', null, { timeout: 5000 })
+  const gone = page.waitForEvent('close')
+  await page.evaluate(() => window.cinnabar.closeWindow(true)).catch(() => {})
+  await gone
 })
 await step('while it asks, it says so, and one can go on writing', async () => {
   // Releases have three numbers, versions between them four.
