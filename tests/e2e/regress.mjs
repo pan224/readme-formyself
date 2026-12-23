@@ -184,5 +184,37 @@ await suite('regress', { files: { 'a.md': 'x\n', 'b.md': 'b' }, open: 'a.md' }, 
     writeFileSync(join(t.work, 'c.md'), '')
     await t.load('[x](#100%)')
     assert.equal(await t.page.evaluate(() => window.__app.editor.jumpTo('100%')), false)
+  },
+  'a click on something that stands alone in its paragraph shows its source': async (t) => {
+    const svg = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="teal"/></svg>`
+    writeFileSync(join(t.work, 'small.svg'), svg(120, 80))
+    writeFileSync(join(t.work, 'tall.svg'), svg(200, 2500))
+    const alone = ['![图](small.svg)', '<img src="small.svg" width="60">', '![没有](none.svg)', '$x^2$', ':smile:', '[![链接里](small.svg)](https://example.com)']
+    const text = '# 甲\n\n' + alone.join('\n\n') + '\n\n后\n'
+    await t.load(text)
+    await wait(t, () => [...document.querySelectorAll('#write .md-image img')].filter((i) => i.naturalWidth > 0).length === 3 && document.querySelector('.md-img-error'))
+    const shown = (i) => t.page.locator('#write > p').nth(i).evaluate((p) => { const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let s = ''; while (w.nextNode()) { const e = w.currentNode.parentElement; if (!e.closest('[contenteditable=false]') && e.getClientRects().length) s += w.currentNode.data } return s })
+    const click = async (i) => { const b = await t.page.locator('#write > p').nth(i).locator('[contenteditable=false]').first().boundingBox(); await t.page.mouse.click(b.x + b.width / 2, b.y + b.height * 0.8) }
+    // Twice: what was shown once has to be hidden again, too.
+    for (const round of [1, 2]) for (const [i, source] of alone.entries()) {
+      assert.equal(await shown(i), '', `${source} shows before the click, round ${round}`)
+      await click(i)
+      assert.equal(await shown(i), source, `round ${round}`)
+      await t.caret('后')
+    }
+    assert.equal(await t.text(), text)
+    await click(0)
+    await t.press('End')
+    await t.type('字')
+    assert.equal(await t.text(), text.replace('(small.svg)\n', '(small.svg)字\n'))
+    // The source is above the image; whoever clicks far down in a tall one is taken there.
+    await t.load('# 甲\n\n![高](tall.svg)\n\n后\n')
+    await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
+    await t.page.evaluate(() => { document.getElementById('content').scrollTop = 1800 })
+    await t.page.waitForTimeout(100)
+    const c = await t.page.locator('#content').boundingBox()
+    const b = await t.page.locator('#write .md-image img').boundingBox()
+    await t.page.mouse.click(b.x + b.width / 2, c.y + c.height / 2)
+    await wait(t, () => { const s = document.querySelector('.md-image-src')?.getBoundingClientRect(); const v = document.getElementById('content').getBoundingClientRect(); return s?.height && s.top >= v.top && s.bottom <= v.bottom })
   }
 })

@@ -84,7 +84,8 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
       const pos = getPos()
       if (pos === undefined) return
       view.focus()
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+      // The source appears above the image, which may be taller than the window.
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)).scrollIntoView())
     })
     return wrap
   }
@@ -274,8 +275,10 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     for (const pos of dirty) {
       const node = pos < state.doc.content.size ? state.doc.nodeAt(pos) : null
       if (!node || !hasInline(node)) continue
-      // Mapping through a replacement of the whole text drops its decorations in linear time; `remove` is quadratic.
-      if (node.content.size) deco = deco.map(new Mapping([new StepMap([pos + 1, node.content.size, node.content.size])]), state.doc)
+      // Mapping through taking the text out and putting it back drops its decorations in linear time; `remove` is
+      // quadratic. In one step, a decoration of the whole text, such as that of an image alone in a paragraph, would stay.
+      const { size } = node.content
+      if (size) deco = deco.map(new Mapping([new StepMap([pos + 1, size, 0]), new StepMap([pos + 1, 0, size])]), state.doc)
       add.push(...forBlock(node, pos, state, active, refs, refsKey))
     }
     return { deco: deco.add(state.doc, add), refs, refsKey, active }
