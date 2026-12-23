@@ -26,6 +26,8 @@ export interface Settings {
   sidebarVisible: boolean
   /** The side bar on the right with the formatting buttons. */
   toolboxVisible: boolean
+  /** Folded up, it leaves a strip with the most used ones. */
+  toolboxStrip: boolean
   sidebarMode: 'files' | 'outline'
   fileView: 'tree' | 'list'
   fileSort: 'name' | 'natural' | 'modified' | 'created'

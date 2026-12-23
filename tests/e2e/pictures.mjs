@@ -104,12 +104,15 @@ await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sm
   'at the side leave their line to the text, and the keys still reach them': async (t) => {
     for (const style of ['display:block;margin:0 auto', 'float:right']) {
       await t.load(`ab\n\n<img src="small.svg" style="${style}" />\n\ncd\n`)
+      await t.page.waitForFunction(() => { const i = document.querySelector('.md-image img'); return i?.complete && i.naturalWidth })
       await t.page.waitForTimeout(80)
       for (const [from, key] of [['ab', 'ArrowDown'], ['cd', 'ArrowUp'], ['cd', 'ArrowLeft']]) {
         await t.caret(from, key === 'ArrowDown' ? 2 : 0)
         await t.press(key)
-        await t.page.waitForTimeout(30)
-        assert.match(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), /^<img/, `${style}: ${key} from ${from}`)
+        // The browser moves the caret, and the editor hears of it later.
+        const there = () => t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent)
+        for (let i = 0; i < 40 && !/^<img/.test(await there()); i++) await t.page.waitForTimeout(25)
+        assert.match(await there(), /^<img/, `${style}: ${key} from ${from}`)
       }
     }
   },

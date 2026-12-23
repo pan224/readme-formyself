@@ -360,7 +360,7 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     const size = async (w) => { await t.app.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0].setContentSize(x, 700), w); await t.page.waitForTimeout(200) }
     await size(1100)
     assert.ok(await shown())
-    await t.page.locator('.tool-close').click()
+    await t.page.locator('.tool-fold').click()
     assert.ok(!await shown())
     await t.press('Control+Shift+b')
     assert.ok(await shown())

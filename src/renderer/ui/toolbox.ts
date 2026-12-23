@@ -1,4 +1,7 @@
-/** The side bar on the right: formatting for the text at the caret, and the size of the picture there. */
+/**
+ * The side bar on the right: formatting for the text at the caret, and the size of the picture there. Folded up it is a
+ * strip with one column of the same buttons; the groups that do not fit in there open beside it.
+ */
 import { textColors } from '../../shared/colors'
 import { tr } from '../../shared/i18n'
 import type { FormatState } from '../editor/format'
@@ -20,16 +23,31 @@ export interface ToolboxHost {
   /** Size of the text around the caret without a size of its own, in pixels. */
   textSize(): number
   focusEditor(): void
-  close(): void
+  /** Folds it up or opens it. */
+  toggle(): void
 }
+
+export type ToolboxForm = 'full' | 'strip' | null
 
 /** Commands on whole texts that source mode has too. */
 const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage'])
 const SIZES = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 
+/** What is done with one click; other groups stay open for the next one. */
+const ONCE = '.tool-styles button, .tool-colors button, .tool-insert button'
+
 interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
 
+/** A group that the strip shows as one button. */
+interface Drawer { handle: HTMLButtonElement; body: HTMLElement }
+
 export class Toolbox {
+  form: ToolboxForm = null
+  private drawers: Drawer[] = []
+  private opened: Drawer | null = null
+  private fold: HTMLButtonElement
+  private styleName = h('span', { ariaHidden: 'true' })
+  private colourSign = h('span', { className: 'tool-ink', ariaHidden: 'true' }, 'A')
   private tools: Tool[] = []
   private frame = 0
   private slider: HTMLInputElement
@@ -44,6 +62,7 @@ export class Toolbox {
   private larger: HTMLButtonElement
   private dragging = false
   private pictures: HTMLElement
+  private picture: HTMLElement
   private tables: HTMLElement
   private sizeNow = 100
 
@@ -52,6 +71,15 @@ export class Toolbox {
     // The text keeps its selection and the caret while buttons are clicked.
     el.addEventListener('mousedown', (e) => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault() })
     el.addEventListener('keydown', (e) => this.onKey(e))
+    el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest(ONCE)) this.shut() })
+    el.addEventListener('focusin', (e) => { if (this.opened && !this.isOpened(e.target)) this.shut() })
+    window.addEventListener('pointerdown', (e) => { if (this.opened && !this.isOpened(e.target)) this.shut() }, true)
+    window.addEventListener('keydown', (e) => {
+      if (!this.opened || el.contains(e.target as Node) || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
+      this.shut()
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation() }
+    }, true)
+    window.addEventListener('resize', () => this.shut())
 
     const text = (s: FormatState) => s.text
     const single = (s: FormatState) => s.single
@@ -73,7 +101,7 @@ export class Toolbox {
     }
     this.custom.oninput = () => { picked = this.custom.value }
     this.custom.onblur = apply
-    this.custom.onchange = () => { apply(); host.focusEditor() }
+    this.custom.onchange = () => { apply(); this.shut(); host.focusEditor() }
     this.again = this.tool('textColor', tr('上次调的颜色', 'The last colour you mixed'), h('span', { className: 'tool-color', ariaHidden: 'true' }), { arg: '', on: (s) => plainColour(s.color) === this.again.dataset.arg, can: text })
     this.again.onclick = () => host.run('textColor', this.again.dataset.arg)
     const none = this.tool('textColor', tr('默认颜色', 'Default colour'), h('span', { className: 'tool-nocolor', ariaHidden: 'true' }), { arg: null, on: (s) => !s.color, can: text })
@@ -103,33 +131,80 @@ export class Toolbox {
     this.pictures = h('div', { className: 'tool-picture' }, h('div', { className: 'tool-slider' }, h('label', { htmlFor: 'image-width' }, tr('宽度', 'Width')), this.slider, this.width),
       h('div', { className: 'tool-links' }, this.ownSize, h('button', { type: 'button', onclick: () => host.run('imageReveal') }, tr('打开位置', 'Show file'))))
     const inTable = (id: string, label: string) => this.tool(id, label, label, { can: (s) => s.inTable })
-    this.tables = this.group(tr('表格', 'Table'), 'tool-pairs',
+    this.tables = this.drawer(tr('表格', 'Table'), icon('table'), this.group(tr('表格', 'Table'), 'tool-pairs',
       inTable('tableRowAbove', tr('上方加行', 'Row above')), inTable('tableRowBelow', tr('下方加行', 'Row below')), inTable('tableColBefore', tr('左侧加列', 'Column before')), inTable('tableColAfter', tr('右侧加列', 'Column after')),
-      inTable('tableDeleteRow', tr('删除行', 'Delete row')), inTable('tableDeleteCol', tr('删除列', 'Delete column')))
+      inTable('tableDeleteRow', tr('删除行', 'Delete row')), inTable('tableDeleteCol', tr('删除列', 'Delete column'))))
 
     const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
     this.smaller = step(-1, tr('减小字号', 'Smaller text'), '−')
     this.larger = step(1, tr('增大字号', 'Larger text'), '+')
+    this.fold = h('button', { type: 'button', className: 'tool-fold', onclick: () => host.toggle() })
     el.append(
-      h('header', null, h('h2', null, tr('工具箱', 'Toolbox')), h('button', { type: 'button', className: 'tool-close', title: tr('关闭工具箱', 'Close the toolbox') + this.key('toggleToolbox'), ariaLabel: tr('关闭工具箱', 'Close the toolbox'), onclick: () => host.close() }, icon('close'))),
-      h('div', { className: 'tool-scroll' },
-        this.group(tr('段落样式', 'Style'), 'tool-styles', ...['paragraph', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6'].map((id, i) =>
-          this.tool(id, i ? tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`) : tr('正文', 'Body text'), i ? `H${i}` : tr('正文', 'Body'), { on: (s) => s.block === id, can: (s) => s.text && !s.inTable }))),
+      h('header', null, h('h2', null, tr('工具箱', 'Toolbox')), this.fold),
+      h('div', { className: 'tool-scroll', onscroll: () => this.shut() },
+        this.drawer(tr('段落样式', 'Style'), this.styleName, this.group(tr('段落样式', 'Style'), 'tool-styles', ...['paragraph', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6'].map((id, i) =>
+          this.tool(id, i ? tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`) : tr('正文', 'Body text'), i ? `H${i}` : tr('正文', 'Body'), { on: (s) => s.block === id, can: (s) => s.text && !s.inTable })))),
         this.group(tr('文字', 'Text'), 'tool-grid',
           letter('strong', tr('加粗', 'Bold'), 'B'), letter('em', tr('斜体', 'Italic'), 'I'), letter('underline', tr('下划线', 'Underline'), 'U'), letter('strike', tr('删除线', 'Strikethrough'), 'S'), letter('highlight', tr('高亮', 'Highlight'), tr('亮', 'ab')),
           this.tool('superscript', tr('上标', 'Superscript'), h('span', { ariaHidden: 'true' }, 'x', h('sup', null, '2')), { on: (s) => s.on.has('superscript'), can: text }),
           this.tool('subscript', tr('下标', 'Subscript'), h('span', { ariaHidden: 'true' }, 'x', h('sub', null, '2')), { on: (s) => s.on.has('subscript'), can: text }),
           pic('code', tr('代码', 'Code'), {}, 'source'), pic('inlineMath', tr('公式', 'Formula'), {}, 'formula'), pic('clearFormat', tr('清除样式', 'Clear formatting'), { on: undefined }, 'clear')),
-        this.group(tr('颜色', 'Colour'), 'tool-colors', none, ...colors, this.again, h('label', { className: 'tool-custom' }, this.custom)),
-        h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), this.smaller, this.size, this.larger),
+        this.drawer(tr('颜色与字号', 'Colour and size'), this.colourSign,
+          this.group(tr('颜色', 'Colour'), 'tool-colors', none, ...colors, this.again, h('label', { className: 'tool-custom' }, this.custom)),
+          h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), this.smaller, this.size, this.larger)),
         this.group(tr('段落', 'Paragraph'), 'tool-grid',
           align('left', tr('靠左', 'Align left')), align('center', tr('居中', 'Centre')), align('right', tr('靠右', 'Align right')), pic('outdent', tr('减少缩进', 'Outdent'), { on: undefined, can: inList }), pic('indent', tr('增加缩进', 'Indent'), { on: undefined, can: inList }),
           pic('bulletList', tr('无序列表', 'Bulleted list'), { can: outsideTable }), pic('orderedList', tr('有序列表', 'Numbered list'), { can: outsideTable }), pic('taskList', tr('任务列表', 'Task list'), { can: outsideTable }), pic('quote', tr('引用', 'Quote'), { can: outsideTable })),
-        h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures),
-        this.group(tr('插入', 'Insert'), 'tool-pairs',
-          wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents'))),
+        this.picture = this.drawer(tr('图片大小', 'Picture size'), icon('image'), h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures)),
+        this.drawer(tr('插入', 'Insert'), icon('plus'), this.group(tr('插入', 'Insert'), 'tool-pairs tool-insert',
+          wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents')))),
         this.tables))
+    // They come and go with the caret; at the end of the strip they push nothing aside.
+    for (const late of [this.picture, this.tables]) late.classList.add('late')
+    this.show(null)
+  }
+
+  /** Shows all of it, the strip or nothing. */
+  show(form: ToolboxForm): void {
+    this.shut()
+    this.form = form
+    this.el.hidden = !form
+    this.el.classList.toggle('strip', form === 'strip')
+    const label = form === 'strip' ? tr('展开工具箱', 'Open the toolbox') : tr('收起工具箱', 'Fold up the toolbox')
+    this.fold.title = label + this.key('toggleToolbox')
+    this.fold.ariaLabel = label
+    this.fold.replaceChildren(icon(form === 'strip' ? 'unfold' : 'fold'))
     this.update()
+  }
+
+  /** Puts a group behind a button, which only the strip shows. */
+  private drawer(label: string, sign: HTMLElement, ...content: HTMLElement[]): HTMLElement {
+    const body = h('div', { className: 'tool-body' }, ...content)
+    const handle = h('button', { type: 'button', className: 'tool-handle', title: label, ariaLabel: label, ariaHasPopup: 'true', ariaExpanded: 'false' }, sign)
+    const drawer = { handle, body }
+    // A click by key leads into the group; one with the mouse leaves the caret where it is.
+    handle.onclick = (e) => { if (this.opened === drawer) this.shut(); else { this.open(drawer); if (!e.detail) body.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus() } }
+    this.drawers.push(drawer)
+    return h('div', { className: 'tool-drawer' }, handle, body)
+  }
+  private isOpened(target: EventTarget | null): boolean { return !!this.opened && (this.opened.body.contains(target as Node) || this.opened.handle.contains(target as Node)) }
+  private open(drawer: Drawer): void {
+    this.shut()
+    this.opened = drawer
+    const { handle, body } = drawer
+    handle.ariaExpanded = 'true'
+    body.classList.add('open')
+    body.style.right = `${window.innerWidth - this.el.getBoundingClientRect().left + 6}px`
+    body.style.top = `${Math.max(6, Math.min(handle.getBoundingClientRect().top, window.innerHeight - body.offsetHeight - 6))}px`
+  }
+  private shut(): void {
+    if (!this.opened) return
+    const { handle, body } = this.opened
+    this.opened = null
+    // A colour that was mixed is applied when its field loses the focus, which must be while the selection is still there.
+    if (document.activeElement === this.custom) this.custom.blur()
+    handle.ariaExpanded = 'false'
+    body.classList.remove('open')
   }
 
   private key(id: string): string { const k = this.host.keys[id]; return k ? ` (${k})` : '' }
@@ -141,20 +216,20 @@ export class Toolbox {
   }
 
   private group(title: string, className: string, ...children: HTMLElement[]): HTMLElement {
-    const id = `tools-${this.tools.length}-${className}`
+    const id = `tools-${this.tools.length}`
     return h('section', { className: 'tool-group' }, h('h3', { id }, title), h('div', { className, role: 'toolbar', 'aria-labelledby': id }, ...children))
   }
 
   /** In a group the arrow keys lead from button to button; Tab leads to the next group. */
   private onKey(e: KeyboardEvent): void {
-    if (e.key === 'Escape') { e.stopPropagation(); this.host.focusEditor(); return }
+    if (e.key === 'Escape') { e.stopPropagation(); this.shut(); this.host.focusEditor(); return }
     // No letter means anything here, so it is meant for the text.
-    if ((e.key.length === 1 && e.key !== ' ' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) { this.host.focusEditor(); return }
+    if ((e.key.length === 1 && e.key !== ' ' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) { this.shut(); this.host.focusEditor(); return }
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
     const group = (e.target as HTMLElement).closest('[role=toolbar]')
     if (!by || !group || !(e.target as HTMLElement).matches('button')) return
     e.preventDefault()
-    const all = [...group.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    const all = [...group.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter((b) => b.checkVisibility())
     const next = all[(all.indexOf(e.target as HTMLButtonElement) + by + all.length) % all.length]
     for (const b of all) b.tabIndex = b === next ? 0 : -1
     next.focus()
@@ -219,6 +294,17 @@ export class Toolbox {
     if (picture && !this.dragging) this.readWidth()
     this.ownSize.disabled = !s?.image?.sized
     this.tables.hidden = !s?.inTable
+    this.picture.classList.toggle('none', !picture)
+    setText(this.styleName, /^heading/.test(s?.block ?? '') ? `H${s!.block!.slice(7)}` : tr('正文', 'Body'))
+    const ink = own ?? ''
+    if (this.colourSign.dataset.ink !== ink) { this.colourSign.dataset.ink = ink; this.colourSign.style.borderColor = ink }
+    if (this.form !== 'strip') return
+    for (const d of this.drawers) {
+      const off = !d.body.querySelector('button:not(:disabled), input:not(:disabled)')
+      if (d.handle.disabled !== off) d.handle.disabled = off
+    }
+    // What is no longer about the text at the caret goes.
+    if (this.opened && (this.opened.handle.disabled || !this.opened.handle.checkVisibility())) this.shut()
   }
 }
 

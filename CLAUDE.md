@@ -102,6 +102,8 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 
 `ui/toolbox.ts` is the side bar on the right. It only runs command ids and shows what `formatAt` (`editor/format.ts`) finds at the caret, once per frame. Its buttons do not take the focus, so the selection stays. The slider changes the picture on screen while it moves (`ImageActions.preview`) and writes on release; `endPreview` takes the picture back to what the text says. For a selection of several texts, a button is pressed only if all of them have the formatting, because that is what a click would take away. `Editor.run` makes every command an undo step of its own.
 
+Folded up (`form` is `strip`) it is one column of the same buttons, by CSS alone: there is one set of them, so a new button needs a decision whether the strip shows it (`app.css`). Groups that do not fit are put in a `drawer`, whose `handle` only the strip shows and whose `body` opens beside it; those in `ONCE` close after a click. `App.toolboxForm` decides between the forms by the settings `toolboxVisible` (unfolded) and `toolboxStrip` and by the room there is. The e2e harness switches both off, so that the text has the whole window.
+
 ### Processes
 
 - `src/shared/types.ts` defines `Bridge`, the `window.cinnabar` API. A new call needs changes there, in `src/preload/index.ts` and in `registerIpc` in `src/main/index.ts`.

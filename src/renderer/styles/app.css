@@ -114,7 +114,7 @@ body:is(.has-sidebar, .has-toolbox) #titlebar:not([hidden]) ~ #main { border-top
 #toolbox button:hover:not(:disabled, [aria-pressed=true]) { background: var(--item-hover-bg-color); }
 #toolbox button:disabled { opacity: .38; cursor: default; }
 #toolbox button[aria-pressed=true] { color: var(--on-primary-color); background: var(--primary-color); }
-#toolbox .tool-close { width: 26px; height: 26px; color: inherit; }
+#toolbox .tool-fold { width: 26px; height: 26px; color: inherit; }
 .tool-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
 .tool-grid sup, .tool-grid sub { font-size: 9px; line-height: 0; }
 .tool-strong { font-weight: 700; } .tool-em { font-style: italic; font-family: Georgia, serif; font-size: 15px; } .tool-underline { text-decoration: underline; text-underline-offset: 3px; } .tool-strike { text-decoration: line-through; }
@@ -146,6 +146,35 @@ body:is(.has-sidebar, .has-toolbox) #titlebar:not([hidden]) ~ #main { border-top
 .tool-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 #toolbox .tool-pairs button { justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .tool-pairs .icon { opacity: .75; }
+
+/* Folded up: one column. The buttons are the same; groups that do not fit in open beside it. */
+.tool-handle { display: none !important; }
+#toolbox.strip { width: 41px; align-items: center; }
+#toolbox.strip header { padding: 6px 0 2px; }
+.strip :is(h2, .tool-group > h3) { display: none; }
+.strip .tool-scroll { display: flex; flex-direction: column; align-items: center; width: 100%; margin: 0; padding: 0 0 8px; scrollbar-width: none; }
+.strip .tool-scroll > * { flex: none; width: 30px; margin: 0; padding: 4px 0; border-top: 1px solid rgba(128, 128, 128, .22); }
+.strip .tool-scroll > .late { order: 1; }
+/* In a low window: there is more further down. */
+.strip .tool-scroll { container-type: scroll-state; }
+.strip .tool-scroll::after { content: ''; position: sticky; bottom: 0; order: 2; flex: none; width: 100%; height: 26px; margin-top: -26px; background: linear-gradient(transparent, var(--side-bar-bg-color)); pointer-events: none; opacity: 0; }
+@container scroll-state(scrollable: bottom) { .strip .tool-scroll::after { opacity: 1; } }
+.strip .tool-scroll > .tool-drawer:first-child { border: 0; }
+.strip .tool-scroll > .tool-group > .tool-grid { grid-template-columns: 1fr; gap: 2px; }
+.strip :is([data-id=superscript], [data-id=subscript], [data-id=inlineMath], [data-id=indent], [data-id=outdent]), .strip .tool-drawer.none { display: none !important; }
+#toolbox.strip .tool-handle { position: relative; display: flex !important; width: 30px; font-size: 12px; }
+.strip .tool-handle::after { content: ''; position: absolute; left: 1px; bottom: 1px; border: 2.5px solid; border-color: transparent transparent currentColor currentColor; opacity: .5; }
+#toolbox.strip .tool-handle[aria-expanded=true] { background: var(--item-hover-bg-color); }
+.tool-ink { padding: 0 2px; font-weight: 600; font-size: 14px; line-height: 17px; border-bottom: 3px solid; }
+.strip .tool-body { display: none; }
+.strip .tool-body.open {
+  position: fixed; z-index: 36; display: block; width: 224px; max-height: calc(100vh - 12px); padding: 10px 12px 12px; overflow: auto; background: var(--side-bar-bg-color);
+  border: 1px solid rgba(128, 128, 128, .32); border-radius: 7px; box-shadow: 0 8px 26px rgba(0, 0, 0, .2);
+}
+.strip .tool-body .tool-group { margin: 0; }
+.strip .tool-body .tool-group > h3 { display: block; }
+.strip .tool-body .tool-size { margin: 10px 0 0; }
+@media (max-height: 760px) { .strip .tool-scroll > .tool-group button, #toolbox.strip .tool-handle { height: 24px; } .strip .tool-scroll > * { padding: 3px 0; } }
 
 /* Status bar */
 #statusbar { display: flex; align-items: center; height: 26px; grid-area: 3 / 2; padding: 0 6px; overflow: hidden; font: 12px var(--ui-font); color: var(--control-text-color); user-select: none; white-space: nowrap; }

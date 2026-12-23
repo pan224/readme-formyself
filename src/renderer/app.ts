@@ -30,7 +30,7 @@ import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
 import { emojiSuggest } from './ui/suggest'
-import { Toolbox } from './ui/toolbox'
+import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
@@ -123,12 +123,12 @@ export class App {
       setWidth: (percent, joined) => this.images.resize(percent, joined),
       textSize: () => { const { node } = this.editor.view.domAtPos(this.editor.view.state.selection.from); const el = node instanceof Element ? node : node.parentElement!; return parseFloat(getComputedStyle(el.closest('p, h1, h2, h3, h4, h5, h6, th, td') ?? el).fontSize) },
       focusEditor: () => this.editor.focus(),
-      close: () => this.run('toggleToolbox')
+      toggle: () => this.run('toggleToolbox')
     })
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
       this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
-    this.status.toolbox.title = tr('显示/隐藏工具箱 (Ctrl+Shift+B)', 'Toggle Toolbox (Ctrl+Shift+B)')
+    this.status.toolbox.title = tr('展开/收起工具箱 (Ctrl+Shift+B)', 'Open or fold up the toolbox (Ctrl+Shift+B)')
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
 
@@ -175,15 +175,17 @@ export class App {
 
   /** Width of the window without the side bar. */
   private get room(): number { return window.innerWidth - (this.settings.sidebarVisible ? $('sidebar').offsetWidth : 0) }
-  private get toolboxShown(): boolean { return this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX) }
+  private get toolboxForm(): ToolboxForm {
+    if (this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX)) return 'full'
+    return this.settings.toolboxStrip && this.room >= ROOM_WITH_STRIP ? 'strip' : null
+  }
   private showToolbox(): void {
-    const shown = this.toolboxShown
+    const form = this.toolboxForm
     // Beside the text there would be nothing left of it, so the toolbox lies over it.
-    $('toolbox').classList.toggle('over', this.room < ROOM_BESIDE_TOOLBOX)
-    if ($('toolbox').hidden !== shown) return
-    this.editor.keepPlace(() => { $('toolbox').hidden = !shown; document.body.classList.toggle('has-toolbox', shown) })
-    this.status.toolbox.classList.toggle('on', shown)
-    this.toolbox.update()
+    $('toolbox').classList.toggle('over', form === 'full' && this.room < ROOM_BESIDE_TOOLBOX)
+    if (this.toolbox.form === form) return
+    this.editor.keepPlace(() => { this.toolbox.show(form); document.body.classList.toggle('has-toolbox', !!form) })
+    this.status.toolbox.classList.toggle('on', form === 'full')
     if (this.themeReady) reportFrame(this.themeDark)
     this.pushMenu()
   }
@@ -219,7 +221,7 @@ export class App {
     const s = this.settings
     window.cinnabar.setMenuState({
       sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
-      sidebarVisible: s.sidebarVisible, toolboxVisible: this.toolboxShown, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
+      sidebarVisible: s.sidebarVisible, toolboxVisible: this.toolbox?.form === 'full', sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
     })
   }
 
@@ -258,7 +260,7 @@ export class App {
       this.settings = s
       this.applyLayout()
       this.loadTheme(theme)
-      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'toolboxVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
+      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'toolboxVisible', 'toolboxStrip', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
       const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => s[k] !== before[k])
       if (changed.includes('alerts')) this.editor.reparse()
       if (changed.includes('language')) void this.menuBar?.load()
@@ -708,13 +710,14 @@ export class App {
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {
-      const show = !this.toolboxShown
+      const show = this.toolboxForm !== 'full'
       this.toolboxWanted = show
       const held = $('toolbox').contains(document.activeElement)
       this.patch({ toolboxVisible: show })
       this.showToolbox()
       if (held && !show) this.editor.focus()
     },
+    toggleToolStrip: () => this.patch({ toolboxStrip: !this.settings.toolboxStrip }),
     outline: () => this.sidebar.show('outline'),
     fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
@@ -946,6 +949,7 @@ const either = (type: InlineType, ...tags: string[]) => (x: InlineNode) => x.typ
 /** Below this width the toolbox would leave too little for the text; there it only comes when asked for. */
 const ROOM_WITH_TOOLBOX = 600
 const ROOM_BESIDE_TOOLBOX = 440
+const ROOM_WITH_STRIP = 340
 
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'find', 'findNext', 'findPrev', 'replace',
