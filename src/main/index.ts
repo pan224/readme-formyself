@@ -10,6 +10,7 @@ import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, write
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
+import { checkForUpdate, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
@@ -108,6 +109,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   openThemeFolder: () => shell.openPath(userDir('themes')),
   openConfig: () => shell.openPath(ensureConfFile()),
   emojiPanel: () => app.showEmojiPanel(),
+  checkUpdate: () => checkForUpdate(),
   about: (w) => dialog.showMessageBox(w!.win, {
     title: 'Mojian', message: `墨笺 Mojian ${app.getVersion()}`,
     detail: tr('所见即所得的 Markdown 编辑器。\n独立实现，与 Typora 及其开发者无关。', 'A seamless live-preview Markdown editor.\nAn independent project, not affiliated with Typora.')
@@ -386,5 +388,6 @@ else {
     nativeTheme.on('updated', () => { if (settings.colorMode === 'system') { broadcastSettings(); refreshMenu() } })
     await buildMenu(dispatch)
     await launch(process.argv)
+    watchForUpdates()
   })
 }

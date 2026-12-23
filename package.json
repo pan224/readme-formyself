@@ -1,7 +1,7 @@
 {
   "name": "mojian",
   "productName": "Mojian",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "墨笺 — a seamless live-preview Markdown editor for Windows",
   "main": "out/main/index.js",
   "type": "module",
@@ -16,8 +16,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "electron-vite build && node tests/e2e/run.mjs",
-    "pack": "electron-vite build && electron-builder --win dir",
-    "dist": "electron-vite build && electron-builder --win nsis"
+    "pack": "electron-vite build && electron-builder --win dir --publish never",
+    "dist": "electron-vite build && electron-builder --win nsis --publish never"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",

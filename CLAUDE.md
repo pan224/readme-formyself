@@ -46,6 +46,10 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 
 `editor/source-map.ts` relates positions in a block to offsets in its Markdown, for switching to source mode and back, search results and the outline.
 
+### Table columns
+
+`editor/columns.ts` estimates how wide each column wants to be and hands that to the stylesheet as `--w` (first row) and `--fill` (figure); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
+
 ### Images
 
 `shared/image-names.ts` defines the names of copied images (`chapter-number-original.ext`), `editor/image-refs.ts` finds image addresses and chapters in a document. `ImageActions` (`ui/images.ts`) keeps names in step with the document:
@@ -73,6 +77,8 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 - Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.
 - Pandoc (`src/main/pandoc.ts`) gets this app's own HTML, not the Markdown: with `convert: true`, `editor/html.ts` leaves formulas as TeX and marks notes for a Lua filter. Its input must not name files on other computers or contain frames, because Pandoc fetches both.
 - Closing always asks the renderer (`requestClose`), because the dirty flag in the main process lags by a debounce.
+- Starting without a file opens `state.openedFolder`, the folder the user opened as such; `lastFolder` is whatever a side bar showed, often just where some file lies. Only `openNow` in `windows.ts` sets the former, so every way of choosing a folder must go through `openPath`.
+- `src/main/update.ts` updates from GitHub Releases without a library: it reads `latest.yml`, checks the installer's SHA-512, and starts it when the app has ended. A release needs the tag `v<version>` and, as assets, the `.exe` and `latest.yml` from the same build. Builds never upload anything (`--publish never`).
 - UI strings are written inline as `tr('中文', 'English')`.
 
 ### Styles
@@ -81,4 +87,4 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 
 ### Environment variables for tests
 
-`MOJIAN_USER_DATA` (profile folder), `MOJIAN_E2E` (no focus stealing, no recent-file entries), `MOJIAN_EXPORT_TO` (export path prefix, skips the save dialog). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.
+`MOJIAN_USER_DATA` (profile folder), `MOJIAN_E2E` (no focus stealing, no recent-file entries), `MOJIAN_EXPORT_TO` (export path prefix, skips the save dialog), `MOJIAN_UPDATE_FROM` (address to update from, only with `MOJIAN_E2E`). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.

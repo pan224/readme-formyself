@@ -14,6 +14,8 @@ win:
   icon: build/icon.png
   target: nsis
 nsis:
+  # No spaces: GitHub would replace them, and latest.yml would name a file that is not there.
+  artifactName: Mojian-Setup-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -23,4 +25,8 @@ fileAssociations:
     name: Markdown Document
     role: Editor
 electronLanguages: [en-US, zh-CN]
-publish: null
+# Makes the build write latest.yml, which src/main/update.ts reads. Nothing is uploaded: the scripts pass --publish never.
+publish:
+  provider: github
+  owner: pan224
+  repo: readme-formyself

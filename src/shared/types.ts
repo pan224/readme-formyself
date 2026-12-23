@@ -6,6 +6,7 @@ export interface Settings {
   language: 'auto' | 'zh' | 'en'
   // General
   onLaunch: 'new' | 'lastFile' | 'lastFolder'
+  checkUpdates: boolean
   autoSave: boolean
   // Appearance
   colorMode: 'light' | 'dark' | 'system'

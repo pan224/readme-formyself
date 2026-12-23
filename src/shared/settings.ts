@@ -3,6 +3,7 @@ import type { Settings } from './types'
 export const defaultSettings: Settings = {
   language: 'auto',
   onLaunch: 'lastFolder',
+  checkUpdates: true,
   autoSave: false,
   colorMode: 'system',
   theme: 'sujian',

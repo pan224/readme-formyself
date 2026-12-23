@@ -485,6 +485,8 @@ export class App {
     requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.mojian.closeWindow(true) } },
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
+    notice: (text) => toast(String(text)),
+    updateFound: (v) => toast(tr(`有新版本 ${v}`, `Version ${v} is available`), { label: tr('更新…', 'Update…'), run: () => window.mojian.mainCommand('checkUpdate') }, 20_000),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (p) => this.setPath(String(p)),
     save: () => this.save(),
