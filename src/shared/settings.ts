@@ -2,7 +2,7 @@ import type { Settings } from './types'
 
 export const defaultSettings: Settings = {
   language: 'auto',
-  onLaunch: 'new',
+  onLaunch: 'lastFolder',
   autoSave: false,
   colorMode: 'system',
   theme: 'sujian',
@@ -80,15 +80,18 @@ export function sanitizeSettings(raw: unknown): Settings {
 }
 
 /** Written into the settings file, so that files of older versions can be told apart. */
-export const SETTINGS_VERSION = 2
+export const SETTINGS_VERSION = 3
 
 /**
- * Brings a settings file of the first version up to date. That version wrote every setting, chosen or not,
- * so its old defaults would otherwise hide the new ones for good.
+ * Brings the settings file of an older version up to date. The file holds every setting, chosen or not,
+ * so old defaults would otherwise hide the new ones for good.
  */
 export function migrateSettings(raw: unknown): unknown {
-  if (!raw || typeof raw !== 'object' || 'version' in raw) return raw
+  if (!raw || typeof raw !== 'object') return raw
   const out = { ...raw } as Record<string, unknown>
+  const version = 'version' in out ? Number(out.version) : 1
+  if (version < 3 && out.onLaunch === 'new') delete out.onLaunch
+  if (version >= 2) return out
   if ('separateDarkTheme' in out) {
     const dark = ['night', 'dengxia', 'ciqing', 'beita'].includes(String(out.theme))
     out.colorMode = out.separateDarkTheme ? 'system' : dark ? 'dark' : 'light'

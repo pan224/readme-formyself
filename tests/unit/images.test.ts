@@ -61,7 +61,7 @@ describe('image places', () => {
   })
 })
 
-describe('settings of the first version', () => {
+describe('settings of older versions', () => {
   const old = { theme: 'minimal', darkTheme: 'night', separateDarkTheme: false, imageInsertAction: 'copyToAssets', imageFolder: './assets', imageDotSlash: true, fontSize: 18 }
   const now = (raw: unknown) => sanitizeSettings(migrateSettings(raw))
   it('get the new image folder unless another was chosen', () => {
@@ -76,6 +76,11 @@ describe('settings of the first version', () => {
   })
   it('are brought into range', () => {
     expect(now({ version: 2, zoom: -1, fontSize: 900, colorMode: 'pink', imageNaming: 'chapter', textWidth: NaN })).toEqual({ ...defaultSettings, zoom: 0.5, fontSize: 32 })
+  })
+  it('of the second version start with the last folder, unless something else was chosen', () => {
+    expect(now({ version: 2, onLaunch: 'new', theme: 'minimal' })).toMatchObject({ onLaunch: 'lastFolder', theme: 'minimal' })
+    expect(now({ version: 2, onLaunch: 'lastFile' }).onLaunch).toBe('lastFile')
+    expect(now({ version: 3, onLaunch: 'new' }).onLaunch).toBe('new')
   })
   it('are changed only once', () => {
     expect(now({ version: 2, imageInsertAction: 'copyToAssets', imageFolder: './assets' }).imageInsertAction).toBe('copyToAssets')

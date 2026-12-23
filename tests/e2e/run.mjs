@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
-const all = ['smoke', 'typing', 'format', 'files', 'images', 'images-monkey', 'exchange', 'regress', 'daily', 'modes', 'recovery', 'documents', 'windows', 'chrome', 'safety', 'monkey']
+const all = ['smoke', 'typing', 'format', 'files', 'images', 'images-monkey', 'exchange', 'regress', 'daily', 'modes', 'recovery', 'documents', 'windows', 'launch', 'chrome', 'safety', 'monkey']
 const picked = process.argv.slice(2).length ? process.argv.slice(2) : all
 const codes = await Promise.all(picked.map((name) => new Promise((done) => {
   const p = spawn(process.execPath, [join(import.meta.dirname, name + '.mjs')], { stdio: ['ignore', 'pipe', 'pipe'] })

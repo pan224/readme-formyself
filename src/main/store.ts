@@ -11,7 +11,10 @@ export interface AppState {
   recentFolders: string[]
   closedFiles: string[]
   lastFile: string | null
+  /** Folder a window showed last, which may only be where some file lies. */
   lastFolder: string | null
+  /** Folder the user opened as such. */
+  openedFolder: string | null
   /** Other computers whose images may be loaded, because the user inserted one from there. */
   trustedServers: string[]
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
@@ -25,7 +28,7 @@ function readJson(path: string): unknown {
 
 export let settings: Settings = { ...defaultSettings }
 export let state: AppState = {
-  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, trustedServers: [], bounds: { width: 1000, height: 720 }
+  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], bounds: { width: 1000, height: 720 }
 }
 /** Keeps what has the right form: the app must start whatever the file holds. */
 function sanitizeState(raw: Record<string, unknown>): AppState {

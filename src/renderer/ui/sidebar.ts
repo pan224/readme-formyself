@@ -12,7 +12,8 @@ export interface SidebarHost {
   current(): string | null
   /** Goes to a heading, by its index in the outline. */
   jump(index: number): void
-  setFolder(path: string | null): void
+  /** The user chose this folder. */
+  setFolder(path: string): void
   /** The open file, or a folder containing it, was renamed or moved here. */
   moved(from: string, to: string): void
   focusEditor(): void

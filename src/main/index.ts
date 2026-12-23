@@ -341,17 +341,29 @@ function registerIpc(): void {
   handle('read-clipboard-text', () => clipboard.readText())
 }
 
+/** The folder a window without a document starts with. */
+async function startFolder(): Promise<string | null> {
+  if (settings.onLaunch !== 'lastFolder') return null
+  for (const path of [state.openedFolder, state.lastFolder]) {
+    if (!path) continue
+    // A network drive that does not answer must not keep the window from opening.
+    const there = stat(path).then((s) => s.isDirectory(), () => false)
+    if (await Promise.race([there, new Promise<boolean>((r) => { setTimeout(r, 1500, false) })])) return path
+  }
+  return null
+}
+
 async function launch(argv: string[]): Promise<void> {
   const drafts = await pendingDrafts()
   for (const draft of drafts) {
     const file = draft.path && existsSync(draft.path) ? await readDoc(draft.path).catch(() => null) : null
-    createWindow({ draft, file })
+    createWindow({ draft, file, folder: draft.path ? null : await startFolder() })
   }
   const paths = pathArgs(argv)
   for (const p of paths) await openPath(p)
   if (allWins().length) return
   if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)
-  else createWindow({ folder: settings.onLaunch === 'lastFolder' && state.lastFolder && existsSync(state.lastFolder) ? state.lastFolder : null })
+  else createWindow({ folder: await startFolder() })
   if (!allWins().length) createWindow()
 }
 
@@ -360,7 +372,7 @@ else {
   app.setAppUserModelId('app.mojian.editor')
   app.on('second-instance', (_e, argv, cwd) => {
     const paths = pathArgs(argv.map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
-    if (!paths.length) createWindow()
+    if (!paths.length) void startFolder().then((folder) => createWindow({ folder }))
     for (const p of paths) void openPath(p)
   })
   app.on('window-all-closed', () => app.quit())

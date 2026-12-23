@@ -21,7 +21,7 @@ export interface Win {
   ownTitleBar: boolean
   /** The menu its page is showing; clicks refer to this one even if it has been rebuilt since. */
   shownMenu: Menu | null
-  init: { file: DocFile | null; folder: string | null; draft: Draft | null }
+  init: { file: DocFile | null; folder: string | null; draft: Draft | null; asked: boolean }
   fileWatcher: FSWatcher | null
   folderWatcher: FSWatcher | null
   /** Folder its side bar shows. */
@@ -94,7 +94,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   const file = init.file ?? null
   const w: Win = {
     win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { file, folder: init.folder ?? null, draft: init.draft ?? null }, fileWatcher: null, folderWatcher: null, folder: null, context: null
+    init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
@@ -133,11 +133,13 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
 }
 
 export function initialState(w: Win): InitialState {
-  const { file, folder, draft } = w.init
+  const { file, folder, draft, asked } = w.init
   w.ready = true
   return {
     settings, locale: locale(), theme: activeTheme(), ownTitleBar: w.ownTitleBar, keys: shortcuts(),
-    file, draft, folder: folder ?? (w.path ? dirname(w.path) : null)
+    file, draft, folder: folder ?? (w.path ? dirname(w.path) : null),
+    // Who keeps the side bar closed gets to see it only for a folder they have just asked for.
+    showFolder: !!folder && !file && !draft && (asked || settings.sidebarVisible)
   }
 }
 
@@ -217,8 +219,9 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
   try {
     if (statSync(path).isDirectory()) {
       const { from } = opts
+      saveState({ openedFolder: path })
       if (from && !opts.newWindow) from.win.webContents.send('cmd', 'setFolder', path)
-      else createWindow({ folder: path })
+      else createWindow({ folder: path, asked: true })
       return
     }
     const open = windowFor(path)

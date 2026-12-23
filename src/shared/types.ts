@@ -148,6 +148,8 @@ export interface InitialState {
   locale: 'zh' | 'en'
   file: DocFile | null
   folder: string | null
+  /** The window is about the folder: show it, whatever the side bar showed last. */
+  showFolder: boolean
   draft: Draft | null
   theme: string
   keys: Record<string, string>

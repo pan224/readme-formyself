@@ -79,7 +79,8 @@ export class App {
       open: (path, o = {}) => void this.openPath(path, o),
       current: () => this.file.path,
       jump: (i) => this.editor.jumpToHeading(i),
-      setFolder: (p) => this.sidebar.setFolder(p),
+      // By way of the main process, which remembers the folder for the next start.
+      setFolder: (p) => window.mojian.openPath(p, false),
       moved: (from, to) => {
         const { path } = this.file
         if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
@@ -102,7 +103,8 @@ export class App {
     if (init.draft && init.file) this.images.adopt(true, parseMarkdown(init.file.content).doc)
     else this.images.adopt()
     this.syncState()
-    void this.sidebar.draw()
+    if (init.showFolder) this.sidebar.show('files')
+    else void this.sidebar.draw()
     this.editor.focus()
     if (!init.draft) this.returnToPlace()
     // Read by the end-to-end tests.

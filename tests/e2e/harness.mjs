@@ -74,13 +74,15 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     /** Answers the next native message boxes with these button indexes. */
     answer: (...responses) => app.evaluate(({ dialog }, r) => { dialog.showMessageBox = async () => ({ response: r.length > 1 ? r.shift() : r[0], checkboxChecked: false }) }, responses),
     saveTo: (path) => app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }) }, path),
-    close: async () => {
+    /** With `keep`, profile and files stay for a later start with `reuse`. */
+    close: async ({ keep = false } = {}) => {
       clearTimeout(watchdog)
       // Skip the unsaved-changes prompt: end the process this harness started.
       const gone = new Promise((r) => child.once('exit', r))
       app.evaluate(({ app: a }) => a.exit(0)).catch(() => {})
       await Promise.race([gone, new Promise((r) => setTimeout(r, 2000))])
       child.kill()
+      if (keep) return
       // Windows may still hold a file of the ended process; what is left lies in the temp folder.
       try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* see above */ }
     }
