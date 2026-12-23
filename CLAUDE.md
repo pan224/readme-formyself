@@ -12,7 +12,7 @@ npm run typecheck
 npm test                                      # unit tests (vitest)
 npx vitest run tests/unit/inline.test.ts      # one file; add -t "name" for one test
 FUZZ_RUNS=60000 FUZZ_SEED=100000 npx vitest run tests/unit/fuzz.test.ts --testTimeout=50000   # wider round-trip fuzzing
-npm run test:e2e                              # build, then all end-to-end suites in parallel (~10 s)
+npm run test:e2e                              # build, then all end-to-end suites in parallel (~40 s)
 node tests/e2e/typing.mjs                     # one suite, against the last build in out/
 MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed; images-monkey.mjs does the same around images
 node tests/e2e/gallery.mjs sujian night       # screenshots of themes (default: all) in tests/e2e/output/themes
@@ -38,6 +38,12 @@ Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there
 New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only), `schema.ts`, `serialize.ts` and `html.ts`.
 
 Code, math, HTML and front matter blocks are ProseMirror nodes shown through an embedded CodeMirror (`editor/nodeviews.ts`). Source mode is a separate CodeMirror over the whole text; `Editor.source` is non-null while it is active, and most commands must handle that case.
+
+What Markdown has no signs for is HTML, always with the rest of the author's tag kept (`editor/tags.ts` reads and changes single tags):
+
+- Colour and size are `<span style>`; `editor/restyle.ts` changes or splits a tag that is there instead of nesting another. Whatever is put around a part of a text first goes through `wholeRange` or `rangeForTag` in `inline.ts`, so that no markup is cut in two.
+- Alignment is the block node `aligned`, read from `<div align>`, `<p align>`, `text-align` and `<center>`, but only if the tag does nothing else; everything more stays an `html_block`. One paragraph that reads the same as HTML (`readsAsHtml`) is written on one line, anything else between blank lines, where Markdown is read.
+- Images take `width="N%"` of the text, in table cells pixels, because a percentage there depends on itself. In the editor the image sits in a frame (`.md-image`), so `placeImage` in `live.ts` moves what places it onto the frame; `tests/e2e/pictures.mjs` compares every spelling with the exported page.
 
 ### Saving without reformatting
 
@@ -80,6 +86,10 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 ### Sidebar
 
 Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away.
+
+### Toolbox
+
+`ui/toolbox.ts` is the side bar on the right. It only runs command ids and shows what `formatAt` (`editor/format.ts`) finds at the caret, once per frame. Its buttons do not take the focus, so the selection stays. The slider changes the picture on screen while it moves (`ImageActions.preview`) and writes on release. `Editor.run` makes every command an undo step of its own.
 
 ### Processes
 

@@ -1,0 +1,183 @@
+/** The side bar on the right: formatting for the text at the caret, and the size of the picture there. */
+import { textColors } from '../../shared/colors'
+import { tr } from '../../shared/i18n'
+import type { FormatState } from '../editor/format'
+import { h, icon } from './dom'
+
+export interface ToolboxHost {
+  run(id: string, arg?: unknown): void
+  /** What holds at the caret, or null in source mode. */
+  state(): FormatState | null
+  /** Shortcuts by command. */
+  keys: Record<string, string>
+  /** Width of the picture at the caret in percent of the text, as it is on screen. */
+  imageWidth(): number | null
+  /** Shows a width without writing it into the text. */
+  previewWidth(percent: number): void
+  setWidth(percent: number, joined: boolean): void
+  focusEditor(): void
+  close(): void
+}
+
+/** Commands on whole texts that source mode has too. */
+const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'image'])
+const SIZES = [70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
+
+interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
+
+export class Toolbox {
+  private tools: Tool[] = []
+  private frame = 0
+  private slider: HTMLInputElement
+  private width = h('output', { htmlFor: 'image-width' })
+  private hint = h('p', { className: 'tool-hint' })
+  private ownSize: HTMLButtonElement
+  private size = h('output')
+  private custom: HTMLInputElement
+  private pictures: HTMLElement
+  private tables: HTMLElement
+  private sizeNow = 100
+
+  constructor(private el: HTMLElement, private host: ToolboxHost) {
+    el.setAttribute('aria-label', tr('工具箱', 'Toolbox'))
+    // The text keeps its selection and the caret while buttons are clicked.
+    el.addEventListener('mousedown', (e) => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault() })
+    el.addEventListener('keydown', (e) => this.onKey(e))
+
+    const text = (s: FormatState) => s.text
+    const letter = (id: string, label: string, sign: string) => this.tool(id, label, h('span', { className: `tool-${id}`, ariaHidden: 'true' }, sign), { on: (s) => s.on.has(id), can: text })
+    const pic = (id: string, label: string, o: Partial<Tool> = {}, name = id) => this.tool(id, label, icon(name), { on: (s) => s.on.has(id), can: text, ...o })
+    const align = (value: string, label: string) => pic('align', label, { arg: value, on: (s) => s.align === value }, `align-${value}`)
+    const wide = (id: string, label: string, name = id) => this.tool(id, label, [icon(name), h('span', null, label)], { can: () => true })
+
+    this.custom = h('input', { type: 'color', value: '#d0402b', title: tr('其他颜色', 'Another colour'), ariaLabel: tr('其他颜色', 'Another colour') })
+    this.custom.onchange = () => { host.run('textColor', this.custom.value); host.focusEditor() }
+    const none = this.tool('textColor', tr('默认颜色', 'Default colour'), h('span', { className: 'tool-nocolor', ariaHidden: 'true' }), { arg: null, on: (s) => !s.color, can: text })
+    const colors = textColors().map(({ value, label }) => {
+      const dot = h('span', { className: 'tool-color', ariaHidden: 'true' })
+      dot.style.background = value
+      return this.tool('textColor', label, dot, { arg: value, on: (s) => s.color?.toLowerCase() === value, can: text })
+    })
+
+    this.slider = h('input', { type: 'range', id: 'image-width', min: 5, max: 100, step: 1 })
+    // Focus goes back to the text after dragging, but stays while the arrow keys are used.
+    let dragged = false
+    this.slider.onpointerdown = () => { dragged = true }
+    this.slider.onfocus = () => this.readWidth()
+    this.slider.oninput = () => { this.showWidth(Number(this.slider.value)); host.previewWidth(Number(this.slider.value)) }
+    this.slider.onchange = () => { host.setWidth(Number(this.slider.value), !dragged); if (dragged) host.focusEditor(); else this.slider.focus(); dragged = false }
+    this.ownSize = h('button', { type: 'button', onclick: () => host.run('imageWidth', 0) }, tr('原始大小', 'Original size'))
+    this.pictures = h('div', { className: 'tool-picture' }, h('div', { className: 'tool-slider' }, h('label', { htmlFor: 'image-width' }, tr('宽度', 'Width')), this.slider, this.width),
+      h('div', { className: 'tool-links' }, this.ownSize, h('button', { type: 'button', onclick: () => host.run('imageReveal') }, tr('打开位置', 'Show file'))))
+    const inTable = (id: string, label: string) => this.tool(id, label, label, { can: (s) => s.inTable })
+    this.tables = this.group(tr('表格', 'Table'), 'tool-pairs',
+      inTable('tableRowAbove', tr('上方加行', 'Row above')), inTable('tableRowBelow', tr('下方加行', 'Row below')), inTable('tableColBefore', tr('左侧加列', 'Column before')), inTable('tableColAfter', tr('右侧加列', 'Column after')),
+      inTable('tableDeleteRow', tr('删除行', 'Delete row')), inTable('tableDeleteCol', tr('删除列', 'Delete column')))
+
+    const step = (by: number, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
+    el.append(
+      h('header', null, h('h2', null, tr('工具箱', 'Toolbox')), h('button', { type: 'button', className: 'tool-close', title: tr('关闭工具箱', 'Close the toolbox') + this.key('toggleToolbox'), ariaLabel: tr('关闭工具箱', 'Close the toolbox'), onclick: () => host.close() }, icon('close'))),
+      h('div', { className: 'tool-scroll' },
+        this.group(tr('段落样式', 'Style'), 'tool-styles', ...['paragraph', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6'].map((id, i) =>
+          this.tool(id, i ? tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`) : tr('正文', 'Body text'), i ? `H${i}` : tr('正文', 'Body'), { on: (s) => s.block === id, can: (s) => s.text && !s.inTable }))),
+        this.group(tr('文字', 'Text'), 'tool-grid',
+          letter('strong', tr('加粗', 'Bold'), 'B'), letter('em', tr('斜体', 'Italic'), 'I'), letter('underline', tr('下划线', 'Underline'), 'U'), letter('strike', tr('删除线', 'Strikethrough'), 'S'), letter('highlight', tr('高亮', 'Highlight'), tr('亮', 'ab')),
+          this.tool('superscript', tr('上标', 'Superscript'), h('span', { ariaHidden: 'true' }, 'x', h('sup', null, '2')), { on: (s) => s.on.has('superscript'), can: text }),
+          this.tool('subscript', tr('下标', 'Subscript'), h('span', { ariaHidden: 'true' }, 'x', h('sub', null, '2')), { on: (s) => s.on.has('subscript'), can: text }),
+          pic('code', tr('代码', 'Code'), {}, 'source'), pic('inlineMath', tr('公式', 'Formula'), {}, 'formula'), pic('clearFormat', tr('清除样式', 'Clear formatting'), { on: undefined }, 'clear')),
+        this.group(tr('颜色', 'Colour'), 'tool-colors', none, ...colors, h('label', { className: 'tool-custom' }, this.custom)),
+        h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), step(-1, tr('减小字号', 'Smaller text'), '−'), this.size, step(1, tr('增大字号', 'Larger text'), '+')),
+        this.group(tr('段落', 'Paragraph'), 'tool-grid',
+          align('left', tr('靠左', 'Align left')), align('center', tr('居中', 'Centre')), align('right', tr('靠右', 'Align right')), pic('outdent', tr('减少缩进', 'Outdent'), { on: undefined, can: inList }), pic('indent', tr('增加缩进', 'Indent'), { on: undefined, can: inList }),
+          pic('bulletList', tr('无序列表', 'Bulleted list'), { can: outsideTable }), pic('orderedList', tr('有序列表', 'Numbered list'), { can: outsideTable }), pic('taskList', tr('任务列表', 'Task list'), { can: outsideTable }), pic('quote', tr('引用', 'Quote'), { can: outsideTable })),
+        h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures),
+        this.group(tr('插入', 'Insert'), 'tool-pairs',
+          wide('link', tr('链接', 'Link')), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block')), wide('mathBlock', tr('公式块', 'Formula'), 'formula'), wide('footnote', tr('脚注', 'Footnote')), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents'))),
+        this.tables))
+    this.update()
+  }
+
+  private key(id: string): string { const k = this.host.keys[id]; return k ? ` (${k})` : '' }
+
+  private tool(id: string, label: string, content: Node | string | (Node | string)[], o: Partial<Tool>): HTMLButtonElement {
+    const el = h('button', { type: 'button', ariaLabel: label, title: label + this.key(id), data: { id, ...(typeof o.arg === 'string' ? { arg: o.arg } : {}) }, onclick: () => this.host.run(id, o.arg) }, ...[content].flat())
+    this.tools.push({ el, id, arg: o.arg, on: o.on, can: o.can! })
+    return el
+  }
+
+  private group(title: string, className: string, ...children: HTMLElement[]): HTMLElement {
+    const id = `tools-${this.tools.length}-${className}`
+    return h('section', { className: 'tool-group' }, h('h3', { id }, title), h('div', { className, role: 'toolbar', 'aria-labelledby': id }, ...children))
+  }
+
+  /** In a group the arrow keys lead from button to button; Tab leads to the next group. */
+  private onKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') { e.stopPropagation(); this.host.focusEditor(); return }
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    const group = (e.target as HTMLElement).closest('[role=toolbar]')
+    if (!by || !group || !(e.target as HTMLElement).matches('button')) return
+    e.preventDefault()
+    const all = [...group.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    const next = all[(all.indexOf(e.target as HTMLButtonElement) + by + all.length) % all.length]
+    for (const b of all) b.tabIndex = b === next ? 0 : -1
+    next.focus()
+  }
+
+  private stepSize(by: number): void {
+    const at = SIZES.findIndex((x) => x >= this.sizeNow)
+    const exact = SIZES[at] === this.sizeNow
+    const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, (at < 0 ? SIZES.length : at) + (by > 0 && !exact ? 0 : by)))]
+    this.host.run('textSize', next === 100 ? null : `${next}%`)
+  }
+
+  private readWidth(): void {
+    const width = this.host.imageWidth()
+    this.slider.disabled = width === null
+    if (width !== null) { this.slider.value = String(width); this.showWidth(width) } else this.width.textContent = ''
+  }
+  private showWidth(percent: number): void { this.width.textContent = `${percent}%` }
+
+  /** Shows what holds at the caret, once for all changes of a frame. */
+  updateSoon(): void { if (!this.el.hidden) this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.update() }) }
+
+  update(): void {
+    if (this.el.hidden) return
+    const s = this.host.state()
+    for (const t of this.tools) {
+      const off = s ? !t.can(s) : !IN_SOURCE.has(t.id)
+      if (t.el.disabled !== off) t.el.disabled = off
+      if (!t.on) continue
+      const on = String(!!s && !off && t.on(s))
+      if (t.el.ariaPressed !== on) t.el.ariaPressed = on
+    }
+    for (const g of this.el.querySelectorAll('[role=toolbar]')) {
+      const all = [...g.querySelectorAll<HTMLButtonElement>('button')]
+      const stop = all.find((b) => b.tabIndex === 0 && !b.disabled && b === document.activeElement) ?? all.find((b) => !b.disabled)
+      for (const b of all) { const at = b === stop ? 0 : -1; if (b.tabIndex !== at) b.tabIndex = at }
+    }
+    this.custom.disabled = !!s && !s.text
+    const own = !!s?.color && !textColors().some((c) => c.value === s.color!.toLowerCase())
+    this.custom.parentElement!.classList.toggle('on', own)
+    if (own && /^#[0-9a-f]{6}$/i.test(s!.color!)) this.custom.value = s!.color!.toLowerCase()
+    this.sizeNow = percentOf(s?.size ?? null)
+    this.size.textContent = !s?.size ? tr('默认', 'Default') : /%$/.test(s.size) ? `${this.sizeNow}%` : s.size
+    for (const b of this.el.querySelectorAll<HTMLButtonElement>('.tool-size button')) b.disabled = !s?.text
+
+    const picture = !!s?.image
+    this.pictures.hidden = !picture
+    this.hint.hidden = picture
+    this.hint.textContent = s ? tr('点一下图片，这里就能调大小。', 'Click a picture to resize it here.') : tr('源代码模式下不能调图片大小。', 'Pictures cannot be resized in source mode.')
+    if (picture && document.activeElement !== this.slider) this.readWidth()
+    this.ownSize.disabled = !s?.image?.sized
+    this.tables.hidden = !s?.inTable
+  }
+}
+
+const inList = (s: FormatState) => ['bulletList', 'orderedList', 'taskList'].some((id) => s.on.has(id))
+const outsideTable = (s: FormatState) => s.text && !s.inTable
+
+/** A size from the text in percent of the text around it. */
+function percentOf(size: string | null): number {
+  const m = /^([\d.]+)(%|em|px)$/.exec(size?.trim() ?? '')
+  return m ? Math.round(Number(m[1]) * { '%': 1, em: 100, px: 100 / parseFloat(getComputedStyle(document.documentElement).fontSize) }[m[2] as '%']) : 100
+}

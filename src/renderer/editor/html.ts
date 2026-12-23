@@ -4,7 +4,7 @@ import { columnStyles } from './columns'
 import { escapeHtml } from './entities'
 import { highlightToHtml, langOf } from './highlight'
 import { collectHeadings, type Heading } from './headings'
-import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
+import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { hasInline, n } from './schema'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
@@ -26,8 +26,6 @@ export interface HtmlOptions {
 /** A formula, rendered or as Pandoc reads it. */
 const mathHtml = (tex: string, display: boolean, o: HtmlOptions): string =>
   o.convert ? `<script type="math/tex${display ? '; mode=display' : ''}">${tex.replace(/<\/(?=script)/gi, '< /')}</script>` : renderMath(tex, display)
-
-export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp'])
 
 /** Attributes for an inline element written as raw HTML, reduced to safe presentational ones. */
 export function styleAttrs(tag: string, raw: string | undefined): Record<string, string> {
@@ -193,6 +191,7 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
           ? `<blockquote class="md-alert md-alert-${a}"><p class="md-alert-text md-alert-text-${a}">${escapeHtml(alertTitle(a))}</p>${children(node)}</blockquote>\n`
           : `<blockquote>${children(node)}</blockquote>\n`
       }
+      case n.aligned: return `<div align="${node.attrs.align}">\n${children(node)}</div>\n`
       case n.bullet_list: return `<ul>\n${children(node)}</ul>\n`
       case n.ordered_list: return `<ol${node.attrs.start === 1 ? '' : ` start="${node.attrs.start}"`}>\n${children(node)}</ol>\n`
       case n.list_item: {

@@ -1,9 +1,12 @@
 /** Image insertion, the names of image files, and the image commands of the Format menu. */
 import type { Editor } from '../editor/editor'
-import { editImage } from '../editor/commands'
+import { editImage, imageAt } from '../editor/commands'
 import { chapterFinder, imageRefs } from '../editor/image-refs'
+import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
+import { hasInline, n } from '../editor/schema'
+import { asHtml, asMarkdown, isPlain, sized, titled, type Img } from '../editor/tags'
 import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
@@ -193,15 +196,57 @@ export class ImageActions {
   async pick(): Promise<void> { await this.insertPaths(await window.cinnabar.pickImages()) }
 
   /** Reads the image under the caret without changing it. */
-  current(): { href: string; html: boolean } | null {
-    let found: { href: string; html: boolean } | null = null
-    editImage(this.editor, (x) => { found = { href: x.href, html: x.html }; return null })(this.editor.view.state)
+  current(): Img | null {
+    let found: Img | null = null
+    editImage(this.editor, (x) => { found = x; return null })(this.editor.view.state)
     return found
   }
 
-  zoom(percent: number): void {
-    const style = percent === 100 ? '' : ` style="zoom:${percent}%;"`
-    this.editor.run(editImage(this.editor, (x) => (x.html ? zoomed(x, percent) : style ? asHtml(x, style) : x.raw)))
+  /** The image under the caret on screen, and the width that 100 % of the text is there. */
+  private shown(): { el: HTMLElement; img: HTMLImageElement; room: number; inCell: boolean } | null {
+    const { source, view } = this.editor
+    const { $from } = view.state.selection
+    if (source || !hasInline($from.parent)) return null
+    const hit = imageAt(treeAt(view.state, $from.parent, this.editor), $from.parentOffset)
+    const block = hit && view.nodeDOM($from.before()) as HTMLElement | null
+    const el = block && [...block.querySelectorAll<HTMLElement>('.md-image')].find((x) => view.posAtDOM(x, 0) - $from.start() === hit.to)
+    if (!el) return null
+    const inCell = $from.parent.type === n.cell_text
+    const holder = inCell ? view.dom : block
+    const style = getComputedStyle(holder)
+    return { el, img: el.querySelector('img')!, room: holder.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), inCell }
+  }
+
+  /** How wide the image under the caret is, in percent of the text. */
+  shownWidth(): number | null {
+    const x = this.shown()
+    const width = x?.img.getBoundingClientRect().width
+    return x && width && x.room > 0 ? Math.max(1, Math.min(100, Math.round(100 * width / x.room))) : null
+  }
+
+  /** Shows the image in another width while a slider moves. The text stays as it is until `resize`. */
+  preview(percent: number): void {
+    const x = this.shown()
+    if (!x) return
+    x.img.style.removeProperty('zoom')
+    x.img.style.height = 'auto'
+    x.img.removeAttribute('height')
+    if (x.inCell) { x.img.style.width = `${Math.round(x.room * percent / 100)}px`; return }
+    x.el.style.width = `${percent}%`
+    x.img.style.width = '100%'
+  }
+
+  /** Gives the image a width in percent of the text, or its own size again with 0. A cell is as wide as what is in it, so there it takes pixels. Steps made with the keys are `joined` for undoing. */
+  resize(percent: number, joined = false): void {
+    const x = this.shown()
+    const { $from } = this.editor.view.state.selection
+    const width = !percent ? null : x?.inCell ? String(Math.max(1, Math.round(x.room * percent / 100))) : `${percent}%`
+    const centred = $from.depth > 1 && $from.node(-1).type === n.aligned
+    this.editor.run(editImage(this.editor, (img) => {
+      if (width === null && !img.html) return img.raw
+      const next = { ...img, html: true, raw: sized(img, width), alt: img.html ? img.alt : '' }
+      return isPlain(next) && !centred ? asMarkdown(next) : next.raw
+    }), joined)
   }
 
   toggleSyntax(): void {
@@ -254,25 +299,6 @@ export class ImageActions {
       return r.ok ? r.src! : null
     })
   }
-}
-
-interface Img { href: string; alt: string; title: string; raw: string }
-const quoted = (s: string) => s.replace(/"/g, '&quot;').replace(/</g, '&lt;')
-/** Text of an attribute with its entities resolved. */
-const text = (s: string): string => new DOMParser().parseFromString(s, 'text/html').documentElement.textContent ?? ''
-const titled = (title: string) => (title ? ` "${title.replace(/(?<!\\)"/g, '\\"')}"` : '')
-const asHtml = (x: Img, more = '') => `<img src="${x.href.replace(/"/g, '%22')}" alt="${quoted(x.alt.replace(/\\([[\]\\])/g, '$1'))}"${x.title ? ` title="${quoted(x.title)}"` : ''}${more} />`
-const asMarkdown = (x: Img) => `![${text(x.alt).replace(/[[\]]/g, '\\$&')}](${/[\s()]/.test(x.href) ? `<${x.href}>` : x.href}${titled(text(x.title))})`
-
-/** An HTML image in another size, with all else it says. Without anything Markdown cannot say it becomes Markdown again. */
-function zoomed(x: Img, percent: number): string {
-  const STYLE = /\s*(?<![\w-])style\s*=\s*(["'])(.*?)\1/is
-  const [, quote = '"', style = ''] = STYLE.exec(x.raw) ?? []
-  const rules = style.split(';').map((r) => r.trim()).filter((r) => r && !/^zoom\s*:/i.test(r))
-  const bare = x.raw.replace(STYLE, '')
-  if (percent !== 100) rules.push(`zoom:${percent}%`)
-  else if (!rules.length && /^<img\s*\/?>$/i.test(bare.replace(/(?<![\w-])(?:src|alt|title)\s*=\s*(["']).*?\1/gis, ''))) return asMarkdown(x)
-  return rules.length ? bare.replace(/\s*\/?>$/, () => ` style=${quote}${rules.join('; ')};${quote} />`) : bare
 }
 
 const altOf = (path: string) => stem(path).replace(/[[\]]/g, '')

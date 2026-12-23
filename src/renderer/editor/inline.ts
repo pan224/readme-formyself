@@ -6,7 +6,7 @@
  * delimiter algorithm, with the CJK-friendly flanking rule so that `**你好。**世界` is bold.
  */
 import emojiData from 'markdown-it-emoji/lib/data/full.mjs'
-import { decodeEntity } from './entities'
+import { decodeEntities, decodeEntity } from './entities'
 
 export type InlineType =
   | 'strong' | 'em' | 'del' | 'mark' | 'sub' | 'sup'
@@ -70,6 +70,8 @@ const BARE_EMAIL = /^[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
 const ENTITY = /^&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/i
 const EMOJI = /^:([a-z0-9_+-]+):/i
 const FOOTNOTE = /^\[\^([^\]\s]+)\]/
+/** Tags that only change how their text looks. They are shown at work instead of as source. */
+export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp'])
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'wbr', 'source', 'track', 'embed'])
 
 export const normalizeLabel = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -390,10 +392,39 @@ export function nodesAt(nodes: InlineNode[], from: number, to = from): InlineNod
   return []
 }
 
+/** Their content is no Markdown, so nothing can be put around a part of it. */
+const SOLID = new Set<InlineType>(['code', 'math', 'image', 'autolink', 'url', 'footnote', 'emoji', 'escape', 'entity', 'comment', 'break', 'htmltag'])
+/** Widens a range so that putting something around it cuts no markup in two. */
+export function wholeRange(nodes: InlineNode[], from: number, to: number): { from: number; to: number } {
+  for (const x of nodes) {
+    if (x.to <= from || x.from >= to || (from <= x.from && x.to <= to)) continue
+    if (!SOLID.has(x.type) && x.openEnd <= from && to <= x.closeStart) return wholeRange(x.children, from, to)
+    // Neighbours that were clear of the range may be cut now.
+    return wholeRange(nodes, Math.min(from, x.from), Math.max(to, x.to))
+  }
+  return { from, to }
+}
+
+const EDGE = /[\s\p{P}\p{S}]/u
+/**
+ * The same for a tag. Beside a letter other programs do not take `**` for bold when a tag follows it (`字**<u>`), so
+ * a tag around all of the bold text, or up to an edge that would be such a place, goes outside of it.
+ */
+export function rangeForTag(nodes: InlineNode[], text: string, a: number, b: number): { from: number; to: number } {
+  const { from, to } = wholeRange(nodes, a, b)
+  const x = nodesAt(nodes, from, to).find((y) => !SOLID.has(y.type) && y.openEnd <= from && to <= y.closeStart)
+  if (!x || x.type === 'html' || x.type === 'link') return { from, to }
+  const [starts, ends] = [from === x.openEnd, to === x.closeStart]
+  const letter = (c: string | undefined) => !!c && !EDGE.test(c)
+  return starts && ends || x.type === 'sub' || x.type === 'sup' || starts && letter(text[x.from - 1]) || ends && letter(text[x.to]) ? rangeForTag(nodes, text, x.from, x.to) : { from, to }
+}
+
+export const holdsMarkup = (x: InlineNode): boolean => !SOLID.has(x.type)
+
 export function parseAttrs(raw = ''): Record<string, string> {
   const out: Record<string, string> = {}
   for (const m of raw.matchAll(/([A-Za-z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
-    out[m[1].toLowerCase()] = unescapeText(m[2] ?? m[3] ?? m[4] ?? '')
+    out[m[1].toLowerCase()] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '')
   }
   return out
 }

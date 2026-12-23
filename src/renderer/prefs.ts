@@ -72,7 +72,7 @@ const pages: [string, () => HTMLElement[]][] = [
     select('textWidth', tr('正文宽度', 'Text width'), widths(settings.textWidth), tr('占窗口的比例。点右下角的墨滴可以边看边调', 'Share of the window. The ink drop at the bottom right adjusts it while you watch')),
     title(tr('窗口', 'Window')),
     select('windowStyle', tr('窗口样式', 'Window style'), [['unified', tr('标题栏与主题融为一体', 'Title bar follows the theme')], ['classic', tr('Windows 标准标题栏和菜单', 'Standard Windows title bar and menus')]], tr('对新打开的窗口生效', 'Applies to newly opened windows')),
-    check('collapsibleOutline', tr('大纲允许折叠', 'Collapsible outline')), check('showStatusBar', tr('显示状态栏', 'Show status bar')),
+    check('collapsibleOutline', tr('大纲允许折叠', 'Collapsible outline')), check('showStatusBar', tr('显示状态栏', 'Show status bar')), check('toolboxVisible', tr('显示工具箱', 'Show the toolbox')),
     number('readingSpeed', tr('阅读速度（词/分钟）', 'Reading speed (words/min)'), 50, 2000)
   ]],
   [tr('编辑器', 'Editor'), () => [

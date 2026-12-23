@@ -15,6 +15,7 @@ export const defaultSettings: Settings = {
   zoom: 1,
   showStatusBar: true,
   sidebarVisible: false,
+  toolboxVisible: true,
   sidebarMode: 'files',
   fileView: 'tree',
   fileSort: 'natural',

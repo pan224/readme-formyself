@@ -71,7 +71,7 @@ await suite('format', { settings: { onLaunch: 'new' } }, {
     await apply(t, 'see here', 'here', 'link', 'see [here](https://a.b/c)')
     await apply(t, 'see [here](https://a.b/c)', 'here', 'link', 'see here')
     await apply(t, 'pic', 'pic', 'image', '![pic](https://a.b/c)')
-    await apply(t, '![pic](a.png)', 'pic', 'imageZoom', '<img src="a.png" alt="pic" style="zoom:50%;" />', 50)
+    await apply(t, '![pic](a.png)', 'pic', 'imageWidth', '<img src="a.png" alt="pic" width="50%" />', 50)
     await apply(t, '<img src="a.png" alt="pic" style="zoom:50%;" />', 'pic', 'imageSyntax', '![pic](a.png)')
   },
   'tables': async (t) => {
@@ -234,15 +234,15 @@ await suite('format', { settings: { onLaunch: 'new' } }, {
       }
       return (await t.text()).trim()
     }
-    const half = ['imageZoom', 50]
-    const full = ['imageZoom', 100]
-    assert.equal(await after('![say "hi"](a.png "标题")', half), '<img src="a.png" alt="say &quot;hi&quot;" title="标题" style="zoom:50%;" />')
+    const half = ['imageWidth', 50]
+    const full = ['imageWidth', 0]
+    assert.equal(await after('![say "hi"](a.png "标题")', half), '<img src="a.png" alt="say &quot;hi&quot;" title="标题" width="50%" />')
     for (const md of ['![say "hi"](a.png "标题")', '![图](<my pic.png>)', '![a](b.png)']) {
       assert.equal(await after(md, half, full), md)
       assert.equal(await after(md, ['imageSyntax'], ['imageSyntax']), md)
     }
-    assert.equal(await after('<img src="b.png" width="300" class="k" />', half, ['imageZoom', 80]), '<img src="b.png" width="300" class="k" style="zoom:80%;" />')
-    assert.equal(await after('<img src="b.png" width="300" style="float: left; zoom:50%" />', full), '<img src="b.png" width="300" style="float: left;" />')
+    assert.equal(await after('<img src="b.png" width="300" class="k" />', half, ['imageWidth', 80]), '<img src="b.png" class="k" width="80%" />')
+    assert.equal(await after('<img src="b.png" width="300" style="float: left; zoom:50%" />', full), '<img src="b.png" style="float:left" />')
     assert.equal(await after(`<img src="b.png" alt="it's" style="zoom:50%;">`, full), "![it's](b.png)")
   }
 })

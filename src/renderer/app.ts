@@ -4,16 +4,19 @@ import { EditorSelection } from '@codemirror/state'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
 import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, PopupItem, Settings } from '../shared/types'
+import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor } from './editor/editor'
+import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { basename, dirname, isInside, stem } from './editor/paths'
 import { isSourceBlock, n, schema } from './editor/schema'
+import type { Align } from './editor/tags'
 import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
@@ -26,6 +29,7 @@ import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
 import { emojiSuggest } from './ui/suggest'
+import { Toolbox } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
@@ -40,6 +44,9 @@ export class App {
   private editor: Editor
   private sidebar: Sidebar
   private find: FindBar
+  private toolbox: Toolbox
+  /** Asked for in this window, which may be too narrow for it to be there by itself. */
+  private toolboxWanted = false
   private images: ImageActions
   private keys: Map<string, string>
   private menuBar: MenuBar | null = null
@@ -53,7 +60,7 @@ export class App {
   private saving: Promise<boolean> | null = null
   /** The file was deleted by somebody else. Only the user may bring it back. */
   private gone = false
-  private status = { words: h('button', { className: 'status-item', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')) }
+  private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
 
   constructor(init: InitialState) {
     this.settings = init.settings
@@ -105,9 +112,20 @@ export class App {
       },
       focusEditor: () => this.editor.focus()
     })
+    this.toolbox = new Toolbox($('toolbox'), {
+      run: (id, arg) => this.run(id, arg),
+      state: () => (this.editor.source ? null : formatAt(this.editor.view.state, this.editor)),
+      keys: init.keys,
+      imageWidth: () => this.images.shownWidth(),
+      previewWidth: (percent) => this.images.preview(percent),
+      setWidth: (percent, joined) => this.images.resize(percent, joined),
+      focusEditor: () => this.editor.focus(),
+      close: () => this.run('toggleToolbox')
+    })
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
-      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button)
+      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
+    this.status.toolbox.title = tr('显示/隐藏工具箱 (Ctrl+Shift+B)', 'Toggle Toolbox (Ctrl+Shift+B)')
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
 
@@ -152,6 +170,17 @@ export class App {
     void window.cinnabar.setSettings(p)
   }
 
+  private get toolboxShown(): boolean { return this.settings.toolboxVisible && (this.toolboxWanted || window.innerWidth >= ROOM_FOR_TOOLBOX) }
+  private showToolbox(): void {
+    const shown = this.toolboxShown
+    if ($('toolbox').hidden !== shown) return
+    this.editor.keepPlace(() => { $('toolbox').hidden = !shown; document.body.classList.toggle('has-toolbox', shown) })
+    this.status.toolbox.classList.toggle('on', shown)
+    this.toolbox.update()
+    if (this.themeReady) reportFrame(this.themeDark)
+    this.pushMenu()
+  }
+
   private applyLayout(): void {
     const s = this.settings
     $('sidebar').hidden = !s.sidebarVisible
@@ -175,6 +204,7 @@ export class App {
       this.editor.keepPlace(change)
     }
     setAlertsEnabled(s.alerts)
+    this.showToolbox()
     this.pushMenu()
   }
 
@@ -182,7 +212,7 @@ export class App {
     const s = this.settings
     window.cinnabar.setMenuState({
       sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
-      sidebarVisible: s.sidebarVisible, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
+      sidebarVisible: s.sidebarVisible, toolboxVisible: this.toolboxShown, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
     })
   }
 
@@ -220,7 +250,7 @@ export class App {
       this.settings = s
       this.applyLayout()
       this.loadTheme(theme)
-      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
+      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'toolboxVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
       const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => s[k] !== before[k])
       if (changed.includes('alerts')) this.editor.reparse()
       if (changed.includes('language')) void this.menuBar?.load()
@@ -246,6 +276,9 @@ export class App {
     window.addEventListener('blur', () => { if (this.settings.autoSave && this.file.path && this.dirty) void this.save({ quiet: true }) })
     for (const id of ['content', 'source']) $(id).addEventListener('scroll', () => this.placeSoon(), { passive: true })
     window.addEventListener('beforeunload', () => this.keepPlace())
+    // The size of a picture is known when it is there.
+    $('content').addEventListener('load', () => this.toolbox.updateSoon(), true)
+    window.addEventListener('resize', () => this.showToolbox())
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
     $('source').addEventListener('contextmenu', () => void window.cinnabar.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
     // Files dropped outside the text open instead of navigating.
@@ -284,6 +317,7 @@ export class App {
     this.placeSoon()
     this.sidebar?.setActiveHeading(this.editor.currentHeading())
     this.status.source.classList.toggle('on', !!this.editor?.source)
+    this.toolbox?.updateSoon()
   }
 
   private syncState = debounce(() => {
@@ -520,6 +554,11 @@ export class App {
       return true
     }
   }
+  private textStyle(prop: 'color' | 'font-size', value: unknown): boolean {
+    const v = typeof value === 'string' ? value : null
+    if (!this.editor.source) return this.editor.run(setTextStyle(this.editor, prop, v))
+    return !!v && !!this.wrap(`<span style="${prop}:${v}">`, '</span>', () => false)()
+  }
   private html = (tag: string) => this.wrap(`<${tag}>`, `</${tag}>`, (x) => x.type === 'html' && x.value === tag)
 
   private handlers: Record<string, Handler> = {
@@ -635,12 +674,15 @@ export class App {
     superscript: () => (this.settings.superscript ? this.wrap('^', '^', (x) => x.type === 'sup') : this.html('sup'))(),
     subscript: () => (this.settings.subscript ? this.wrap('~', '~', (x) => x.type === 'sub') : this.html('sub'))(),
     clearFormat: () => !this.editor.source && this.editor.run(cmd.clearFormat(this.editor)),
+    textColor: (v) => this.textStyle('color', v),
+    textSize: (v) => this.textStyle('font-size', v),
+    align: (v) => !this.editor.source && this.editor.run(setAlign(this.editor, v as Align)),
     link: () => this.insertLink(),
     openLink: () => { const l = this.linkAtCaret(); if (l) this.openLink(l.href!) },
     copyLink: () => { const l = this.linkAtCaret(); if (l) window.cinnabar.writeClipboard({ text: l.href }) },
     image: () => this.insertImage(),
     localImage: () => this.images.pick(),
-    imageZoom: this.visual((z) => this.images.zoom(Number(z))),
+    imageWidth: this.visual((percent) => this.images.resize(Number(percent))),
     imageSyntax: this.visual(() => this.images.toggleSyntax()),
     imageCopyTo: this.visual(() => this.images.fileOp('copyTo')),
     imageMoveTo: this.visual(() => this.images.fileOp('moveTo')),
@@ -651,11 +693,19 @@ export class App {
     imagesClean: () => this.images.clean(),
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
+    toggleToolbox: () => {
+      const show = !this.toolboxShown
+      this.toolboxWanted = show
+      const held = $('toolbox').contains(document.activeElement)
+      this.patch({ toolboxVisible: show })
+      this.showToolbox()
+      if (held && !show) this.editor.focus()
+    },
     outline: () => this.sidebar.show('outline'),
     fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
     searchFiles: () => this.sidebar.show('search'),
-    sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu() },
+    sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu(); this.toolbox.update() },
     focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode); this.pushMenu() },
     typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
     toggleStatusBar: () => this.patch({ showStatusBar: !this.settings.showStatusBar }),
@@ -840,9 +890,13 @@ export class App {
     const link = this.linkAtCaret()
     const has = !sel.empty
     const heading = (i: number): PopupItem => ({ id: `heading${i}`, label: tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`), checked: sel.$from.parent.type === n.heading && sel.$from.parent.attrs.level === i })
+    const at = formatAt(view.state, this.editor)
+    const shown = image && this.images.shownWidth()
+    const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
       ...(image ? [
-        { label: tr('缩放图片', 'Zoom Image'), submenu: [25, 33, 50, 67, 80, 100, 150, 200].map((z) => ({ id: `zoom:${z}`, label: `${z}%` })) },
+        { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
+        ...alignItems, { separator: true },
         { id: 'imageSyntax', label: tr('切换图片语法', 'Switch Image Syntax') }, { id: 'imageCopyTo', label: tr('复制图片到…', 'Copy Image To…') }, { id: 'imageMoveTo', label: tr('重命名/移动图片到…', 'Rename / Move Image To…') },
         { id: 'imageReveal', label: tr('打开图片位置', 'Open Image Location') }, { id: 'imageDelete', label: tr('删除图片文件', 'Delete Image File') }, { separator: true }] : []),
       ...(link ? [{ id: 'openLink', label: tr('打开链接', 'Open Link') }, { id: 'copyLink', label: tr('复制链接地址', 'Copy Link Address') }, { separator: true }] : []),
@@ -853,8 +907,10 @@ export class App {
       ...(inTable ? [{ label: tr('表格', 'Table'), submenu: this.tableItems() }] : []),
       { label: tr('格式', 'Format'), submenu: [
         { id: 'strong', label: tr('加粗', 'Strong') }, { id: 'em', label: tr('斜体', 'Emphasis') }, { id: 'underline', label: tr('下划线', 'Underline') }, { id: 'strike', label: tr('删除线', 'Strike') }, { id: 'highlight', label: tr('高亮', 'Highlight') },
-        { id: 'code', label: tr('代码', 'Code') }, { id: 'inlineMath', label: tr('内联公式', 'Inline Math') }, { id: 'link', label: tr('超链接', 'Hyperlink') }, { separator: true }, { id: 'clearFormat', label: tr('清除样式', 'Clear Format') }] },
-      { label: tr('段落', 'Paragraph'), submenu: [...[1, 2, 3, 4, 5, 6].map(heading), { id: 'paragraph', label: tr('段落', 'Paragraph') }, { separator: true },
+        { id: 'code', label: tr('代码', 'Code') }, { id: 'inlineMath', label: tr('内联公式', 'Inline Math') }, { id: 'link', label: tr('超链接', 'Hyperlink') }, { separator: true },
+        { label: tr('文字颜色', 'Text Colour'), submenu: [{ id: 'textColor:', label: tr('默认颜色', 'Default Colour'), checked: !at.color }, { separator: true }, ...textColors().map((c) => ({ id: `textColor:${c.value}`, label: c.label, checked: at.color?.toLowerCase() === c.value }))] },
+        { id: 'clearFormat', label: tr('清除样式', 'Clear Format') }] },
+      { label: tr('段落', 'Paragraph'), submenu: [...[1, 2, 3, 4, 5, 6].map(heading), { id: 'paragraph', label: tr('段落', 'Paragraph') }, { separator: true }, ...alignItems, { separator: true },
         { id: 'quote', label: tr('引用', 'Quote') }, { id: 'orderedList', label: tr('有序列表', 'Ordered List') }, { id: 'bulletList', label: tr('无序列表', 'Unordered List') }, { id: 'taskList', label: tr('任务列表', 'Task List') }] },
       { label: tr('插入', 'Insert'), submenu: [
         { id: 'localImage', label: tr('图像…', 'Image…') }, { id: 'footnote', label: tr('脚注', 'Footnote') }, { id: 'linkRef', label: tr('链接引用', 'Link Reference') }, { id: 'hr', label: tr('水平分割线', 'Horizontal Line') }, { separator: true },
@@ -862,14 +918,17 @@ export class App {
         { id: 'insertBefore', label: tr('段落（上方）', 'Paragraph (before)') }, { id: 'insertAfter', label: tr('段落（下方）', 'Paragraph (after)') }] }
     ]
     const id = await window.cinnabar.popupMenu(items)
-    if (id?.startsWith('zoom:')) this.run('imageZoom', Number(id.slice(5)))
-    else if (id) this.run(id)
+    const [name, arg] = id?.split(/:(.*)/) ?? []
+    if (name) this.run(name, arg || undefined)
   }
 }
 
+/** Below this width the toolbox would leave too little for the text; there it only comes when asked for. */
+const ROOM_FOR_TOOLBOX = 860
+
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'find', 'findNext', 'findPrev', 'replace',
-  'toggleSidebar', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextWindow', 'devTools'])
+  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextWindow', 'devTools'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])
 

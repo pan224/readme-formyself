@@ -1,5 +1,6 @@
 import { Menu, type MenuItemConstructorOptions as Item } from 'electron'
 import type { ExportFormat, MenuNode, Settings } from '../shared/types'
+import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import { listThemes } from './protocol'
 import { settings, shortcuts, state } from './store'
@@ -88,6 +89,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
         cmd('tableDeleteRow', tr('删除行', 'Delete Row')), cmd('tableDeleteCol', tr('删除列', 'Delete Column')), sep,
         cmd('tableCopy', tr('复制表格', 'Copy Table')), cmd('tableDelete', tr('删除表格', 'Delete Table'))
       ]),
+      sub(tr('对齐', 'Alignment'), [cmd('align', tr('靠左', 'Left'), 'left'), cmd('align', tr('居中', 'Centre'), 'center'), cmd('align', tr('靠右', 'Right'), 'right')]), sep,
       cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')), sep,
       sub(tr('警告框', 'Alert'), ([['note', '备注'], ['tip', '提示'], ['important', '重要'], ['warning', '警告'], ['caution', '注意']] as const)
         .map(([a, z]) => cmd('alert', tr(z, a[0].toUpperCase() + a.slice(1)), a))), sep,
@@ -102,7 +104,8 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
     sub(tr('格式(&O)', 'F&ormat'), [
       cmd('strong', tr('加粗', 'Strong')), cmd('em', tr('斜体', 'Emphasis')), cmd('underline', tr('下划线', 'Underline')), cmd('code', tr('代码', 'Code')), sep,
       cmd('inlineMath', tr('内联公式', 'Inline Math')), cmd('strike', tr('删除线', 'Strike')), cmd('highlight', tr('高亮', 'Highlight')),
-      cmd('superscript', tr('上标', 'Superscript')), cmd('subscript', tr('下标', 'Subscript')), cmd('comment', tr('注释', 'Comment')), sep,
+      cmd('superscript', tr('上标', 'Superscript')), cmd('subscript', tr('下标', 'Subscript')), cmd('comment', tr('注释', 'Comment')),
+      sub(tr('文字颜色', 'Text Colour'), [cmd('textColor', tr('默认颜色', 'Default Colour'), null), sep, ...textColors().map((c) => cmd('textColor', c.label, c.value))]), sep,
       cmd('link', tr('超链接', 'Hyperlink')), sub(tr('链接操作', 'Link Actions'), [cmd('openLink', tr('打开链接', 'Open Link')), cmd('copyLink', tr('复制链接地址', 'Copy Link Address'))]),
       sub(tr('图像', 'Image'), [
         cmd('image', tr('插入图片', 'Insert Image')), cmd('localImage', tr('插入本地图片…', 'Insert Local Images…')), sep,
@@ -111,7 +114,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
           imageAction('copyToNamedAssets', tr('复制到 ./${filename}.assets 文件夹', 'Copy to ./${filename}.assets')),
           imageAction('none', tr('不复制，引用原位置', 'Leave It Where It Is')), imageAction('upload', tr('上传图片', 'Upload Image'))
         ]),
-        sub(tr('缩放图片', 'Zoom Image'), [25, 33, 50, 67, 80, 100, 150, 200].map((z) => cmd('imageZoom', `${z}%`, z))),
+        sub(tr('图片宽度', 'Image Width'), [cmd('imageWidth', tr('原始大小', 'Original Size'), 0), sep, ...IMAGE_WIDTHS.map((w) => cmd('imageWidth', w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), w))]),
         cmd('imageSyntax', tr('切换图片语法', 'Switch Image Syntax')), sep,
         cmd('imageCopyTo', tr('复制图片到…', 'Copy Image To…')), cmd('imageMoveTo', tr('重命名/移动图片到…', 'Rename / Move Image To…')),
         cmd('imageReveal', tr('打开图片位置', 'Open Image Location')), cmd('imageDelete', tr('删除图片文件', 'Delete Image File')), sep,
@@ -121,7 +124,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('clearFormat', tr('清除样式', 'Clear Format'))
     ]),
     sub(tr('视图(&V)', '&View'), [
-      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible),
+      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible), check('toggleToolbox', tr('显示工具箱', 'Show Toolbox'), m?.toolboxVisible), sep,
       radio('outline', tr('大纲', 'Outline'), m?.sidebarMode === 'outline'),
       radio('fileList', tr('文档列表', 'Articles'), m?.sidebarMode === 'files' && m.fileView === 'list'),
       radio('fileTree', tr('文件树', 'File Tree'), m?.sidebarMode === 'files' && m.fileView === 'tree'),

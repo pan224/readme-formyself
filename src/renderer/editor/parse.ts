@@ -4,6 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { ALERTS, n, schema, textNodes } from './schema'
 import { normalizeLabel, type LinkRef } from './inline'
 import { emptyOrigin, type Origin } from './origin'
+import { alignTag, readsAsHtml } from './tags'
 
 const lineText = (s: StateBlock, line: number) => s.src.slice(s.bMarks[line] + s.tShift[line], s.eMarks[line])
 const isIndented = (s: StateBlock, line: number) => s.sCount[line] - s.blkIndent >= 4
@@ -187,6 +188,8 @@ class Builder {
         return n.math_block.create(null, textNodes(t.content))
       case 'html_block': {
         const html = t.content.replace(/\n+$/, '')
+        const aligned = this.aligned(t, html.trim())
+        if (aligned) return aligned
         return IMG_ONLY.test(html) ? paragraph(html.trim()) : n.html_block.create(null, textNodes(html))
       }
       case 'link_def':
@@ -200,6 +203,38 @@ class Builder {
       default:
         return null
     }
+  }
+
+  /** `<div align="center">text</div>`, or such a tag alone with Markdown and then `</div>` below it. */
+  private aligned(t: Token, html: string): PMNode | null {
+    const a = alignTag(html)
+    if (!a) return null
+    const attrs = { align: a.align, open: a.open }
+    if (a.rest.trim()) {
+      const text = new RegExp(`^([^]*)</${a.tag}\\s*>$`, 'i').exec(a.rest)?.[1].trim()
+      return text !== undefined && readsAsHtml(text) ? n.aligned.create(attrs, paragraph(text)) : null
+    }
+    // Browsers end a <p> where the first paragraph in it begins.
+    const end = a.tag === 'p' ? -1 : this.closing(a.tag, t.level)
+    if (end < 0) return null
+    const kids: PMNode[] = []
+    while (this.pos < end) { const node = this.block(); if (node) kids.push(node) }
+    this.pos = end + 1
+    t.map = [t.map![0], this.tokens[end].map![1]]
+    return n.aligned.create(attrs, kids.length ? kids : paragraph(''))
+  }
+
+  /** Index of the HTML block that is the end tag belonging to one that was opened just before, or -1. */
+  private closing(tag: string, level: number): number {
+    const tags = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi')
+    let depth = 1
+    for (let i = this.pos; i < this.tokens.length && this.tokens[i].level >= level; i++) {
+      const x = this.tokens[i]
+      if (x.type !== 'html_block' || x.level !== level) continue
+      for (const m of x.content.matchAll(tags)) depth += m[1] ? -1 : 1
+      if (depth < 1) return depth === 0 && new RegExp(`^</${tag}\\s*>$`, 'i').test(x.content.trim()) ? i : -1
+    }
+    return -1
   }
 
   private table(): PMNode {

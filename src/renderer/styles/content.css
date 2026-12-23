@@ -66,6 +66,7 @@
   position: relative; margin: 15px 0; padding: 10px 14px; border: 1px solid var(--code-border-color); border-radius: 4px;
   background: var(--code-bg-color); font-size: .9em; line-height: 1.55; white-space: pre-wrap; tab-size: 4;
 }
+:where(#write) [align] :is(.md-fences, .md-meta-block) { text-align: start; }
 :where(#write) .md-math-block { text-align: center; margin: 1em 0; overflow-x: auto; overflow-y: hidden; }
 :where(#write) .md-math-error { color: #c0392b; font: .85em var(--monospace); white-space: pre-wrap; }
 :where(#write) .md-diagram, :where(#write) .md-has-preview .md-preview { text-align: center; }

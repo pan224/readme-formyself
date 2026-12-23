@@ -28,17 +28,17 @@ function markdown(r: () => number): string {
       case 5: return nested().split('\n').map((l) => '> ' + l).join('\n')
       case 6: return Array.from({ length: 1 + Math.floor(r() * 3) }, () => indent(nested(), pick(['- ', '* ']))).join('\n')
       case 7: return Array.from({ length: 1 + Math.floor(r() * 3) }, (_, i) => indent(nested(), `${i + 1}. `)).join('\n')
-      case 8: return pick(['<div>\nx\n</div>', '---', '[^1]: note', '- [x] t', 'Setext\n===', '    indented'])
+      case 8: return pick(['<div>\nx\n</div>', '<center>中 <b>x</b></center>', '<p align="right"><img src="a.png"></p>', '<div align="center">\n\n' + nested() + '\n\n</div>', '---', '[^1]: note', '- [x] t', 'Setext\n===', '    indented'])
       default: return r() < 0.3 ? line() + '\n' + line() : line()
     }
   }
   return Array.from({ length: 1 + Math.floor(r() * 5) }, () => block(0)).join(pick(['\n\n', '\n', '\n\n\n'])) + pick(['', '\n', '\n\n'])
 }
 
-/** Not expressible: `$$` inside a formula. Also skipped: definitions and tables swallowed by the line above ("lazy" continuation) become blocks of their own once rewritten. */
+/** Not expressible: `$$` inside a formula. The two loose halves of an aligned block become one when they meet, as they do in a browser. Also skipped: definitions and tables swallowed by the line above ("lazy" continuation) become blocks of their own once rewritten. */
 const swallowed = (doc: PMNode): boolean => {
   let found = false
-  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$')) found = true; if (node.type.name === 'paragraph' && /^(?:\[\^?\w+\]:|\|.*\|$)/m.test(node.textContent)) found = true })
+  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$') || node.type.name === 'html_block' && /^<div align="center">$/.test(node.textContent.trim())) found = true; if (node.type.name === 'paragraph' && /^(?:\[\^?\w+\]:|\|.*\|$)/m.test(node.textContent)) found = true })
   return found
 }
 

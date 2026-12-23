@@ -24,6 +24,8 @@ export interface Settings {
   zoom: number
   showStatusBar: boolean
   sidebarVisible: boolean
+  /** The side bar on the right with the formatting buttons. */
+  toolboxVisible: boolean
   sidebarMode: 'files' | 'outline'
   fileView: 'tree' | 'list'
   fileSort: 'name' | 'natural' | 'modified' | 'created'
@@ -201,6 +203,7 @@ export interface MenuState {
   focusMode: boolean
   typewriterMode: boolean
   sidebarVisible: boolean
+  toolboxVisible: boolean
   sidebarMode: Settings['sidebarMode']
   fileView: Settings['fileView']
   showStatusBar: boolean

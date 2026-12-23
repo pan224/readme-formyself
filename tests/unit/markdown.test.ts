@@ -148,7 +148,7 @@ describe('parsing', () => {
     const types: string[] = []
     parseMarkdown(SAMPLE).doc.forEach((c) => { types.push(c.type.name) })
     expect(types).toEqual(['front_matter', 'heading', 'paragraph', 'heading', 'paragraph', 'bullet_list', 'ordered_list', 'bullet_list',
-      'blockquote', 'blockquote', 'fence', 'fence', 'math_block', 'table', 'paragraph', 'paragraph', 'paragraph', 'html_block', 'paragraph',
+      'blockquote', 'blockquote', 'fence', 'fence', 'math_block', 'table', 'paragraph', 'paragraph', 'paragraph', 'aligned', 'paragraph',
       'link_def', 'link_def', 'footnote_def', 'toc', 'hr', 'paragraph'])
   })
   it('handles tasks, alerts and tables', () => {

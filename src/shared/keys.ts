@@ -67,6 +67,7 @@ export const defaultKeys: Record<string, string> = {
   clearFormat: 'Ctrl+\\',
 
   toggleSidebar: 'Ctrl+Shift+L',
+  toggleToolbox: 'Ctrl+Shift+B',
   outline: 'Ctrl+Shift+1',
   fileList: 'Ctrl+Shift+2',
   fileTree: 'Ctrl+Shift+3',

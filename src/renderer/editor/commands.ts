@@ -9,10 +9,11 @@ import {
   addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, deleteTable, isInTable,
   moveTableColumn, moveTableRow, selectedRect, TableMap
 } from 'prosemirror-tables'
-import { inlineText, nodesAt, type InlineNode, type InlineType } from './inline'
+import { inlineText, nodesAt, rangeForTag, wholeRange, type InlineNode, type InlineType } from './inline'
 import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
 import { treeAt, type LiveContext } from './live'
 import { Serializer } from './serialize'
+import { imageOf, type Img } from './tags'
 
 type Match = (x: InlineNode) => boolean
 
@@ -39,10 +40,36 @@ export function wordAt(text: string, pos: number): { from: number; to: number } 
   return null
 }
 
+/** The selected part of every text the selection touches, in offsets into that text. */
+export function textRanges(state: EditorState): { start: number; text: string; from: number; to: number }[] {
+  const out: ReturnType<typeof textRanges> = []
+  for (const { $from, $to } of state.selection.ranges) {
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (hasInline(node)) {
+        const text = node.textContent
+        let from = Math.max(0, $from.pos - pos - 1)
+        let to = Math.min(text.length, $to.pos - pos - 1)
+        while (from < to && /\s/.test(text[from])) from++
+        while (to > from && /\s/.test(text[to - 1])) to--
+        if (to > from) out.push({ start: pos + 1, text, from, to })
+      }
+      return !node.isTextblock
+    })
+  }
+  return out.sort((a, b) => a.start - b.start)
+}
+
+/** Where to put `open` and its partner so that they work here and in other programs. Signs go inside a tag that is selected as a whole. */
+function rangeFor(tree: InlineNode[], text: string, a: number, b: number, open: string): { from: number; to: number } {
+  if (open.startsWith('<')) return rangeForTag(tree, text, a, b)
+  const { from, to } = wholeRange(tree, a, b)
+  const x = nodesAt(tree, from, to).find((y) => y.type === 'html' && y.from === from && y.to === to)
+  return x && x.openEnd < x.closeStart ? rangeFor(x.children, text, x.openEnd, x.closeStart, open) : { from, to }
+}
+
 /** Wraps or unwraps inline markup, covering every textblock the selection touches. */
 export function toggleWrap(ctx: LiveContext, open: string, close: string, match: Match): Command {
   return (state, dispatch) => {
-    const { selection } = state
     const at = inlineContext(state, ctx)
     if (at) {
       const hit = nodesAt(at.tree, at.from, at.to).find(match)
@@ -57,6 +84,7 @@ export function toggleWrap(ctx: LiveContext, open: string, close: string, match:
         if (word && word.from < from && from < word.to) ({ from, to } = word)
         while (from < to && /\s/.test(text[from])) from++
         while (to > from && /\s/.test(text[to - 1])) to--
+        if (from < to) ({ from, to } = rangeFor(at.tree, text, from, to, open))
         tr.insertText(close, start + to).insertText(open, start + from)
         const shift = start + open.length
         tr.setSelection(caret ? TextSelection.create(tr.doc, shift + Math.max(from, Math.min(at.from, to))) : TextSelection.create(tr.doc, shift + from, shift + to))
@@ -64,19 +92,15 @@ export function toggleWrap(ctx: LiveContext, open: string, close: string, match:
       dispatch?.(tr.scrollIntoView())
       return true
     }
-    const ranges: { from: number; to: number }[] = []
-    selection.ranges.forEach(({ $from, $to }) => state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
-      if (hasInline(node) && node.content.size) {
-        const from = Math.max($from.pos, pos + 1)
-        const to = Math.min($to.pos, pos + 1 + node.content.size)
-        if (to > from) ranges.push({ from, to })
-      }
-      return !node.isTextblock
-    }))
-    if (!ranges.length) return false
+    const parts = textRanges(state)
+    if (!parts.length) return false
     if (dispatch) {
       const tr = state.tr
-      const wrapped = ranges.every((r) => { const s = state.doc.textBetween(r.from, r.to); return s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close) })
+      const wrapped = parts.every((r) => { const s = r.text.slice(r.from, r.to); return s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close) })
+      const ranges = parts.map((r) => {
+        const { from, to } = wrapped ? r : rangeFor(treeAt(state, state.doc.nodeAt(r.start - 1)!, ctx), r.text, r.from, r.to, open)
+        return { from: r.start + from, to: r.start + to }
+      })
       for (const r of ranges.sort((a, b) => b.from - a.from)) {
         if (wrapped) tr.delete(r.to - close.length, r.to).delete(r.from, r.from + open.length)
         else tr.insertText(close, r.to).insertText(open, r.from)
@@ -91,15 +115,20 @@ export function toggleWrap(ctx: LiveContext, open: string, close: string, match:
 export function clearFormat(ctx: LiveContext): Command {
   return (state, dispatch) => {
     const at = inlineContext(state, ctx)
-    if (!at) return false
-    let { from, to } = at
-    const outer = nodesAt(at.tree, from, to).at(-1)
-    if (outer) { from = outer.from; to = outer.to }
-    const inside = at.tree.filter((x) => x.from >= from && x.to <= to)
-    const plain = inlineText(at.text, inside, from, to, true)
-    if (plain === at.text.slice(from, to)) return false
-    const tr = state.tr.insertText(plain, at.start + from, at.start + to)
-    dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at.start + from, at.start + from + plain.length)))
+    const tr = state.tr
+    const clear = (tree: InlineNode[], text: string, start: number, from: number, to: number) => {
+      const outer = nodesAt(tree, from, to).at(-1)
+      if (outer) { from = outer.from; to = outer.to } else ({ from, to } = wholeRange(tree, from, to))
+      const plain = inlineText(text, tree.filter((x) => x.from >= from && x.to <= to), from, to, true)
+      if (plain !== text.slice(from, to)) tr.insertText(plain, start + from, start + to)
+      return { from: start + from, to: start + from + plain.length }
+    }
+    if (at) {
+      const { from, to } = clear(at.tree, at.text, at.start, at.from, at.to)
+      tr.setSelection(TextSelection.create(tr.doc, from, to))
+    } else for (const r of textRanges(state).reverse()) clear(treeAt(state, state.doc.nodeAt(r.start - 1)!, ctx), r.text, r.start, r.from, r.to)
+    if (!tr.docChanged) return false
+    dispatch?.(tr)
     return true
   }
 }
@@ -149,7 +178,7 @@ export const toParagraph: Command = (state, dispatch, view) => {
 }
 
 /** "Select all" covers the document from outside; seen from its first text to its last, the blocks around them count. */
-const fromInside = (cmd: Command): Command => (state, dispatch, view) => {
+export const fromInside = (cmd: Command): Command => (state, dispatch, view) => {
   const { doc, selection, tr } = state
   return cmd(selection instanceof AllSelection ? state.apply(tr.setSelection(TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size)))) : state, dispatch, view)
 }
@@ -325,6 +354,8 @@ export const moveBlock = (dir: -1 | 1): Command => (state, dispatch, view) => {
     at = (item && $from.node(item.depth).child(0) === $from.node(Math.min(item.depth + 1, $from.depth)) ? item.depth : $from.depth) - 1
     last = $from.index(at)
   }
+  // All that is aligned moves together with what aligns it.
+  while (at && $from.node(at).type === n.aligned && $from.index(at) === 0 && last === $from.node(at).childCount - 1) { at--; last = $from.index(at) }
   const parent = $from.node(at)
   const first = $from.index(at)
   const other = dir < 0 ? first - 1 : last + 1
@@ -550,19 +581,20 @@ export const splitInline = (ctx: LiveContext): Command => (state, dispatch) => {
   return false
 }
 
-/** Rewrites the image span at the caret (or at `pos`) through `fn`. */
-export function editImage(ctx: LiveContext, fn: (src: { href: string; alt: string; title: string; html: boolean; raw: string }) => string | null, pos?: number): Command {
+/** The image at a position of a text. */
+export const imageAt = (nodes: InlineNode[], pos: number): InlineNode | undefined => nodesAt(nodes, pos).find((x) => x.type === 'image' || (x.type === 'htmltag' && x.value === 'img'))
+
+/** Rewrites the image span at the caret through `fn`. */
+export function editImage(ctx: LiveContext, fn: (src: Img) => string | null): Command {
   return (state, dispatch) => {
-    const $p = pos === undefined ? state.selection.$from : state.doc.resolve(pos)
+    const $p = state.selection.$from
     if (!hasInline($p.parent)) return false
     const text = $p.parent.textContent
-    const hit = nodesAt(treeAt(state, $p.parent, ctx), $p.parentOffset).find((x) => x.type === 'image' || (x.type === 'htmltag' && x.value === 'img'))
+    const hit = imageAt(treeAt(state, $p.parent, ctx), $p.parentOffset)
     if (!hit) return false
-    const raw = text.slice(hit.from, hit.to)
-    const attr = (k: string) => new RegExp(`(?<![\\w-])${k}\\s*=\\s*(["'])(.*?)\\1`, 'is').exec(raw)?.[2] ?? ''
-    const html = hit.type === 'htmltag'
-    const next = fn({ html, raw, href: html ? attr('src') : hit.href!, alt: html ? attr('alt') : text.slice(hit.openEnd, hit.closeStart), title: html ? attr('title') : hit.title! })
-    if (next === null || next === raw) return next !== null
+    const img = imageOf(text, hit)!
+    const next = fn(img)
+    if (next === null || next === img.raw) return next !== null
     if (dispatch) {
       const from = $p.start() + hit.from
       const tr = state.tr

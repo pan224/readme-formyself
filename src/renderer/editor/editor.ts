@@ -512,8 +512,13 @@ export class Editor implements LiveContext {
     })
   }
 
-  run(cmd: Command): boolean {
-    const ok = cmd(this.view.state, this.view.dispatch, this.view)
+  /** Runs a command as an undo step of its own, or with `joined` as part of the one just before. */
+  run(cmd: Command, joined = false): boolean {
+    const ok = cmd(this.view.state, (tr) => {
+      if (joined || !tr.docChanged) { this.view.dispatch(tr); return }
+      this.view.dispatch(closeHistory(tr))
+      this.view.dispatch(closeHistory(this.view.state.tr))
+    }, this.view)
     this.view.focus()
     return ok
   }

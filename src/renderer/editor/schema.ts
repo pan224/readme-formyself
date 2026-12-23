@@ -46,6 +46,11 @@ const nodes: Record<string, NodeSpec> = {
       ? ['blockquote', { class: `md-alert md-alert-${n.attrs.alert}`, 'data-alert': n.attrs.alert }, 0]
       : ['blockquote', 0]
   },
+  /** Text or images moved to the middle or a side, which only HTML can say. `open` is the tag as the author wrote it. */
+  aligned: {
+    content: 'block+', group: 'block', defining: true, attrs: { align: { default: 'center' }, open: { default: null } },
+    toDOM: (n) => ['div', { class: 'md-align', align: n.attrs.align }, 0]
+  },
   bullet_list: {
     content: 'list_item+', group: 'block list', attrs: { tight: { default: true }, marker: { default: null } },
     parseDOM: [{ tag: 'ul' }],

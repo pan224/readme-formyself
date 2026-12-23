@@ -2,6 +2,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { n, schema } from './schema'
 import { emptyOrigin, type Origin } from './origin'
+import { alignTag, readsAsHtml } from './tags'
 
 export interface SerializeOptions {
   headingStyle: 'atx' | 'setext'
@@ -118,7 +119,7 @@ const BOX = n.paragraph.create(null, schema.text('[ ]'))
 /** In a tight list a blank line would loosen the whole list, so it is used only where two blocks would otherwise merge. */
 function canFollowDirectly(prev: PMNode, next: PMNode): boolean {
   const { type } = prev
-  if (type === n.html_block || type === n.footnote_def || type === n.toc || (type === n.paragraph && !prev.content.size)) return false
+  if (type === n.html_block || type === n.aligned || type === n.footnote_def || type === n.toc || (type === n.paragraph && !prev.content.size)) return false
   // A list whose first item is blank, or which does not start at 1, cannot interrupt a paragraph.
   if (type === n.paragraph && next.type.isInGroup('list') && (next.attrs.start ?? 1) !== 1 || next.type.isInGroup('list') && next.firstChild!.children.every(isBlank)) return false
   // "text |" above a rule reads as a table, and plain text above one as a heading.
@@ -127,6 +128,7 @@ function canFollowDirectly(prev: PMNode, next: PMNode): boolean {
   if (type === n.fence || type === n.math_block || type === n.heading || type === n.hr) return next.type !== n.paragraph || next.content.size > 0
   if (next.type.isInGroup('list')) return true
   if (next.type === n.blockquote) return type !== n.blockquote
+  if (next.type === n.aligned) return type === n.paragraph
   // Math and tables interrupt a paragraph beside them, but not one inside a nested list or quote.
   if (next.type === n.math_block || next.type === n.table) return type === n.paragraph
   return next.type === n.fence || next.type === n.heading
@@ -182,6 +184,15 @@ export class Serializer {
         const gap = !lead || lead.type === n.paragraph || canFollowDirectly(BOX, lead) ? '\n' : '\n\n'
         const all = node.attrs.alert ? `[!${node.attrs.alert.toUpperCase()}]${gap}${body}` : body
         return all.split('\n').map((l) => (l ? '> ' + l : '>')).join('\n')
+      }
+      case n.aligned: {
+        const { align, open } = node.attrs
+        const tag = (open && alignTag(open)?.tag) ?? 'div'
+        const kids = node.children.filter((c) => !isBlank(c))
+        const [only] = kids
+        if (!only || kids.length === 1 && only.type === n.paragraph && readsAsHtml(only.textContent.trim())) return `${open ?? `<div align="${align}">`}${only?.textContent.trim() ?? ''}</${tag}>`
+        // Markdown is only read between blank lines, and not in a <p>.
+        return `${!open || tag === 'p' ? `<div align="${align}">` : open}\n\n${this.blocks(node)}\n\n</${tag === 'p' ? 'div' : tag}>`
       }
       case n.bullet_list:
       case n.ordered_list:

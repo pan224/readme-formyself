@@ -8,11 +8,11 @@ import { Mapping, StepMap } from 'prosemirror-transform'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { columnStyles } from './columns'
-import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from './inline'
+import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { hasInline, isSourceBlock, n } from './schema'
 import { parseLinkDef } from './parse'
 import { renderMath, safeStyle } from './render'
-import { STYLE_TAGS, styleAttrs } from './html'
+import { styleAttrs } from './html'
 import { tr as t } from '../../shared/i18n'
 
 export interface LiveContext {
@@ -53,12 +53,29 @@ export function treeAt(state: EditorState, node: PMNode, ctx: LiveContext): Inli
 function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; key: string } {
   const refs = new Map<string, LinkRef>()
   let key = ''
-  doc.forEach((c) => {
+  const look = (parent: PMNode) => parent.forEach((c) => {
+    if (c.type === n.aligned) look(c)
     if (c.type !== n.link_def) return
     const d = parseLinkDef(c.textContent)
     if (d && !refs.has(d.label)) { refs.set(d.label, d); key += c.textContent + '\n' }
   })
+  look(doc)
   return { refs, key }
+}
+
+/** Properties that place an image in its line or give it a share of the width. They have to be on the frame around it. */
+const PLACE = ['display', 'clear', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'vertical-align'] as const
+
+/** Makes an image in its frame `wrap` stand where it would without one, as in an exported page. */
+function placeImage(wrap: HTMLElement, img: HTMLImageElement, attrs: Record<string, string>): void {
+  const [outer, own] = [wrap.style, img.style]
+  for (const k of ['width', 'height', 'align']) if (attrs[k]) img.setAttribute(k, attrs[k])
+  for (const k of PLACE) { const v = own.getPropertyValue(k); if (v) { outer.setProperty(k, v); own.removeProperty(k) } }
+  const side = own.cssFloat || /^(?:left|right)$/i.exec(attrs.align ?? '')?.[0].toLowerCase()
+  if (side) { outer.cssFloat = side; own.cssFloat = ''; img.removeAttribute('align') }
+  if (own.maxWidth.endsWith('%')) { outer.maxWidth = own.maxWidth; own.maxWidth = '' }
+  const width = own.width || (/^\s*[\d.]+%\s*$/.test(attrs.width ?? '') ? attrs.width.trim() : '')
+  if (width.endsWith('%')) { outer.width = width; own.width = '100%' } else if (outer.display === 'block') outer.width = 'fit-content'
 }
 
 function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, ctx: LiveContext) {
@@ -72,7 +89,7 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
     img.alt = alt
     img.draggable = false
     if (attrs.style) img.style.cssText = safeStyle(attrs.style)
-    for (const k of ['width', 'height', 'align']) if (attrs[k]) img.setAttribute(k, attrs[k])
+    placeImage(wrap, img, attrs)
     img.onerror = () => { wrap.classList.add('md-img-error'); wrap.dataset.error = href ? t('图片无法加载：', 'Image not found: ') + href : t('点击输入图片地址', 'Click to enter an image address') }
     img.onload = () => wrap.classList.remove('md-img-error')
     if (href) img.src = ctx.src(href)
@@ -84,8 +101,11 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
       const pos = getPos()
       if (pos === undefined) return
       view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
       // The source appears above the image, which may be taller than the window.
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)).scrollIntoView())
+      let source = wrap.previousElementSibling
+      while (source && !source.matches('.md-image-src')) source = source.previousElementSibling
+      source?.scrollIntoView({ block: 'nearest' })
     })
     return wrap
   }
@@ -134,6 +154,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
   const wid = (at: number, key: string, dom: (v: EditorView, p: () => number | undefined) => HTMLElement) =>
     out.push(Decoration.widget(start + at, dom, { side: -1, key, ignoreSelection: true, marks: [] }))
 
+  /** An image that is alone has its source above it, so that it stays where it is when it is clicked. */
+  const source = (x: InlineNode) => (text.slice(0, x.from).trim() || text.slice(x.to).trim() ? 'md-meta md-image-src' : 'md-meta md-image-src md-image-line')
   const visit = (list: InlineNode[], insideLink: boolean) => {
     for (const x of list) {
       const open = !!sel && sel.from <= x.to && sel.to >= x.from
@@ -166,7 +188,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
           break
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
-          inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
+          inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
           wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, ctx))
           break
         }
@@ -207,7 +229,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             inline(x.from, x.to, { class: 'md-hide' })
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
-            inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
+            inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
             wid(x.to, `h:${ctx.src(a.src ?? '')}:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }

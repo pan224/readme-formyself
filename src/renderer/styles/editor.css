@@ -7,7 +7,7 @@
 .md-hide { display: none; }
 .md-meta { color: var(--md-char-color); }
 #write a .md-meta, #write .md-meta { text-decoration: none; font-weight: 400; font-style: normal; }
-.md-image-src { word-break: break-all; font-size: .9em; }
+.md-image-src { scroll-margin: 40px; word-break: break-all; font-size: .9em; }
 .md-comment { color: var(--meta-content-color); opacity: .75; font-size: .9em; }
 .md-html-tag { font-size: .9em; font-family: var(--monospace); }
 #write a.md-link { cursor: pointer; }
@@ -36,8 +36,12 @@
 .md-math-block > .md-preview { overflow-x: auto; overflow-y: hidden; }
 
 /* Images */
+.md-image-line { display: block; }
 .md-image { display: inline-block; max-width: 100%; cursor: pointer; }
-#write p:has(> .md-image:only-of-type):not(:has(> :not(.md-hide, .md-image, .md-meta, br))) { text-align: center; }
+/* A picture that is a block of its own is not followed by a line. */
+.md-hide + .md-image[style*="display: block"] ~ :is(.ProseMirror-trailingBreak, .ProseMirror-separator) { display: none !important; }
+/* Its height is that of the image, as in an exported page. */
+.md-image:not(.md-img-error) { line-height: 0; vertical-align: middle; }
 .md-img-error { padding: 2px 8px; border: 1px dashed var(--md-char-color); border-radius: 4px; color: var(--meta-content-color); font-size: .85em; }
 .md-img-error img { display: none; }
 .md-img-error::after { content: attr(data-error); }

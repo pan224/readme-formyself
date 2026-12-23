@@ -46,6 +46,7 @@ function greet(name) {
 | 功能     | 快捷键       | 说明       |
 | :------- | :----------: | ---------: |
 | 侧边栏   | Ctrl+Shift+L | 文件与大纲 |
+| 工具箱   | Ctrl+Shift+B | 格式与图片 |
 | 快速打开 | Ctrl+P       | 模糊搜索   |
 | 查找     | Ctrl+F       | 支持正则   |
 
@@ -66,7 +67,9 @@ graph LR
 
 ## 其他
 
-脚注[^1]、表情 :sparkles:、高亮 ==重点==、键盘 <kbd>Ctrl</kbd>，以及 HTML <u>下划线</u>。
+脚注[^1]、表情 :sparkles:、高亮 ==重点==、键盘 <kbd>Ctrl</kbd>，以及 HTML <u>下划线</u>和<span style="color:#d0402b">颜色</span>。
+
+<div align="center">居中、颜色、字号和图片宽度都在右边的工具箱里，按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> 开关。</div>
 
 ***
 

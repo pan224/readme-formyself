@@ -6,7 +6,8 @@ const steps = Number(process.env.MONKEY_STEPS ?? 250)
 const START = '# Title\n\nSome **bold** text and `code`.\n\n- a\n- b\n  1. c\n\n> quote\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```js\nlet x\n```\n\n$$\nx\n$$\n\nlast\n'
 const KEYS = ['Enter', 'Enter', 'Backspace', 'Delete', 'Tab', 'Shift+Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Shift+ArrowRight', 'Shift+ArrowDown', 'Control+a', 'Control+z', 'Control+y', 'Control+Enter', 'Shift+Enter', 'Control+Home', 'Control+End', 'Control+Backspace']
 const TEXT = ['word ', '**b** ', '*', '`', '# ', '- ', '1. ', '> ', '[ ] ', '```', '$$', '| x | y |', '---', '中文', '[l](u)', '![i](a.png)', '(', '"', '\\', '<b>', ':', '[toc]', '~~']
-const CMDS = ['strong', 'em', 'code', 'strike', 'underline', 'highlight', 'quote', 'bulletList', 'orderedList', 'taskList', 'taskDone', 'codeBlock', 'mathBlock', 'paragraph', 'h1', 'h2', 'indent', 'outdent', 'moveUp', 'moveDown', 'deleteBlock', 'selectLine', 'selectScope', 'selectWord', 'insertAfter', 'insertBefore', 'hr', 'clearFormat', 'tableRowBelow', 'tableColAfter', 'tableDeleteRow', 'tableDeleteCol', 'footnote', 'sourceMode', 'alert']
+const CMDS = ['strong', 'em', 'code', 'strike', 'underline', 'highlight', 'quote', 'bulletList', 'orderedList', 'taskList', 'taskDone', 'codeBlock', 'mathBlock', 'paragraph', 'heading1', 'heading2', 'indent', 'outdent', 'moveUp', 'moveDown', 'deleteBlock', 'selectLine', 'selectScope', 'selectWord', 'insertAfter', 'insertBefore', 'hr', 'clearFormat', 'tableRowBelow', 'tableColAfter', 'tableDeleteRow', 'tableDeleteCol', 'footnote', 'sourceMode', 'alert',
+  ['align', 'center'], ['align', 'center'], ['align', 'right'], ['align', 'left'], ['textColor', '#d0402b'], ['textColor', '#3a76d2'], ['textColor', null], ['textSize', '150%'], ['textSize', null], ['imageWidth', 50], ['imageWidth', 0]]
 
 await suite('monkey', {}, {
   ['random editing, seed ' + seedBase]: async (t) => {
@@ -19,7 +20,7 @@ await suite('monkey', {}, {
       const kind = rnd(10)
       const act = kind < 5 ? ['press', KEYS[rnd(KEYS.length)]] : kind < 8 ? ['type', TEXT[rnd(TEXT.length)]] : ['cmd', CMDS[rnd(CMDS.length)]]
       log.push(act.join(' '))
-      await t[act[0]](act[1])
+      await t[act[0]](...[act[1]].flat())
       if (i % 10 === 9) {
         const r = await t.page.evaluate(() => {
           const e = window.__app.editor
@@ -35,7 +36,7 @@ await suite('monkey', {}, {
           const [was, now] = await t.page.evaluate((text) => {
             const e = window.__app.editor
             const blank = (n) => n.type.name === 'paragraph' && !n.textContent.trim()
-            const shape = (n) => n.isTextblock ? [n.type.name, n.attrs.level, n.textContent.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/^[ \t]+/gm, '').trim()] : [n.type.name, n.attrs.checked, n.children.filter((c) => !blank(c)).map(shape)]
+            const shape = (n) => n.isTextblock ? [n.type.name, n.attrs.level, n.textContent.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/^[ \t]+/gm, '').trim()] : [n.type.name, n.attrs.checked ?? n.attrs.align, n.children.filter((c) => !blank(c)).map(shape)]
             const blocks = () => { return shape(e.view.state.doc)[2].map((x) => JSON.stringify(x)) }
             // Left out: block syntax typed but not confirmed with Enter (it becomes that block when read again),
             // "$$" inside a formula, HTML edited until it no longer is any, and blank lines within one paragraph, which have no notation.
