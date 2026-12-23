@@ -8,12 +8,16 @@ export interface Settings {
   onLaunch: 'new' | 'lastFile' | 'lastFolder'
   autoSave: boolean
   // Appearance
+  colorMode: 'light' | 'dark' | 'system'
+  /** Theme by day. */
   theme: string
+  /** Theme by night. */
   darkTheme: string
-  separateDarkTheme: boolean
   /** `unified` draws the title bar and menus in the theme's colours; `classic` uses the ones of Windows. */
   windowStyle: 'unified' | 'classic'
   fontSize: number
+  /** Width of the text in percent of the space it has; 0 leaves it to the theme. */
+  textWidth: number
   zoom: number
   showStatusBar: boolean
   sidebarVisible: boolean
@@ -37,6 +41,8 @@ export interface Settings {
   // Image
   imageInsertAction: 'none' | 'copyToFolder' | 'copyToAssets' | 'copyToNamedAssets' | 'upload'
   imageFolder: string
+  /** Names of copied images: by chapter title, by chapter number, or as they were. */
+  imageNaming: 'chapter' | 'number' | 'original'
   imageActionForLocal: boolean
   imageActionForRemote: boolean
   imagePreferRelative: boolean
@@ -157,8 +163,10 @@ export interface ExportRequest {
   format: ExportFormat
   title: string
   html: string
-  markdown: string
   sourcePath: string | null
+  /** For Pandoc: properties of the document, and whether it has a table of contents. */
+  meta?: Record<string, string>
+  toc?: boolean
 }
 
 export interface MenuState {
@@ -171,6 +179,14 @@ export interface MenuState {
   showStatusBar: boolean
   lineEnding: LineEnding
 }
+
+/** Where an image stands in the document, for its file name. */
+export interface ImagePlace {
+  chapter: string
+  n: number
+}
+
+export interface ImageMove { from: string; to: string }
 
 export type SaveResult =
   | { ok: true; file: DocFile }
@@ -225,7 +241,14 @@ export interface Bridge {
   themeCss(id: string): Promise<string>
 
   pickImages(): Promise<string[]>
-  importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean }): Promise<{ ok: boolean; src?: string; message?: string }>
+  /** `original` in the answer is set when the image was copied to the image folder under a name made from `place`; `waits` when that has to happen once the document has a path. */
+  importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean; place?: ImagePlace }): Promise<{ ok: boolean; src?: string; original?: string; waits?: boolean; message?: string }>
+  /** Renames images in the image folder to match their places, given in document order. Resolves with the addresses that changed. */
+  arrangeImages(req: { docPath: string; copyTo: string | null; items: { src: string; chapter: string; original: string }[] }): Promise<ImageMove[]>
+  /** Takes back what `arrangeImages` did. */
+  unarrangeImages(docPath: string, moves: ImageMove[]): Promise<void>
+  /** Brings a document's images along after it was saved somewhere else, or for the first time (`from` is null). */
+  carryImages(req: { from: string | null; to: string; copyTo: string | null; items: { src: string; waits: boolean; place: ImagePlace }[] }): Promise<(ImageMove & { original?: string })[]>
   imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
   pathForFile(f: File): string
 

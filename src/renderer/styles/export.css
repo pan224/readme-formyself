@@ -4,8 +4,12 @@ body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-c
 .typora-export li > p { margin: .5em 0; }
 .typora-export-pdf #write { max-width: none !important; padding: 0 !important; }
 .typora-export-pdf .typora-export-content { margin: 0; }
+/* Tinted paper would end at the margins and leave a coloured box on each page. */
+html:not(.dark-paper) > .typora-export-pdf { background: #fff !important; }
 @media print {
-  #write pre, #write figure, #write blockquote, #write img, #write .md-math-block, #write .md-diagram, #write tr { break-inside: avoid; }
+  /* Not tables or code: a long one would leave the page before it empty. */
+  #write img, #write .md-math-block, #write .md-diagram, #write tr { break-inside: avoid; }
+  #write img, #write .md-diagram svg { max-height: 88vh; }
   #write h1, #write h2, #write h3, #write h4, #write h5, #write h6 { break-after: avoid; }
   #write p, #write li { orphans: 3; widows: 3; }
 }

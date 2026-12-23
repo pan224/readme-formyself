@@ -46,6 +46,9 @@ const bridge: Bridge = {
 
   pickImages: call('pick-images'),
   importImage: call('import-image'),
+  arrangeImages: call('arrange-images'),
+  unarrangeImages: call('unarrange-images'),
+  carryImages: call('carry-images'),
   imageFileOp: call('image-file-op'),
   pathForFile: (f) => webUtils.getPathForFile(f),
 

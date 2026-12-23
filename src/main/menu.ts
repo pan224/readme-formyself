@@ -2,7 +2,7 @@ import { Menu, type MenuItemConstructorOptions as Item } from 'electron'
 import type { ExportFormat, MenuNode, Settings } from '../shared/types'
 import { tr } from '../shared/i18n'
 import { listThemes } from './protocol'
-import { activeTheme, settings, shortcuts, state } from './store'
+import { settings, shortcuts, state } from './store'
 import { focused } from './windows'
 
 export type Dispatch = (id: string, arg?: unknown) => void
@@ -28,7 +28,10 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
     sep, cmd('clearRecent', tr('清除记录', 'Clear Items'))
   ]
   const imageAction = (v: Settings['imageInsertAction'], label: string) => radio('imageInsertAction', label, settings.imageInsertAction === v, v)
-  const theme = activeTheme()
+  const themes = await listThemes()
+  const themeList = (dark: boolean) => themes.filter((t) => t.dark === dark).map((t) => radio('theme', t.label, t.id === (dark ? settings.darkTheme : settings.theme), t.id))
+  const mode = (v: Settings['colorMode'], label: string) => radio('colorMode', label, settings.colorMode === v, v)
+  const width = (v: number, label: string) => radio('textWidth', label, settings.textWidth === v, v)
 
   const template: Item[] = [
     sub(tr('文件(&F)', '&File'), [
@@ -104,9 +107,9 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('图像', 'Image'), [
         cmd('image', tr('插入图片', 'Insert Image')), cmd('localImage', tr('插入本地图片…', 'Insert Local Images…')), sep,
         sub(tr('插入本地图片时', 'When Insert Local Image'), [
-          imageAction('none', tr('无特殊操作', 'No Special Action')), imageAction('copyToAssets', tr('复制到 ./assets 文件夹', 'Copy to ./assets')),
+          imageAction('copyToFolder', tr(`复制到 ${settings.imageFolder.replaceAll('&', '&&')}`, `Copy to ${settings.imageFolder.replaceAll('&', '&&')}`)), imageAction('copyToAssets', tr('复制到 ./assets 文件夹', 'Copy to ./assets')),
           imageAction('copyToNamedAssets', tr('复制到 ./${filename}.assets 文件夹', 'Copy to ./${filename}.assets')),
-          imageAction('copyToFolder', tr('复制到指定路径', 'Copy to Custom Folder')), imageAction('upload', tr('上传图片', 'Upload Image'))
+          imageAction('none', tr('不复制，引用原位置', 'Leave It Where It Is')), imageAction('upload', tr('上传图片', 'Upload Image'))
         ]),
         sub(tr('缩放图片', 'Zoom Image'), [25, 33, 50, 67, 80, 100, 150, 200].map((z) => cmd('imageZoom', `${z}%`, z))),
         cmd('imageSyntax', tr('切换图片语法', 'Switch Image Syntax')), sep,
@@ -126,12 +129,14 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       check('focusMode', tr('专注模式', 'Focus Mode'), m?.focusMode), check('typewriterMode', tr('打字机模式', 'Typewriter Mode'), m?.typewriterMode), sep,
       check('toggleStatusBar', tr('显示状态栏', 'Show Status Bar'), m?.showStatusBar), cmd('wordCount', tr('字数统计窗口', 'Word Count')), sep,
       cmd('fullscreen', tr('切换全屏', 'Toggle Fullscreen')), check('alwaysOnTop', tr('保持窗口在最前端', 'Always on Top'), focused()?.win.isAlwaysOnTop()), sep,
+      sub(tr('正文宽度', 'Text Width'), [width(0, tr('由主题决定', 'Set by the Theme')), sep, ...[50, 60, 70, 80, 90].map((n) => width(n, `${n}%`)), width(100, tr('占满', 'Full'))]), sep,
       cmd('zoomReset', tr('实际大小', 'Actual Size')), cmd('zoomIn', tr('放大', 'Zoom In')), cmd('zoomOut', tr('缩小', 'Zoom Out')), sep,
       cmd('nextWindow', tr('应用内窗口切换', 'Switch Between Windows')), cmd('devTools', tr('开发者工具', 'Toggle DevTools'))
     ]),
     sub(tr('主题(&T)', '&Themes'), [
-      ...(await listThemes()).map((t) => radio('theme', t.label, t.id === theme, t.id)), sep,
-      cmd('themePanel', tr('主题与字号…', 'Theme and Text Size…')),
+      mode('light', tr('白天', 'Day')), mode('dark', tr('黑夜', 'Night')), mode('system', tr('跟随系统', 'Follow the System')), sep,
+      sub(tr('白天的主题', 'Day Themes'), themeList(false)), sub(tr('黑夜的主题', 'Night Themes'), themeList(true)), sep,
+      cmd('themePanel', tr('主题、宽度与字号…', 'Theme, Width and Text Size…')),
       cmd('openThemeFolder', tr('打开主题文件夹', 'Open Theme Folder'))
     ]),
     sub(tr('帮助(&H)', '&Help'), [

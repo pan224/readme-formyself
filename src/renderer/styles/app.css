@@ -118,13 +118,16 @@ body { background: var(--bg-color); color: var(--text-color); }
 
 /* Floating pieces */
 #theme-panel, #quick-open, .md-suggest, .word-count, .md-tip, .md-dialog, .md-toast, .md-grid-board { background: var(--bg-color); color: var(--text-color); border: 1px solid rgba(128, 128, 128, .3); border-radius: 7px; box-shadow: 0 8px 28px rgba(0, 0, 0, .2); font: 13px/1.5 var(--ui-font); }
-#theme-panel { position: fixed; right: 10px; bottom: 34px; z-index: 40; width: min(520px, calc(100vw - 20px)); max-height: calc(100vh - 90px); padding: 16px 16px 10px; overflow: auto; }
+#theme-panel { position: fixed; right: 10px; bottom: 34px; z-index: 40; width: min(520px, calc(100vw - 20px)); max-height: calc(100vh - 90px); padding: 14px 16px; overflow: auto; }
 #theme-panel .swatches { grid-template-columns: repeat(5, 1fr); }
-.theme-size { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 12px; }
-.theme-size > span { margin-right: 8px; }
-.theme-size output { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
-.theme-size button { width: 28px; height: 26px; font: 15px/1 var(--ui-font); color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .4); border-radius: 5px; cursor: pointer; }
-.theme-size button:hover { background: var(--item-hover-bg-color); }
+.panel-row { display: flex; align-items: center; gap: 4px; margin-top: 10px; }
+.panel-row > :first-child { flex: none; width: 72px; }
+.panel-row input { flex: 1; min-width: 60px; margin-right: 6px; accent-color: var(--primary-color); }
+.panel-gap { flex: 1; }
+.panel-row output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+.panel-row button { min-width: 28px; height: 26px; padding: 0 9px; font: 13px/1 var(--ui-font); color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .4); border-radius: 5px; cursor: pointer; }
+.panel-row button:hover:not(:disabled) { background: var(--item-hover-bg-color); }
+.panel-row button:disabled { opacity: .45; cursor: default; }
 #quick-open { position: fixed; z-index: 60; top: 8%; left: 50%; transform: translateX(-50%); width: min(560px, 88vw); padding: 8px; }
 #quick-open input { width: 100%; padding: 8px 10px; font: 14px var(--ui-font); color: inherit; background: none; border: 1px solid var(--primary-color); border-radius: 5px; outline: 0; }
 .qo-list { max-height: 50vh; margin-top: 6px; overflow: auto; }

@@ -8,7 +8,8 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Comman
 import { goToNextCell, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
 import { ancestor, insertBlock, makeTable, splitInline, table, tableEnter } from './commands'
-import { liveKey, type LiveContext } from './live'
+import type { InlineNode } from './inline'
+import { liveKey, treeAt, type LiveContext } from './live'
 import { alertMarker, parseMarkdown } from './parse'
 import { hasInline, isSourceBlock, n, textNodes } from './schema'
 import type { Settings } from '../../shared/types'
@@ -47,7 +48,7 @@ const enterBlock: Command = (state, dispatch, view) => {
     }
     return true
   }
-  let m = /^(`{3,}|~{3,})\s*([^`]*)$/.exec(text)
+  let m = /^(`{3,}|~{3,})[^\S\n]*([^`\n]*)$/.exec(text)
   if (m) return replace(n.fence.create({ lang: m[2].trim(), marker: m[1] }))
   if (text === '$$' || text === '$$$$') return replace(n.math_block.create())
   const quote = $from.node(-1)
@@ -75,7 +76,11 @@ const enterBlock: Command = (state, dispatch, view) => {
   }
   if (top && !text.includes('\n')) {
     m = /^<(address|article|aside|audio|center|details|div|dl|fieldset|figure|footer|form|h[1-6]|header|iframe|main|nav|ol|p|section|summary|table|ul|video)\b[^>]*>.*$/i.exec(text)
-    if (m) return replace(n.html_block.create(null, textNodes(text)))
+    if (m) {
+      const tr = state.tr.replaceWith($from.before(), $from.after(), n.html_block.create(null, textNodes(text + '\n')))
+      dispatch?.(tr.setSelection(TextSelection.create(tr.doc, $from.start() + text.length + 1)).scrollIntoView())
+      return true
+    }
     if (/^\[[^\]]+\]:\s*\S/.test(text)) {
       const parsed = parseMarkdown(text).doc
       if (parsed.child(0).type === n.link_def || parsed.child(0).type === n.footnote_def) return replace(parsed.child(0), 'after')
@@ -96,7 +101,7 @@ const headingBackspace: Command = (state, dispatch, view) => {
   // Joining into a source block or table would swallow the text; move the caret there instead.
   if ($from.depth) {
     const before = state.doc.resolve($from.before()).nodeBefore
-    if (before && (isSourceBlock(before) || before.type === n.table)) {
+    if (before && (isSourceBlock(before) || before.type === n.table || before.type === n.footnote_def)) {
       if (before.type === n.front_matter && !$from.parent.content.size) return true
       const tr = state.tr
       if (!$from.parent.content.size) tr.delete($from.before(), $from.after())
@@ -128,12 +133,15 @@ const MD_PAIRS = new Set(['*', '_', '`', '$', '~', '=', '^'])
 /** These only wrap a selection; typing one never inserts a partner. */
 const WRAP_ONLY = new Set(['~', '=', '^'])
 
-const deletePair: Command = (state, dispatch) => {
+const deletePair = (ctx: LiveContext): Command => (state, dispatch) => {
   const { $from, empty } = state.selection
   if (!empty || !hasInline($from.parent) || !$from.parentOffset) return false
   const text = $from.parent.textContent
   const a = text[$from.parentOffset - 1]
   if (text[$from.parentOffset] !== (PAIRS[a] ?? (MD_PAIRS.has(a) && !WRAP_ONLY.has(a) ? a : undefined)) || !text[$from.parentOffset]) return false
+  // Between the two stars that open **bold** the second is no partner of the first.
+  const within = (list: InlineNode[]): boolean => list.some((x) => (x.from < $from.parentOffset && $from.parentOffset < x.openEnd) || (x.closeStart < $from.parentOffset && $from.parentOffset < x.to) || within(x.children))
+  if (MD_PAIRS.has(a) && within(treeAt(state, $from.parent, ctx))) return false
   dispatch?.(state.tr.delete($from.pos - 1, $from.pos + 1))
   return true
 }
@@ -260,6 +268,8 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
       return table.rowBelow(state, dispatch, view) && !!view && goToNextCell(1)(view.state, dispatch)
     }
     if (ancestor(state.selection.$from, (x) => x.type === n.list_item)) return sinkListItem(n.list_item)(state, dispatch) || true
+    // Text selected across paragraphs would be replaced.
+    if (!state.selection.$from.sameParent(state.selection.$to)) return true
     if (hasInline(state.selection.$from.parent)) dispatch?.(state.tr.insertText(state.selection.$from.parentOffset ? ' '.repeat(settings().indentSize) : '\t'))
     return true
   }
@@ -268,7 +278,7 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
     keymap({
       Enter: enter,
       'Shift-Enter': softBreak,
-      Backspace: chainCommands(undoInputRule, deletePair, headingBackspace, joinBackwardOutOfList),
+      Backspace: chainCommands(undoInputRule, deletePair(ctx), headingBackspace, joinBackwardOutOfList),
       'Mod-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList),
       Delete: deleteForward,
       'Mod-Delete': deleteForward,

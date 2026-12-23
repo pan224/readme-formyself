@@ -1,8 +1,8 @@
-import { shell } from 'electron'
+import { app, shell } from 'electron'
 import chardet from 'chardet'
 import iconv from 'iconv-lite'
 import { constants, type Dirent } from 'node:fs'
-import { copyFile, cp, mkdir, open, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, sep } from 'node:path'
 import type { DocFile, FileEntry, FileSummary, LineEnding, SearchHit, SearchOptions } from '../shared/types'
 import { tr } from '../shared/i18n'
@@ -16,13 +16,30 @@ const MAX_FILES = 5000
 const startsWith = (buf: Buffer, ...bytes: number[]) => bytes.every((b, i) => buf[i] === b)
 const bomOf = (buf: Buffer) => (startsWith(buf, 0xef, 0xbb, 0xbf) ? 'utf-8' : startsWith(buf, 0xff, 0xfe) ? 'utf-16le' : startsWith(buf, 0xfe, 0xff) ? 'utf-16be' : null)
 
-function decode(buf: Buffer, forced?: string): { content: string; encoding: string; bom: boolean } {
+/** What a file that is not UTF-8 most likely is, by the language of the system. A strict decoder tells whether it fits. */
+const LEGACY: [RegExp, string][] = [[/^zh-(?:tw|hk|mo|hant)/i, 'big5'], [/^zh/i, 'gb18030'], [/^ja/i, 'shift_jis'], [/^ko/i, 'euc-kr']]
+function legacy(): string | undefined {
+  for (const language of [app.getSystemLocale(), settings.language]) for (const [re, encoding] of LEGACY) if (re.test(language)) return encoding
+  return undefined
+}
+const strict = (buf: Buffer, encoding: string, partial = false): string | null => {
+  try { return new TextDecoder(encoding, { fatal: true }).decode(buf, { stream: partial }) } catch { return null }
+}
+
+/** `partial` allows the text to end in the middle of a character. */
+export function decode(buf: Buffer, forced?: string, partial = false): { content: string; encoding: string; bom: boolean } {
   const marked = bomOf(buf)
   if (marked && (!forced || forced.toLowerCase() === marked)) return { content: iconv.decode(buf, marked), encoding: marked, bom: true }
   if (!forced) {
-    try {
-      return { content: new TextDecoder('utf-8', { fatal: true }).decode(buf), encoding: 'utf-8', bom: false }
-    } catch { /* not UTF-8: guess below */ }
+    const text = strict(buf, 'utf-8', partial)
+    if (text !== null) return { content: text, encoding: 'utf-8', bom: false }
+    // A few damaged bytes do not make it another encoding.
+    const loose = new TextDecoder('utf-8').decode(buf)
+    const bad = loose.match(/\uFFFD/g)?.length ?? 0
+    if (bad * 10 < (loose.match(/[^\x00-\x7f\uFFFD]/g)?.length ?? 0)) return { content: loose, encoding: 'utf-8', bom: false }
+    const local = legacy()
+    const localText = local ? strict(buf, local, partial) : null
+    if (localText !== null) return { content: localText, encoding: local!, bom: false }
   }
   const guess = forced ?? chardet.detect(buf) ?? 'gb18030'
   const encoding = iconv.encodingExists(guess) ? guess.toLowerCase() : 'gb18030'
@@ -31,6 +48,7 @@ function decode(buf: Buffer, forced?: string): { content: string; encoding: stri
 
 export async function readDoc(path: string, encoding?: string): Promise<DocFile> {
   const [buf, info] = await Promise.all([readFile(path), stat(path)])
+  if (!encoding && !bomOf(buf) && buf.subarray(0, 8000).includes(0) && !/^utf-16/i.test(chardet.detect(buf) ?? '')) throw new Error(tr('这不是文本文件。', 'This is not a text file.'))
   const d = decode(buf, encoding)
   const crlf = (d.content.match(/\r\n/g) ?? []).length
   const lf = (d.content.match(/(?<!\r)\n/g) ?? []).length
@@ -48,7 +66,12 @@ export async function writeDoc(path: string, doc: { content: string; encoding: s
     buf = Buffer.from(text, 'utf8')
   }
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, buf, { flush: true })
+  await writeFile(path, buf, { flush: true }).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EPERM') throw e
+    // Windows does not let a hidden file be created anew, only written to.
+    const f = await open(path, 'r+')
+    try { await f.truncate(0); await f.write(buf, 0, buf.length, 0); await f.sync() } finally { await f.close() }
+  })
   return { path, content: doc.content, encoding, bom, lineEnding: doc.lineEnding, mtime: (await stat(path)).mtimeMs }
 }
 
@@ -56,17 +79,20 @@ const visible = (e: Dirent) => !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)
 
 /** One directory level; the tree loads children as folders are expanded. */
 export async function readFolder(path: string): Promise<FileEntry[]> {
-  const entries = (await readdir(path, { withFileTypes: true })).filter((e) => visible(e) && (e.isDirectory() || isMarkdown(e.name)))
+  const entries = (await readdir(path, { withFileTypes: true })).filter((e) => visible(e) && (!e.isFile() || isMarkdown(e.name)))
   const out = await Promise.all(entries.map(async (e): Promise<FileEntry | null> => {
     const full = join(path, e.name)
+    // Follows links, which are neither file nor folder in the listing.
     const s = await stat(full).catch(() => null)
-    return s && { name: e.name, path: full, isDir: e.isDirectory(), mtime: s.mtimeMs, ctime: s.birthtimeMs }
+    return s && (s.isDirectory() || isMarkdown(e.name)) ? { name: e.name, path: full, isDir: s.isDirectory(), mtime: s.mtimeMs, ctime: s.birthtimeMs } : null
   }))
   return out.filter((e) => e !== null)
 }
 
 async function* walk(root: string): AsyncGenerator<string> {
   const queue = [root]
+  /** Real paths of the folders reached through links: a link may lead back to a folder above it. */
+  const linked = new Set([await realpath(root).catch(() => root)])
   let count = 0
   while (queue.length) {
     const dir = queue.shift()!
@@ -74,6 +100,10 @@ async function* walk(root: string): AsyncGenerator<string> {
     for (const e of entries) {
       if (!visible(e)) continue
       const full = join(dir, e.name)
+      if (e.isSymbolicLink()) {
+        const target = await realpath(full).catch(() => null)
+        if (target && [...linked].every((l) => !(l + sep).startsWith(target + sep) && !(target + sep).startsWith(l + sep)) && (await stat(target)).isDirectory()) { linked.add(target); queue.push(full); continue }
+      }
       if (e.isDirectory()) queue.push(full)
       else if (isMarkdown(e.name)) {
         yield full
@@ -87,8 +117,7 @@ async function head(path: string, bytes: number): Promise<string> {
   const f = await open(path)
   try {
     const { buffer, bytesRead } = await f.read(Buffer.alloc(bytes), 0, bytes, 0)
-    // The cut may split a character, so decode leniently here.
-    return buffer.toString('utf8', 0, bytesRead)
+    return decode(buffer.subarray(0, bytesRead), undefined, true).content
   } finally { await f.close() }
 }
 

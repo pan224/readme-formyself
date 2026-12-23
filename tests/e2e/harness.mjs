@@ -22,7 +22,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     writeFileSync(join(work, name), body)
   }
   for (const [name, body] of Object.entries(drafts)) writeFileSync(join(profile, 'drafts', name), JSON.stringify(body))
-  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', ...settings }))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', ...settings }))
   const app = await _electron.launch({
     // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.
     args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(packaged ? [] : [root]), ...(open ? [join(work, open)] : [])],
@@ -45,6 +45,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   child.stderr.on('data', (d) => { if (/renderer gone|unexpected dialog|FATAL|Check failed/.test(d)) console.log('        ' + String(d).trim().slice(0, 600)) })
   const page = await app.firstWindow()
   watch(page)
+  page.setDefaultTimeout(10_000)
   await page.waitForFunction(() => window.__app)
   await page.waitForTimeout(150)
 

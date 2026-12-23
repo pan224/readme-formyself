@@ -1,41 +1,193 @@
-/** Image insertion and the image commands of the Format menu. */
+/** Image insertion, the names of image files, and the image commands of the Format menu. */
 import type { Editor } from '../editor/editor'
 import { editImage } from '../editor/commands'
-import { parseInline } from '../editor/inline'
-import { basename, resolveSrc } from '../editor/paths'
-import { hasInline } from '../editor/schema'
+import { chapterFinder, imageRefs } from '../editor/image-refs'
+import { parseMarkdown } from '../editor/parse'
+import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
+import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
+import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
 import { toast } from './dom'
 
+type Source = { source: string } | { data: ArrayBuffer; mime: string }
+
+/**
+ * Copied images are named after the chapter they stand in and their number there. When the text changes, the
+ * names follow at the next save, never before it: the file on disk must always lead to images that exist.
+ */
 export class ImageActions {
-  constructor(private editor: Editor, private docPath: () => string | null) {}
+  /** Images whose names are kept in step, by lower-case path: their names before they were inserted, and their addresses. */
+  private managed = new Map<string, { original: string; src: string }>()
+  /** Addresses of images inserted before the document had a path; they are copied beside it on its first save. */
+  private waiting = new Set<string>()
+
+  constructor(private editor: Editor, private docPath: () => string | null, private settings: () => Settings) {}
 
   private get copyTo() { return this.editor.frontMatter('typora-copy-images-to') }
+  private file(src: string): string | null { return localFile(src, this.editor.paths()) }
+  private get docStem(): string { const p = this.docPath(); return p ? stem(p) : '' }
 
-  private async import(req: { source?: string; data?: ArrayBuffer; mime?: string }): Promise<string | null> {
-    const r = await window.mojian.importImage({ ...req, docPath: this.docPath(), copyTo: this.copyTo, inserted: true })
-    if (!r.ok) { toast(r.message ?? tr('插入图片失败', 'Could not insert the image')); return null }
-    return r.src!
+  /** The image folder of a document, in lower case. */
+  private folder(docPath = this.docPath()): string | null {
+    const f = docPath && imageFolder(this.settings(), this.copyTo, stem(docPath))
+    return f ? resolvePath(dirname(docPath), f).toLowerCase() : null
   }
 
-  async insertPaths(paths: string[], pos?: number): Promise<void> {
+  /** For a newly loaded document: finds the images whose names fit where they stand in `doc`. Any other name is the user's own. */
+  adopt(fresh = true, doc = this.editor.view.state.doc): void {
+    if (fresh) { this.managed.clear(); this.waiting.clear(); this.editor.addresses.clear() }
+    const folder = this.folder()
+    if (!folder || this.editor.source) return
+    const opts = this.editor.inlineOptions()
+    const refs = imageRefs(doc, opts)
+    if (!refs.length) return
+    const styles = (['chapter', 'number'] as const).map((by) => chapterFinder(doc, opts, by, this.docStem))
+    for (const r of refs) {
+      const path = r.kind === 'link' ? null : this.file(r.src)
+      if (!path || dirname(path).toLowerCase() !== folder || this.managed.has(path.toLowerCase())) continue
+      const name = parseImageName(stem(path))
+      if (name && styles.some((chapter) => chapter(r.from) === name.chapter)) this.managed.set(path.toLowerCase(), { original: name.original, src: r.src })
+    }
+  }
+
+  /** The document was imported: its pictures lie elsewhere until it is saved. */
+  awaitSave(): void { for (const r of this.editor.imageRefs()) if (r.kind !== 'link' && this.file(r.src)) this.waiting.add(r.src) }
+
+  /** The document moved to another folder and took its images along. */
+  moved(from: string, to: string): void {
+    if (dirname(from).toLowerCase() === dirname(to).toLowerCase()) return
+    const [a, b] = [this.folder(from), this.folder(to)]
+    if (!a || !b || a === b) return
+    this.managed = new Map([...this.managed].map(([p, name]) => [dirname(p) === a ? b + p.slice(a.length) : p, name]))
+  }
+
+  /** Chapter and next number at a position of the document. */
+  private place(pos?: number): ImagePlace {
+    const { source, view } = this.editor
+    const doc = source ? parseMarkdown(source.state.sliceDoc(0, source.state.selection.main.from)).doc : view.state.doc
+    const at = source ? Infinity : pos ?? view.state.selection.from
+    const opts = this.editor.inlineOptions()
+    const naming = this.settings().imageNaming
+    const chapterAt = chapterFinder(doc, opts, naming === 'number' ? naming : 'chapter', this.docStem)
+    const chapter = chapterAt(at)
+    const before = new Set(imageRefs(doc, opts).filter((r) => r.kind !== 'link' && r.from < at && chapterAt(r.from).toLowerCase() === chapter.toLowerCase()).map((r) => this.file(r.src)?.toLowerCase()))
+    return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1 }
+  }
+
+  private async insert(list: { from: Source; alt: string }[], pos?: number): Promise<void> {
+    const place = this.place(pos)
     const out: string[] = []
-    for (const p of paths) {
-      const src = await this.import({ source: p })
-      if (src) out.push(`![${/^https?:/.test(p) ? '' : basename(p).replace(/\.[^.]+$/, '').replace(/[[\]]/g, '')}](${src})`)
+    for (const { from, alt } of list) {
+      const r = await window.mojian.importImage({ ...from, docPath: this.docPath(), copyTo: this.copyTo, inserted: true, place })
+      if (!r.ok) { toast(r.message ?? tr('插入图片失败', 'Could not insert the image')); continue }
+      const plain = r.src!.replace(/^<(.*)>$/, '$1')
+      const key = this.file(plain)?.toLowerCase() ?? ''
+      if (r.original !== undefined) { this.managed.set(key, { original: r.original, src: plain }); place.n++ }
+      if (r.waits) this.waiting.add(plain)
+      out.push(`![${alt}](${r.src})`)
     }
     if (out.length) this.editor.insertAt(out.join(' '), pos)
+  }
+
+  insertPaths(paths: string[], pos?: number): Promise<void> {
+    return this.insert(paths.map((p) => ({ from: { source: p }, alt: /^https?:/.test(p) ? '' : altOf(p) })), pos)
   }
 
   async insertFiles(files: File[], pos?: number): Promise<void> {
-    const out: string[] = []
-    for (const f of files) {
+    await this.insert(await Promise.all(files.map(async (f) => {
       // Files copied in Explorer have a path; screenshots only have bytes.
       const path = window.mojian.pathForFile(f)
-      const src = await this.import(path ? { source: path } : { data: await f.arrayBuffer(), mime: f.type })
-      if (src) out.push(`![${path ? basename(path).replace(/\.[^.]+$/, '').replace(/[[\]]/g, '') : 'image'}](${src})`)
+      return path ? { from: { source: path }, alt: altOf(path) } : { from: { data: await f.arrayBuffer(), mime: f.type }, alt: 'image' }
+    })), pos)
+  }
+
+  /**
+   * Just before a save: renames images whose chapter or number changed, in the folder and in the text.
+   * Resolves with a function that takes it back should the save fail, or null when nothing changed.
+   */
+  async arrange(): Promise<(() => Promise<void>) | null> {
+    const docPath = this.docPath()
+    const by = this.settings().imageNaming
+    if (!docPath || by === 'original' || !this.managed.size || this.editor.source || this.editor.composing) return null
+    const refs = this.editor.imageRefs().map((r) => ({ ...r, key: this.file(r.src)?.toLowerCase() ?? '' })).filter((r) => this.managed.has(r.key))
+    const chapter = chapterFinder(this.editor.view.state.doc, this.editor.inlineOptions(), by, this.docStem)
+    const items = new Map<string, { src: string; chapter: string; original: string }>()
+    const counts = new Map<string, number>()
+    let fits = true
+    for (const r of refs) {
+      if (r.kind === 'link' || items.has(r.key)) continue
+      const own = this.managed.get(r.key)!
+      own.src = r.src
+      const item = { src: r.src, chapter: chapter(r.from), original: own.original }
+      items.set(r.key, item)
+      const n = (counts.get(item.chapter.toLowerCase()) ?? 0) + 1
+      counts.set(item.chapter.toLowerCase(), n)
+      const name = parseImageName(stem(this.file(r.src)!))
+      if (name?.chapter !== item.chapter || name.n !== n) fits = false
     }
-    if (out.length) this.editor.insertAt(out.join(' '), pos)
+    if (fits) return null
+    // An image also named where its address cannot be changed here, as in a reference or a code block, keeps its name.
+    const mentions = mentionCounter(this.editor.getText())
+    for (const [key, { src }] of items) {
+      if (mentions(basename(this.file(src)!)) !== refs.filter((r) => r.key === key).length) items.delete(key)
+    }
+    // Images taken out of the text make room and go to the end of their chapter. Undo can still bring them back.
+    for (const [key, { original, src }] of this.managed) {
+      const name = parseImageName(stem(key))
+      if (!name || !counts.has(name.chapter) || refs.some((r) => r.key === key) || mentions(basename(key))) continue
+      const chapter = [...items.values()].find((x) => x.chapter.toLowerCase() === name.chapter)?.chapter
+      if (chapter) items.set(key, { src, chapter, original })
+    }
+    const moves = items.size ? await window.mojian.arrangeImages({ docPath, copyTo: this.copyTo, items: [...items.values()] }) : []
+    if (!moves.length) return null
+    await this.follow(moves)
+    return async () => {
+      await window.mojian.unarrangeImages(docPath, moves)
+      await this.follow(moves.map((m) => ({ from: m.to.replace(/^<(.*)>$/, '$1'), to: m.from })))
+    }
+  }
+
+  /** After the first save, or a save under another folder: brings the images there. Resolves with whether the text changed. */
+  async carry(from: string | null): Promise<boolean> {
+    const to = this.docPath()
+    if (!to || this.editor.source || from && dirname(from).toLowerCase() === dirname(to).toLowerCase()) return false
+    const old = (src: string) => localFile(src, { ...this.editor.paths(), docPath: from })
+    const chapter = chapterFinder(this.editor.view.state.doc, this.editor.inlineOptions(), this.settings().imageNaming === 'number' ? 'number' : 'chapter', this.docStem)
+    const counts = new Map<string, number>()
+    const items = new Map<string, { src: string; waits: boolean; place: ImagePlace }>()
+    for (const r of this.editor.imageRefs()) {
+      if (r.kind === 'link' || items.has(r.src) || !old(r.src)) continue
+      const name = chapter(r.from)
+      const n = (counts.get(name.toLowerCase()) ?? 0) + 1
+      counts.set(name.toLowerCase(), n)
+      items.set(r.src, { src: r.src, waits: this.waiting.has(r.src), place: { chapter: name, n } })
+    }
+    const moves = items.size ? await window.mojian.carryImages({ from, to, copyTo: this.copyTo, items: [...items.values()] }) : []
+    const next = new Map(moves.map((m) => [m.from, m.to]))
+    for (const m of moves) if (m.original !== undefined) { const src = m.to.replace(/^<(.*)>$/, '$1'); this.managed.set(this.file(src)!.toLowerCase(), { original: m.original, src }) }
+    this.waiting.clear()
+    const changed = this.editor.setAddresses((r) => next.get(r.src), true) > 0
+    this.adopt(false)
+    // Images copied under the same relative address were looked for before they arrived.
+    for (const r of this.editor.imageRefs()) { const key = this.file(r.src)?.toLowerCase(); if (key) this.editor.imageVersions.set(key, (this.editor.imageVersions.get(key) ?? 0) + 1) }
+    this.editor.refresh()
+    return changed
+  }
+
+  /** Points the text to the new names of renamed files. */
+  private async follow(moves: ImageMove[]): Promise<void> {
+    const versions = this.editor.imageVersions
+    const list = moves.map((m) => ({ key: this.file(m.from)!.toLowerCase(), to: m.to, path: this.file(m.to.replace(/^<(.*)>$/, '$1'))! }))
+    const originals = list.map((m) => this.managed.get(m.key)?.original ?? '')
+    for (const m of list) this.managed.delete(m.key)
+    list.forEach((m, i) => this.managed.set(m.path.toLowerCase(), { original: originals[i], src: m.to.replace(/^<(.*)>$/, '$1') }))
+    for (const k of new Set(list.flatMap((m) => [m.key, m.path.toLowerCase()]))) versions.set(k, (versions.get(k) ?? 0) + 1)
+    // Loaded in advance, the pictures change over without the page jumping.
+    const ready = Promise.all(list.slice(0, 40).map((m) => { const img = new Image(); img.src = this.editor.src(m.to.replace(/^<(.*)>$/, '$1')); return img.decode().catch(() => {}) }))
+    await Promise.race([ready, new Promise((r) => setTimeout(r, 400))])
+    const next = new Map(list.map((m) => [m.key, m.to]))
+    this.editor.addresses.rename(next)
+    this.editor.setAddresses((r) => next.get(this.file(r.src)?.toLowerCase() ?? ''), true)
   }
 
   async pick(): Promise<void> { await this.insertPaths(await window.mojian.pickImages()) }
@@ -58,7 +210,7 @@ export class ImageActions {
   }
 
   private setHref(href: string) {
-    return editImage(this.editor, (x) => (x.html ? x.raw.replace(/\bsrc\s*=\s*(["'])[^"']*\1/i, () => `src="${href}"`) : `![${x.alt}](${href}${x.title ? ` "${x.title}"` : ''})`))
+    return editImage(this.editor, (x) => (x.html ? x.raw.replace(/\bsrc\s*=\s*(["'])[^"']*\1/i, () => `src="${href.replace(/^<(.*)>$/, '$1')}"`) : `![${x.alt}](${href}${x.title ? ` "${x.title}"` : ''})`))
   }
 
   async fileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal'): Promise<void> {
@@ -71,49 +223,24 @@ export class ImageActions {
     else if (r.src) this.editor.run(this.setHref(r.src))
   }
 
-  /** Every image reference in the document, last first so edits do not shift earlier ones. */
-  private all(): { from: number; to: number; href: string; text: string }[] {
-    const out: { from: number; to: number; href: string; text: string }[] = []
-    this.editor.view.state.doc.descendants((node, pos) => {
-      if (!hasInline(node)) return !node.isTextblock
-      const text = node.textContent
-      for (const x of parseInline(text, this.editor.inlineOptions())) if (x.type === 'image') out.push({ from: pos + 1 + x.from, to: pos + 1 + x.to, href: x.href!, text: text.slice(x.from, x.to) })
-      return false
-    })
-    return out.reverse()
-  }
-
   private async rewriteAll(convert: (href: string) => Promise<string | null>): Promise<void> {
     const map = new Map<string, string | null>()
-    for (const { href } of this.all()) if (!map.has(href)) map.set(href, await convert(href))
-    const tr2 = this.editor.view.state.tr
-    let count = 0
-    for (const x of this.all()) {
-      const next = map.get(x.href)
-      if (!next || next === x.href) continue
-      tr2.insertText(x.text.replace(/\]\([^)]*?(\s+"[^"]*")?\)$/, (_m, t) => `](${next}${t ?? ''})`), x.from, x.to)
-      count++
-    }
-    if (count) this.editor.view.dispatch(tr2)
+    for (const { src, kind } of this.editor.imageRefs()) if (kind !== 'link' && !map.has(src)) map.set(src, await convert(src))
+    const count = this.editor.setAddresses((r) => (r.kind === 'link' ? null : map.get(r.src)), false)
     toast(tr(`已更新 ${count} 张图片`, `${count} images updated`))
-  }
-
-  private localPath(href: string): string | null {
-    const url = resolveSrc(href, this.editor.paths())
-    return url.startsWith('mojian://file/') ? decodeURIComponent(url.slice(14)) : null
   }
 
   async copyAll(): Promise<void> {
     const dir = await window.mojian.chooseFolder()
     if (!dir) return
     await this.rewriteAll(async (href) => {
-      const r = await window.mojian.importImage({ source: this.localPath(href) ?? href, docPath: this.docPath(), copyTo: dir })
+      const r = await window.mojian.importImage({ source: this.file(href) ?? href, docPath: this.docPath(), copyTo: dir })
       return r.ok ? r.src! : null
     })
   }
   async uploadAll(): Promise<void> {
     await this.rewriteAll(async (href) => {
-      const path = this.localPath(href)
+      const path = this.file(href)
       if (!path) return null
       const r = await window.mojian.importImage({ source: path, docPath: this.docPath(), copyTo: '@upload' })
       if (!r.ok && r.message) toast(r.message)
@@ -121,3 +248,5 @@ export class ImageActions {
     })
   }
 }
+
+const altOf = (path: string) => stem(path).replace(/[[\]]/g, '')

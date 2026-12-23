@@ -8,23 +8,27 @@ import { Compartment, EditorState as CMState } from '@codemirror/state'
 import { EditorView as CM, keymap as cmKeymap } from '@codemirror/view'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
-import { history } from 'prosemirror-history'
+import { closeHistory, history } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
 import { search } from 'prosemirror-search'
 import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
 import type { Settings } from '../../shared/types'
+import { AddressHistory } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
-import { collectHeadings, renderDoc, type Heading, type HtmlOptions } from './html'
+import { imageRefs, type ImageRef } from './image-refs'
+import { collectHeadings, type Heading } from './headings'
+import { renderDoc, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
 import { focusMarks, inlineOptions, livePreview, type LiveContext } from './live'
 import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
-import { resolveSrc, type PathContext } from './paths'
-import { isSourceBlock, n } from './schema'
+import { localFile, resolveSrc, type PathContext } from './paths'
+import { isSourceBlock, n, schema } from './schema'
 import { serializeMarkdown, type SerializeOptions } from './serialize'
+import { offsetInBlock, posInBlock } from './source-map'
 import { emptyOrigin, type Origin } from './origin'
 import { tableTools } from './table-ui'
 
@@ -79,11 +83,13 @@ export class Editor implements LiveContext {
         const changed = !state.doc.eq(before.doc)
         if (changed) this.updateHeadings()
         if (changed || !state.selection.eq(before.selection)) {
-          if (this.typewriter && !tr.getMeta('pointer')) this.centerCaret()
+          if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
           host.onChange(changed)
         }
+        const old = this.addresses?.track(before, tr, state)
+        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
       },
-      handleScrollToSelection: () => (this.typewriter ? (this.centerCaret(), true) : false),
+      handleScrollToSelection: () => (this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
       scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
       scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
       handleDrop: (view, e, _slice, moved) => {
@@ -93,6 +99,7 @@ export class Editor implements LiveContext {
         return files.length ? host.dropFiles(files, pos) : host.dropText(e, pos)
       }
     })
+    this.addresses = new AddressHistory(this.view.dom, (src) => localFile(src, this.paths()))
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
       if (e.target !== content && e.target !== this.view.dom) return
@@ -116,7 +123,67 @@ export class Editor implements LiveContext {
 
   inlineOptions() { return inlineOptions(this.view.state, this) }
 
-  paths(): PathContext { return { docPath: this.host.docPath(), rootUrl: this.frontMatter('typora-root-url') } }
+  readonly addresses: AddressHistory
+  /** See `PathContext.versions`. */
+  readonly imageVersions = new Map<string, number>()
+  paths(): PathContext { return { docPath: this.host.docPath(), rootUrl: this.frontMatter('typora-root-url'), versions: this.imageVersions } }
+
+  imageRefs(): ImageRef[] { return imageRefs(this.view.state.doc, this.inlineOptions()) }
+
+  /**
+   * Gives images (and links) new addresses. With `quiet` it is no undo step, and blocks that were not edited
+   * otherwise keep their exact text.
+   */
+  setAddresses(next: (ref: ImageRef) => string | null | undefined, quiet: boolean): number {
+    const before = this.view.state.doc
+    const edits = this.imageRefs().flatMap((r) => {
+      let to = next(r)
+      // In HTML the quotes already allow spaces.
+      if (to && r.kind === 'html') to = to.replace(/^<(.*)>$/, '$1')
+      return to && to !== before.textBetween(r.from, r.to) ? [{ ...r, text: to }] : []
+    })
+    if (!edits.length) return 0
+    const tr = this.view.state.tr
+    for (const e of [...edits].reverse()) tr.replaceWith(e.from, e.to, schema.text(e.text))
+    // What is typed next must not join an undo step that holds older addresses.
+    if (quiet) closeHistory(tr.setMeta('addToHistory', false))
+    this.view.dispatch(tr)
+    if (quiet) this.keepSource(before, edits)
+    return edits.length
+  }
+
+  /** After a change of addresses alone, makes the same change in the remembered text of the blocks. */
+  private keepSource(before: PMNode, edits: { from: number; to: number; text: string }[]): void {
+    const now = this.view.state.doc
+    if (now.childCount !== before.childCount) return
+    const at = new Map(before.children.map((c, i) => [c, i]))
+    const blocks = this.origin.blocks.map((b) => {
+      const i = at.get(b.node)
+      if (i === undefined || now.child(i) === b.node) return b
+      const start = before.resolve(0).posAtIndex(i, 0)
+      let src = b.src
+      for (const e of edits) if (e.from >= start && e.to <= start + b.node.nodeSize) src = src.split(before.textBetween(e.from, e.to)).join(e.text)
+      const { doc } = parseMarkdown(src)
+      return doc.childCount === 1 && doc.child(0).eq(now.child(i)) ? { ...b, node: now.child(i), src } : b
+    })
+    const text = blocks.map((b) => b.sep + b.src).join('')
+    this.origin = { ...this.origin, blocks, text: text ? text + this.origin.tail : '' }
+  }
+
+  /** An input method is at work; changing the text now would break it off. */
+  get composing(): boolean { return this.view.composing }
+
+  /** Runs a change of layout and keeps the line at the top of the window where it is. */
+  keepPlace(change: () => void): void {
+    const box = this.content.getBoundingClientRect()
+    const top = [...this.view.dom.children].find((el) => el.getBoundingClientRect().bottom > box.top)
+    const was = top?.getBoundingClientRect()
+    const share = was && this.content.scrollTop > 0 ? (box.top - was.top) / (was.height || 1) : null
+    change()
+    if (!top || share === null) return
+    const is = top.getBoundingClientRect()
+    this.content.scrollTop += is.top + share * is.height - this.content.getBoundingClientRect().top
+  }
 
   /** Reads one top-level scalar from the YAML front matter. */
   frontMatter(key: string): string | null {
@@ -241,7 +308,9 @@ export class Editor implements LiveContext {
   }
 
   jumpTo(id: string): boolean {
-    const want = decodeURIComponent(id).toLowerCase()
+    let want = id
+    try { want = decodeURIComponent(id) } catch { /* a plain percent sign */ }
+    want = want.toLowerCase()
     const h = this.headings.find((x) => x.id === want) ?? this.headings.find((x) => x.text.toLowerCase() === want)
     if (h) this.jumpToPos(h.pos + 1)
     return !!h
@@ -250,7 +319,10 @@ export class Editor implements LiveContext {
     const { state } = this.view
     this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(pos, state.doc.content.size)))))
     this.view.focus()
-    const top = this.view.coordsAtPos(this.view.state.selection.from).top - this.content.getBoundingClientRect().top
+    const { $from } = this.view.state.selection
+    // A code block only draws the lines in view, so it has to say where the line will be.
+    const code = isSourceBlock($from.parent) ? CM.findFromDOM(this.view.nodeDOM($from.before()) as HTMLElement) : null
+    const top = (code ? code.documentTop + code.lineBlockAt(Math.min($from.parentOffset, code.state.doc.length)).top : this.view.coordsAtPos($from.pos).top) - this.content.getBoundingClientRect().top
     this.content.scrollTo({ top: this.content.scrollTop + top - 30 })
   }
   /** Moves to a zero-based source line, e.g. from a folder search result. */
@@ -261,8 +333,7 @@ export class Editor implements LiveContext {
       this.source.focus()
       return
     }
-    const { offset } = this.blockAtOffset(offsetOfLine(this.getText(), line))
-    this.jumpToPos(offset + 1)
+    this.jumpToOffset(offsetOfLine(this.getText(), line))
   }
 
   centerCaret(): void {
@@ -284,7 +355,7 @@ export class Editor implements LiveContext {
     if (this.source) { this.source.dispatch(this.source.state.replaceSelection(text)); this.source.focus(); return }
     const { state } = this.view
     let tr = state.tr
-    let at = pos ?? state.selection.from
+    let at = Math.min(pos ?? state.selection.from, state.doc.content.size)
     const $p = state.doc.resolve(at)
     if (isSourceBlock($p.parent) || !$p.parent.isTextblock) {
       at = $p.depth ? $p.after(1) : at
@@ -320,19 +391,20 @@ export class Editor implements LiveContext {
   }
 
   /** Top-level block containing a text offset, with its document position and start offset. */
-  private blockAtOffset(target: number): { offset: number; start: number; node: PMNode } {
+  /** Moves to an offset in the document's Markdown. */
+  private jumpToOffset(target: number): void {
     const { origin } = serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions())
     let text = 0
     let pos = 0
-    let last = { offset: 0, start: 0, node: this.view.state.doc.firstChild! }
+    let last = { pos: 0, start: 0, src: '', node: this.view.state.doc.firstChild! }
     for (const b of origin.blocks) {
       const start = text + b.sep.length
       if (start > target) break
-      last = { offset: pos, start, node: b.node }
+      last = { pos, start, src: b.src, node: b.node }
       text = start + b.src.length
       pos += b.node.nodeSize
     }
-    return last
+    this.jumpToPos(last.pos + posInBlock(last.node, last.src, Math.min(target - last.start, last.src.length)))
   }
 
   toggleSource(): boolean {
@@ -351,11 +423,8 @@ export class Editor implements LiveContext {
     let at = 0
     for (let i = 0; i <= index && i < origin.blocks.length; i++) at += origin.blocks[i].sep.length + (i < index ? origin.blocks[i].src.length : 0)
     const $f = state.selection.$from
-    if ($f.depth === 1 && $f.parent.type !== n.table) {
-      const src = origin.blocks[index]?.src ?? ''
-      const lead = src.indexOf($f.parent.textContent.split('\n')[0])
-      at += Math.max(0, lead) + $f.parentOffset
-    }
+    const block = origin.blocks[index]
+    if ($f.depth && block) at += offsetInBlock(block.node, block.src, $f.pos - $f.before(1))
     // Carry an unsaved state across: in source mode "dirty" is a text comparison.
     if (!this.dirty) this.savedText = text
     this.content.hidden = true
@@ -392,9 +461,7 @@ export class Editor implements LiveContext {
     if (!wasDirty) this.savedDoc = this.view.state.doc
     // The text differs from the file although it reads as the same document, so no document counts as saved.
     else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc
-    const { offset, start, node } = this.blockAtOffset(head)
-    const within = node.isTextblock ? Math.max(0, Math.min(node.content.size, head - start - (node.type === n.heading ? node.attrs.level + 1 : 0))) : 0
-    this.jumpToPos(offset + 1 + within)
+    this.jumpToOffset(head)
   }
 }
 

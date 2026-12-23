@@ -6,7 +6,7 @@ import type { Settings, ThemeInfo } from '../shared/types'
 import { setLocale, tr } from '../shared/i18n'
 import { h } from './ui/dom'
 import { reportFrame } from './ui/menubar'
-import { themeSwatches } from './ui/themes'
+import { themeChooser } from './ui/themes'
 
 const { mojian } = window
 const init = await mojian.init()
@@ -32,7 +32,7 @@ type Key<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof
 const set = (p: Partial<Settings>) => { Object.assign(settings, p); void mojian.setSettings(p) }
 const row = (label: string, control: HTMLElement, note?: string) => h('label', { className: 'row' }, h('span', null, label, note && h('small', null, note)), control)
 const check = (key: Key<boolean>, label: string, note?: string) =>
-  row(label, h('input', { type: 'checkbox', checked: settings[key], id: `pref-${key}`, onchange: (e: Event) => { set({ [key]: (e.target as HTMLInputElement).checked }); if (key === 'separateDarkTheme') show(current) } }), note)
+  row(label, h('input', { type: 'checkbox', checked: settings[key], id: `pref-${key}`, onchange: (e: Event) => { set({ [key]: (e.target as HTMLInputElement).checked }) } }), note)
 const select = <K extends keyof Settings>(key: K, label: string, options: [Settings[K], string][], note?: string) => {
   const el = h('select', { id: `pref-${key}`, onchange: () => set({ [key]: options[el.selectedIndex][0] }) }, ...options.map(([v, t]) => new Option(t, String(v), false, v === settings[key])))
   return row(label, el, note)
@@ -44,6 +44,10 @@ const text = (key: Key<string>, label: string, placeholder: string, note?: strin
 const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => mojian.mainCommand(command) }, action), note)
 const title = (t: string) => h('h3', null, t)
 const themeOptions = () => themes.map((t): [string, string] => [t.id, t.label])
+
+let chooser: ReturnType<typeof themeChooser> | null = null
+/** The usual widths, and the one in use if it is another. */
+const widths = (now: number): [number, string][] => [[0, tr('由主题决定', 'Set by the theme')], ...[...new Set([50, 60, 70, 80, 90, 100, ...(now ? [now] : [])])].sort((a, b) => a - b).map((n): [number, string] => [n, n === 100 ? tr('占满', 'Full') : `${n}%`])]
 
 const pages: [string, () => HTMLElement[]][] = [
   [tr('通用', 'General'), () => [
@@ -58,13 +62,12 @@ const pages: [string, () => HTMLElement[]][] = [
     button(tr('自定义快捷键', 'Custom shortcuts'), tr('打开高级设置', 'Open Advanced Settings'), 'openConfig', tr('编辑 conf.user.json 中的 keyBinding，重启后生效', 'Edit keyBinding in conf.user.json, then restart'))
   ]],
   [tr('外观', 'Appearance'), () => [
-    title(tr('主题', 'Themes')),
-    themeSwatches(themes, settings.theme, (theme) => set({ theme }), 'pref-theme'),
-    check('separateDarkTheme', tr('在系统深色模式下使用单独的主题', 'Use a separate theme in dark mode')),
-    ...(settings.separateDarkTheme ? [title(tr('深色模式下的主题', 'Theme in Dark Mode')), themeSwatches([...themes].sort((a, b) => Number(b.dark) - Number(a.dark)), settings.darkTheme, (darkTheme) => set({ darkTheme }), 'pref-darkTheme')] : []),
+    title(tr('白天与黑夜', 'Day and Night')),
+    (chooser = themeChooser(themes, () => settings)).el,
     button(tr('自定义主题', 'Custom themes'), tr('打开主题文件夹', 'Open Theme Folder'), 'openThemeFolder', tr('放入 .css 文件即可，也可以试试为 Typora 写的主题', 'Drop .css files here. Themes written for Typora may work too')),
     title(tr('文字', 'Text')),
     number('fontSize', tr('字体大小', 'Font size'), 10, 32),
+    select('textWidth', tr('正文宽度', 'Text width'), widths(settings.textWidth), tr('占窗口的比例。点右下角的墨滴可以边看边调', 'Share of the window. The ink drop at the bottom right adjusts it while you watch')),
     title(tr('窗口', 'Window')),
     select('windowStyle', tr('窗口样式', 'Window style'), [['unified', tr('标题栏与主题融为一体', 'Title bar follows the theme')], ['classic', tr('Windows 标准标题栏和菜单', 'Standard Windows title bar and menus')]], tr('对新打开的窗口生效', 'Applies to newly opened windows')),
     check('collapsibleOutline', tr('大纲允许折叠', 'Collapsible outline')), check('showStatusBar', tr('显示状态栏', 'Show status bar')),
@@ -83,8 +86,10 @@ const pages: [string, () => HTMLElement[]][] = [
   ]],
   [tr('图像', 'Image'), () => [
     title(tr('插入图片时', 'When Inserting Images')),
-    select('imageInsertAction', tr('操作', 'Action'), [['none', tr('无特殊操作', 'No special action')], ['copyToAssets', tr('复制到 ./assets', 'Copy to ./assets')], ['copyToNamedAssets', tr('复制到 ./${filename}.assets', 'Copy to ./${filename}.assets')], ['copyToFolder', tr('复制到指定路径', 'Copy to a custom folder')], ['upload', tr('上传图片', 'Upload image')]]),
-    text('imageFolder', tr('指定路径', 'Custom folder'), './assets', tr('可使用 ${filename}', '${filename} is available')),
+    select('imageInsertAction', tr('操作', 'Action'), [['copyToFolder', tr('复制到下面的文件夹', 'Copy to the folder below')], ['copyToAssets', tr('复制到 ./assets', 'Copy to ./assets')], ['copyToNamedAssets', tr('复制到 ./${filename}.assets', 'Copy to ./${filename}.assets')], ['none', tr('不复制，引用原位置', 'Leave them where they are')], ['upload', tr('上传图片', 'Upload image')]]),
+    text('imageFolder', tr('图片文件夹', 'Image folder'), './image_md', tr('从文档所在位置算起，可使用 ${filename}', 'Counted from the document; ${filename} is available')),
+    select('imageNaming', tr('文件名', 'File names'), [['chapter', tr('章节标题-序号-原名', 'Chapter title-number-name')], ['number', tr('章节编号-序号-原名', 'Chapter number-number-name')], ['original', tr('保留原名', 'Keep the name')]],
+      tr('例如“案头清单-1-照片.png”。标题或图片顺序变了，保存文档时文件名会一起改；同一文件夹里其他文档也用到的图片不改名。', 'For example “Desk-1-photo.png”. When titles or the order of images change, saving the document renames the files too. Images that other documents in the same folder use keep their names.')),
     check('imageActionForLocal', tr('对本地图片应用上述规则', 'Apply to local images')), check('imageActionForRemote', tr('对网络图片应用上述规则', 'Apply to online images')),
     title(tr('图片语法', 'Image Syntax')),
     check('imagePreferRelative', tr('优先使用相对路径', 'Use relative paths if possible')), check('imageDotSlash', tr('为相对路径添加 ./', 'Add ./ to relative paths')), check('imageEscapeUrl', tr('插入时自动转义图片地址', 'Escape image URLs on insert')),
@@ -116,6 +121,7 @@ const body = document.getElementById('prefs-body')!
 let current = 0
 function show(i: number): void {
   current = i
+  chooser = null
   nav.replaceChildren(...pages.map(([name], k) => h('button', { type: 'button', className: k === i ? 'active' : '', onclick: () => show(k) }, name)))
   body.replaceChildren(...pages[i][1]())
 }
@@ -125,6 +131,9 @@ mojian.onSettings((s, theme) => {
   if (theme !== activeTheme) applyTheme(theme)
   const changed = JSON.stringify(s) !== JSON.stringify(settings)
   settings = s
+  chooser?.update()
   if (changed && !body.contains(document.activeElement)) show(current)
 })
+// A field reports its value when it loses the focus, which a closing window does not wait for.
+window.addEventListener('beforeunload', () => (document.activeElement as HTMLElement | null)?.blur())
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.ctrlKey && e.key === 'w')) window.close() })

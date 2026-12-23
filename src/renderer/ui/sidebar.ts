@@ -1,7 +1,7 @@
 /** Sidebar: file tree, article list, outline and folder search. */
 import type { FileEntry, FileSummary, PopupItem, SearchHit, Settings } from '../../shared/types'
 import { basename, dirname, isInside } from '../editor/paths'
-import type { Heading } from '../editor/html'
+import type { Heading } from '../editor/headings'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon, toast } from './dom'
 
@@ -10,7 +10,8 @@ export interface SidebarHost {
   setSettings(p: Partial<Settings>): void
   open(path: string, opts?: { newWindow?: boolean; line?: number }): void
   current(): string | null
-  jump(pos: number): void
+  /** Goes to a heading, by its index in the outline. */
+  jump(index: number): void
   setFolder(path: string | null): void
   /** The open file, or a folder containing it, was renamed or moved here. */
   moved(from: string, to: string): void
@@ -51,13 +52,19 @@ export class Sidebar {
     this.body.addEventListener('dragover', (e) => { if (this.mode === 'files' && this.folder) e.preventDefault() })
     this.body.addEventListener('drop', (e) => { if (this.mode === 'files' && this.folder) void this.dropOn(e, this.folder) })
     this.mode = host.settings().sidebarMode
+    const width = localStorage.getItem('sidebar-width')
+    if (width) document.documentElement.style.setProperty('--sidebar-width', width)
   }
   private searchBox: HTMLElement
 
   private resize(e: MouseEvent, root: HTMLElement): void {
     e.preventDefault()
     const move = (ev: MouseEvent) => document.documentElement.style.setProperty('--sidebar-width', `${Math.max(180, Math.min(520, ev.clientX - root.getBoundingClientRect().left))}px`)
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    const up = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      localStorage.setItem('sidebar-width', document.documentElement.style.getPropertyValue('--sidebar-width'))
+    }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }
@@ -211,7 +218,7 @@ export class Sidebar {
       if (closed) hiddenBelow = x.level
       rows.push(h('div', {
         className: `outline-item outline-h${x.level}${i === this.activeHeading ? ' active' : ''}${closed ? '' : ' open'}`, style: `padding-left:${8 + (x.level - min) * 14}px`, title: x.text, data: { i: String(i) },
-        onclick: () => this.host.jump(this.headings[i].pos + 1)
+        onclick: () => this.host.jump(i)
       }, h('span', {
         className: 'file-caret',
         onclick: (e: Event) => { if (!parent) return; e.stopPropagation(); if (!this.collapsed.delete(x.id)) this.collapsed.add(x.id); this.drawOutline() }

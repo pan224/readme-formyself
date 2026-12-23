@@ -1,0 +1,68 @@
+/** Finds the image addresses in a document and the chapters they stand in. */
+import type { Node as PMNode } from 'prosemirror-model'
+import { chapterName } from '../../shared/image-names'
+import { collectHeadings } from './headings'
+import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import { hasInline, n } from './schema'
+
+export interface ImageRef {
+  /** Range of the address in the document, with its angle brackets if it has any. */
+  from: number
+  to: number
+  src: string
+  kind: 'image' | 'html' | 'link'
+}
+
+const IMG_SRC = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+/** Every image of the document in reading order, in Markdown or HTML, and links, which may lead to an image file. Reference-style ones are left out: their address stands elsewhere. */
+export function imageRefs(doc: PMNode, opts: InlineOptions): ImageRef[] {
+  const out: ImageRef[] = []
+  const html = (text: string, start: number) => {
+    for (const m of text.matchAll(IMG_SRC)) {
+      const src = m[1] ?? m[2]
+      const to = start + m.index + m[0].length - 1
+      if (src) out.push({ from: to - src.length, to, src, kind: 'html' })
+    }
+  }
+  doc.descendants((node, pos) => {
+    if (node.type === n.html_block) html(node.textContent, pos + 1)
+    if (!hasInline(node)) return !node.isTextblock
+    const text = node.textContent
+    if (!/\]\(|<img/i.test(text)) return false
+    const visit = (list: InlineNode[]) => {
+      for (const x of list) {
+        if ((x.type === 'image' || x.type === 'link') && x.hrefAt && x.href) out.push({ from: pos + 1 + x.hrefAt[0], to: pos + 1 + x.hrefAt[1], src: x.href, kind: x.type })
+        else if (x.type === 'htmltag' && x.value === 'img') html(text.slice(x.from, x.to), pos + 1 + x.from)
+        visit(x.children)
+      }
+    }
+    visit(parseInline(text, opts))
+    return false
+  })
+  return out.sort((a, b) => a.from - b.from)
+}
+
+/** Section numbers such as 2.1. A single first-level heading at the top is the title and does not count. */
+export function sectionNumbers(levels: number[]): string[] {
+  const title = levels[0] === 1 && levels.indexOf(1, 1) < 0
+  const rest = title ? levels.slice(1) : levels
+  const base = Math.min(...rest)
+  const counts: number[] = []
+  const numbers = rest.map((level) => {
+    const depth = level - base
+    counts.length = Math.min(counts.length, depth + 1)
+    while (counts.length <= depth) counts.push(0)
+    counts[depth]++
+    return counts.join('.')
+  })
+  return title ? ['0', ...numbers] : numbers
+}
+
+/** The chapter at a position, as it goes into file names. Text above the first heading belongs to the document itself. */
+export function chapterFinder(doc: PMNode, opts: InlineOptions, by: 'chapter' | 'number', docStem: string): (pos: number) => string {
+  const headings = collectHeadings(doc, opts)
+  const own = chapterName(docStem) || 'image'
+  const names = by === 'number' ? sectionNumbers(headings.map((h) => h.level)) : headings.map((h) => chapterName(h.text) || own)
+  return (pos) => names[headings.findLastIndex((h) => h.pos <= pos)] ?? (by === 'number' ? '0' : own)
+}

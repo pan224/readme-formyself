@@ -2,6 +2,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { escapeHtml } from './entities'
 import { highlightToHtml, langOf } from './highlight'
+import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
 import { hasInline, n } from './schema'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
@@ -15,7 +16,13 @@ export interface HtmlOptions {
   src: (src: string) => string
   /** False when copying a fragment: no heading ids, no footnote section. */
   standalone: boolean
+  /** For Pandoc: formulas stay TeX, and notes are marked for the filter in `main/pandoc.ts`. */
+  convert?: boolean
 }
+
+/** A formula, rendered or as Pandoc reads it. */
+const mathHtml = (tex: string, display: boolean, o: HtmlOptions): string =>
+  o.convert ? `<script type="math/tex${display ? '; mode=display' : ''}">${tex.replace(/<\/(?=script)/gi, '< /')}</script>` : renderMath(tex, display)
 
 export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp'])
 
@@ -37,10 +44,15 @@ const attrText = (a: Record<string, string>) => Object.entries(a).map(([k, v]) =
 /** Browsers ignore control characters and spaces in a scheme, so they are left out of the check. */
 const safeHref = (href: string) => (/^(?:javascript|vbscript|data):/i.test(href.replace(/[\x00-\x20]/g, '')) ? '#' : href)
 
-export const slug = (text: string): string => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
+interface InlineContext {
+  footnotes: string[]
+  /** Sets HTML made here aside while the author's HTML around it is cleaned. */
+  keep(html: string): string
+}
 
-export function renderInline(text: string, o: HtmlOptions, ctx: { footnotes: string[] }): string {
-  const plain = (from: number, to: number) => escapeHtml(text.slice(from, to))
+export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = { footnotes: [], keep: (x) => x }): string {
+  const plain = (from: number, to: number) => escapeHtml(text.slice(from, to)).replace(/\n/g, '<br>\n')
+  const flat = (s: string) => escapeHtml(s.replace(/\n/g, ' '))
   const run = (nodes: InlineNode[], from: number, to: number): string => {
     let out = ''
     let pos = from
@@ -58,16 +70,16 @@ export function renderInline(text: string, o: HtmlOptions, ctx: { footnotes: str
     switch (x.type) {
       case 'strong': case 'em': case 'del': case 'mark': case 'sub': case 'sup':
         return `<${x.type}>${inner(x)}</${x.type}>`
-      case 'code': return `<code>${plain(x.openEnd, x.closeStart).replace(/\n/g, ' ')}</code>`
-      case 'math': return renderMath(text.slice(x.openEnd, x.closeStart), !!x.display)
+      case 'code': return `<code>${flat(text.slice(x.openEnd, x.closeStart))}</code>`
+      case 'math': return ctx.keep(mathHtml(text.slice(x.openEnd, x.closeStart), !!x.display, o))
       case 'link': {
         insideLink = true
         const label = inner(x)
         insideLink = false
-        return `<a href="${escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${escapeHtml(x.title)}"` : ''}>${label}</a>`
+        return `<a href="${escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
       }
       case 'image':
-        return `<img src="${escapeHtml(o.src(x.href!))}" alt="${escapeHtml(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${escapeHtml(x.title)}"` : ''} />`
+        return `<img src="${escapeHtml(o.src(x.href!))}" alt="${flat(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${flat(x.title)}"` : ''} />`
       case 'autolink': case 'url':
         if (insideLink) return plain(x.openEnd, x.closeStart)
         return `<a href="${escapeHtml(safeHref(x.href!))}">${plain(x.openEnd, x.closeStart)}</a>`
@@ -75,6 +87,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: { footnotes: str
         const id = x.value!
         let i = ctx.footnotes.indexOf(id)
         if (i < 0) i = ctx.footnotes.push(id) - 1
+        if (o.convert) return `<span id="md-note-${i + 1}">.</span>`
         return `<sup class="md-footnote"><a href="#fn-${i + 1}" id="fnref-${i + 1}">${i + 1}</a></sup>`
       }
       case 'emoji': case 'entity': return escapeHtml(x.value!)
@@ -86,31 +99,11 @@ export function renderInline(text: string, o: HtmlOptions, ctx: { footnotes: str
         return `<${x.value}${attrText(styleAttrs(x.value!, x.attrs))}>${inner(x)}</${x.value}>`
       case 'htmltag': {
         if (x.closing) return ''
-        const html = sanitizeHtml(text.slice(x.from, x.to))
-        return x.value === 'img' ? html.replace(/ src="([^"]*)"/, (_m, s) => ` src="${escapeHtml(o.src(s.replace(/&amp;/g, '&')))}"`) : html
+        return sanitizeHtml(withSources(text.slice(x.from, x.to), o))
       }
     }
   }
-  return run(parseInline(text, o.inline), 0, text.length).replace(/\n/g, '<br>\n')
-}
-
-export interface Heading { level: number; text: string; id: string; pos: number }
-
-export function collectHeadings(doc: PMNode, opts: InlineOptions): Heading[] {
-  const out: Heading[] = []
-  const seen = new Map<string, number>()
-  doc.descendants((node, pos) => {
-    if (node.type === n.heading) {
-      const raw = node.textContent
-      const text = inlineText(raw, parseInline(raw, opts))
-      const base = slug(text)
-      const count = seen.get(base) ?? 0
-      seen.set(base, count + 1)
-      out.push({ level: node.attrs.level, text, id: count ? `${base}-${count}` : base, pos })
-    }
-    return !node.isTextblock
-  })
-  return out
+  return run(parseInline(text, o.inline), 0, text.length)
 }
 
 /** Nests headings by level, tolerating skipped levels. */
@@ -144,11 +137,23 @@ const fenceHtml = (lang: string, body: string) =>
   `<pre class="md-fences"${lang ? ` lang="${escapeHtml(lang)}"` : ''}><code class="cm-s-inner${lang ? ` language-${escapeHtml(lang)}` : ''}">${body}</code></pre>\n`
 
 export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode, string> = new Map()): string {
-  const ctx = { footnotes: [] as string[] }
+  // HTML blocks may open an element that a later block closes, as with <details> around ordinary paragraphs.
+  // The document is then cleaned as a whole, with everything made here set aside: cleaning would damage it.
+  let split = false
   const headings = collectHeadings(doc, o.inline)
-  const ids = headings.map((h) => h.id)
+  /** Ids by heading: notes are written after the text, so the headings in them do not come in document order. */
+  const ids = new Map<PMNode, string[]>()
   const notes = new Map<string, PMNode>()
-  doc.descendants((node) => { if (node.type === n.footnote_def) notes.set(node.attrs.label, node); return !node.isTextblock })
+  let count = 0
+  doc.descendants((node) => {
+    if (node.type === n.footnote_def) notes.set(node.attrs.label, node)
+    else if (node.type === n.heading) ids.set(node, [...(ids.get(node) ?? []), headings[count++].id])
+    else if (node.type === n.html_block && !balanced(node.textContent)) split = true
+    return !node.isTextblock
+  })
+  const kept: string[] = []
+  const keep = (html: string) => (split ? `<span data-keep="${kept.push(html) - 1}"></span>` : html)
+  const ctx: InlineContext = { footnotes: [], keep }
   const inline = (node: PMNode) => renderInline(node.textContent, o, ctx)
 
   const children = (node: PMNode, tight = false): string => {
@@ -159,9 +164,9 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
   const block = (node: PMNode): string => {
     const text = node.textContent
     switch (node.type) {
-      case n.paragraph: return text ? `<p>${inline(node)}</p>\n` : o.standalone ? '<p>&nbsp;</p>\n' : ''
+      case n.paragraph: return text ? `<p>${inline(node)}</p>\n` : o.standalone && !o.convert ? '<p>&nbsp;</p>\n' : ''
       case n.heading: {
-        const id = o.standalone ? ` id="${escapeHtml(ids.shift() ?? '')}"` : ''
+        const id = o.standalone ? ` id="${escapeHtml(ids.get(node)?.shift() ?? '')}"` : ''
         return `<h${node.attrs.level}${id}>${inline(node)}</h${node.attrs.level}>\n`
       }
       case n.blockquote: {
@@ -176,21 +181,24 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
         // Tightness lives on the list, but the item only sees itself; loose items keep their <p>.
         const body = children(node, node.childCount === 1 || node.child(0).type === n.paragraph && node.children.slice(1).every((c) => c.type !== n.paragraph))
         if (node.attrs.checked === null) return `<li>${body}</li>\n`
+        if (o.convert) return `<li>${body.replace(/^(\s*<p>)?/, `$1${node.attrs.checked ? '☒' : '☐'} `)}</li>\n`
         return `<li class="task-list-item"><input type="checkbox" disabled${node.attrs.checked ? ' checked' : ''} /> ${body}</li>\n`
       }
-      case n.fence: return ready.get(node) ?? fenceHtml(langOf(node.attrs.lang), escapeHtml(text))
-      case n.math_block: return `<div class="md-math-block">${renderMath(text, true)}</div>\n`
-      case n.html_block:
-        return sanitizeHtml(text).replace(/(<(?:img|video|audio|source)\b[^>]*? src=")([^"]*)"/g, (_m, a, s) => `${a}${escapeHtml(o.src(s.replace(/&amp;/g, '&')))}"`) + '\n'
+      case n.fence:
+        if (o.convert) return `<pre class="${escapeHtml(langOf(node.attrs.lang))}"><code>${escapeHtml(text)}</code></pre>\n`
+        return keep(ready.get(node) ?? fenceHtml(langOf(node.attrs.lang), escapeHtml(text)))
+      case n.math_block: return keep(o.convert ? `<p>${mathHtml(text, true, o)}</p>\n` : `<div class="md-math-block">${renderMath(text, true)}</div>\n`)
+      case n.html_block: return split ? withSources(text, o) + '\n' : sanitizeHtml(withSources(text, o)) + '\n'
       case n.table: {
         const rows = node.children.map((row, r) => `<tr>${row.children.map((c) => {
           const tag = r === 0 ? 'th' : 'td'
           return `<${tag}${c.attrs.align ? ` style="text-align:${c.attrs.align}"` : ''}>${inline(c.child(0))}</${tag}>`
         }).join('')}</tr>\n`)
-        return `<figure class="md-table-fig"><table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table></figure>\n`
+        const table = `<table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table>`
+        return o.convert ? table + '\n' : `<figure class="md-table-fig">${table}</figure>\n`
       }
       case n.hr: return '<hr />\n'
-      case n.toc: return headings.length ? `<div class="md-toc">${tocHtml(headings)}</div>\n` : ''
+      case n.toc: return headings.length && !o.convert ? `<div class="md-toc">${tocHtml(headings)}</div>\n` : ''
       case n.footnote_def: return o.standalone ? '' : `<p>[${escapeHtml(node.attrs.label)}] ${children(node, true)}</p>\n`
       case n.front_matter: case n.link_def: return ''
       default: return hasInline(node) ? inline(node) : children(node)
@@ -203,9 +211,26 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
     // Notes can reference further notes, so the list may grow while it is rendered.
     for (let i = 0; i < ctx.footnotes.length; i++) {
       const def = notes.get(ctx.footnotes[i])
+      if (o.convert) { list += `<div id="md-notedef-${i + 1}">${def ? children(def) : ''}</div>\n`; continue }
       list += `<li id="fn-${i + 1}">${def ? children(def, true) : ''} <a href="#fnref-${i + 1}" class="reversefootnote">↩</a></li>\n`
     }
-    html += `<hr />\n<section class="footnotes"><ol>\n${list}</ol></section>\n`
+    html += o.convert ? `<div class="md-notes">${list}</div>\n` : `<hr />\n<section class="footnotes"><ol>\n${list}</ol></section>\n`
   }
-  return html
+  return split ? sanitizeHtml(html, true).replace(/<span data-keep="(\d+)"><\/span>/g, (_m, i) => kept[Number(i)] ?? '') : html
 }
+
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr', 'p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'thead', 'tbody', 'option'])
+/** Whether every element a piece of HTML opens is closed in it, leaving out those that need no end tag. */
+function balanced(html: string): boolean {
+  let depth = 0
+  for (const m of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([a-z][\w-]*)(?:"[^"]*"|'[^']*'|[^'">])*?(\/?)>/gi)) {
+    if (VOID.has(m[2].toLowerCase()) || m[3]) continue
+    depth += m[1] ? -1 : 1
+    if (depth < 0) return false
+  }
+  return depth === 0
+}
+
+/** The author's HTML with loadable media addresses. This comes before cleaning, which would take `C:` for a protocol. */
+const withSources = (html: string, o: HtmlOptions): string =>
+  html.replace(/(<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_m, a, s, t) => `${a}"${escapeHtml(o.src((s ?? t).replace(/&amp;/g, '&')))}"`)

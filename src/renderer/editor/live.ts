@@ -4,6 +4,7 @@
  * re-decorated, so typing cost does not grow with document size.
  */
 import type { Node as PMNode } from 'prosemirror-model'
+import { Mapping, StepMap } from 'prosemirror-transform'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from './inline'
@@ -88,6 +89,19 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
   }
 }
 
+/** Preview under a formula being edited, moved left where it would leave the window. */
+function mathPopup(html: string) {
+  const make = widget('md-math-popup', html, false)
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const el = make(view, getPos)
+    requestAnimationFrame(() => {
+      const over = el.getBoundingClientRect().right - (view.dom.parentElement!.getBoundingClientRect().right - 12)
+      if (over > 0) el.style.marginLeft = `calc(-2em - ${over}px)`
+    })
+    return el
+  }
+}
+
 function widget(cls: string, html: string, text: boolean) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const el = document.createElement('span')
@@ -135,7 +149,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
           const tex = text.slice(x.openEnd, x.closeStart)
           if (open) {
             markers(); body('span', { class: 'md-math-src', spellcheck: 'false' })
-            wid(x.to, `mp:${tex}`, widget('md-math-popup', renderMath(tex, !!x.display), false))
+            out.push(Decoration.widget(start + x.from, mathPopup(renderMath(tex, !!x.display)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
           } else {
             inline(x.from, x.to, { class: 'md-hide' })
             wid(x.to, `m:${x.display}:${tex}`, widget('md-inline-math', renderMath(tex, !!x.display), false))
@@ -151,7 +165,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
           inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
-          wid(x.to, `i:${x.href}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, ctx))
+          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, ctx))
           break
         }
         case 'autolink': case 'url':
@@ -192,7 +206,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
             inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
-            wid(x.to, `h:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, ctx))
+            wid(x.to, `h:${ctx.src(a.src ?? '')}:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }
       }
@@ -255,15 +269,15 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     if (oldActive >= 0) dirty.add(oldActive)
     if (active >= 0) dirty.add(active)
 
-    const remove: Decoration[] = []
     const add: Decoration[] = []
     for (const pos of dirty) {
       const node = pos < state.doc.content.size ? state.doc.nodeAt(pos) : null
       if (!node || !hasInline(node)) continue
-      remove.push(...deco.find(pos + 1, pos + 1 + node.content.size))
+      // Mapping through a replacement of the whole text drops its decorations in linear time; `remove` is quadratic.
+      if (node.content.size) deco = deco.map(new Mapping([new StepMap([pos + 1, node.content.size, node.content.size])]), state.doc)
       add.push(...forBlock(node, pos, state, active, refs, refsKey))
     }
-    return { deco: deco.remove(remove).add(state.doc, add), refs, refsKey, active }
+    return { deco: deco.add(state.doc, add), refs, refsKey, active }
   }
 
   return new Plugin<LiveState>({

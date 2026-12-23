@@ -1,0 +1,179 @@
+/** Inserted images: folder, names, renaming on save, documents that change place. */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { assert, start, suite } from './harness.mjs'
+
+/** A picture whose width tells which one it is. */
+const svg = (width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"><rect width="100%" height="100%" fill="teal"/></svg>`
+const list = (t, dir = 'image_md') => (existsSync(join(t.work, dir)) ? readdirSync(join(t.work, dir)).sort() : [])
+const disk = (t, name) => readFileSync(join(t.work, name), 'utf8').replace(/\r\n/g, '\n')
+const add = (t, ...names) => t.page.evaluate((paths) => window.__app.images.insertPaths(paths), names.map((n) => join(t.work, n)))
+const paste = (t) => t.page.evaluate(async () => {
+  const c = document.createElement('canvas')
+  c.width = 33; c.height = 9
+  const blob = await new Promise((r) => c.toBlob(r))
+  await window.__app.images.insertFiles([new File([blob], 'image.png', { type: 'image/png' })])
+})
+const save = (t) => t.page.evaluate(() => window.__app.save())
+const widths = (t) => t.page.evaluate(async () => {
+  const all = [...document.querySelectorAll('#write .md-image img')]
+  await Promise.all(all.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r }))))
+  return all.map((i) => i.naturalWidth)
+})
+const open = async (t, name) => {
+  await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, name))
+  await t.page.waitForFunction((n) => window.__app.name === n, name, { timeout: 5000 })
+}
+const set = async (t, patch) => { await t.page.evaluate((p) => window.mojian.setSettings(p), patch); await t.page.waitForTimeout(80) }
+
+const pics = { 'pics/猫.svg': svg(11), 'pics/狗.svg': svg(12), 'pics/a (1).svg': svg(13), 'pics/鸟.svg': svg(14) }
+
+await suite('images', {
+  files: { ...pics, '笔记.md': '# 案头清单\n\n第一段\n\n*  保留  *原样*\n\n## 二、购物\n\n末段\n' },
+  open: '笔记.md', settings: { imageDotSlash: true }
+}, {
+  'inserted images get chapter, number and name': async (t) => {
+    await t.caret('第一段', 3)
+    await add(t, 'pics/猫.svg')
+    assert.match(await t.text(), /第一段!\[猫\]\(\.\/image_md\/案头清单-1-猫\.svg\)/)
+    await t.caret('末段', 2)
+    await add(t, 'pics/a (1).svg', 'pics/狗.svg')
+    assert.match(await t.text(), /!\[a \(1\)\]\(\.\/image_md\/二、购物-1-a%20%281%29\.svg\) !\[狗\]\(\.\/image_md\/二、购物-2-狗\.svg\)/)
+    await paste(t)
+    assert.deepEqual(list(t), ['二、购物-1-a (1).svg', '二、购物-2-狗.svg', '二、购物-3.png', '案头清单-1-猫.svg'].sort())
+    assert.deepEqual(await widths(t), [11, 13, 12, 33])
+    await save(t)
+    assert.match(disk(t, '笔记.md'), /^\*  保留  \*原样\*$/m)
+  },
+  'an image put before others moves their numbers on save': async (t) => {
+    await t.caret('末段')
+    await add(t, 'pics/鸟.svg')
+    assert.ok(list(t).includes('二、购物-1-鸟.svg'))
+    assert.ok(list(t).includes('二、购物-1-a (1).svg'), 'names stay until the save')
+    await save(t)
+    assert.deepEqual(list(t), ['二、购物-1-鸟.svg', '二、购物-2-a (1).svg', '二、购物-3-狗.svg', '二、购物-4.png', '案头清单-1-猫.svg'].sort())
+    assert.match(disk(t, '笔记.md'), /二、购物-1-鸟\.svg\)末段!\[a \(1\)\]\(\.\/image_md\/二、购物-2-a%20%281%29\.svg\) !\[狗\]\(\.\/image_md\/二、购物-3-狗\.svg\)!\[image\]\(\.\/image_md\/二、购物-4\.png\)/)
+    assert.deepEqual(await widths(t), [11, 14, 13, 12, 33])
+    assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
+  },
+  'undo after such a save keeps leading to the files': async (t) => {
+    await t.press('Control+z')
+    assert.doesNotMatch(await t.text(), /鸟/)
+    assert.deepEqual(await widths(t), [11, 13, 12, 33])
+    await save(t)
+    assert.ok(list(t).includes('二、购物-1-a (1).svg'))
+    await t.press('Control+y')
+    assert.deepEqual(await widths(t), [11, 14, 13, 12, 33])
+    await save(t)
+    assert.deepEqual(await widths(t), [11, 14, 13, 12, 33])
+    assert.match(disk(t, '笔记.md'), /二、购物-1-鸟/)
+  },
+  'a new chapter title renames its images': async (t) => {
+    await t.caret('购物', 2)
+    await t.type('车')
+    await save(t)
+    assert.deepEqual(list(t).filter((f) => f.startsWith('二、购物车-')).length, 4)
+    assert.deepEqual(await widths(t), [11, 14, 13, 12, 33])
+    assert.match(disk(t, '笔记.md'), /^\*  保留  \*原样\*$/m)
+  },
+  'images of the same name can trade places': async (t) => {
+    for (const [i, w] of [[1, 21], [2, 22], [3, 23]]) writeFileSync(join(t.work, `image_md/互换-${i}.svg`), svg(w))
+    writeFileSync(join(t.work, '互换.md'), '# 互换\n\n甲 ![](image_md/互换-1.svg)\n\n乙 ![](image_md/互换-2.svg)\n\n丙 ![](image_md/互换-3.svg)\n')
+    await open(t, '互换.md')
+    assert.deepEqual(await widths(t), [21, 22, 23])
+    await t.caret('甲')
+    await t.press('Alt+ArrowDown')
+    assert.deepEqual(await widths(t), [22, 21, 23], 'the paragraph moved')
+    await save(t)
+    assert.equal(disk(t, '互换.md'), '# 互换\n\n乙 ![](image_md/互换-1.svg)\n\n甲 ![](image_md/互换-2.svg)\n\n丙 ![](image_md/互换-3.svg)\n')
+    assert.deepEqual(await widths(t), [22, 21, 23])
+    assert.match(readFileSync(join(t.work, 'image_md/互换-1.svg'), 'utf8'), /width="22"/)
+    assert.equal(list(t).filter((f) => f.startsWith('~')).length, 0)
+  },
+  'names of the user and images of other documents stay': async (t) => {
+    writeFileSync(join(t.work, 'image_md/我的图.svg'), svg(31))
+    writeFileSync(join(t.work, 'image_md/共用-1.svg'), svg(32))
+    writeFileSync(join(t.work, 'image_md/共用-2.svg'), svg(34))
+    writeFileSync(join(t.work, '别处.md'), '![](image_md/%E5%85%B1%E7%94%A8-1.svg)\n')
+    writeFileSync(join(t.work, '共用.md'), '# 共用\n\n![](image_md/我的图.svg)\n\n![](image_md/共用-1.svg)\n\n![](image_md/共用-2.svg)\n')
+    await open(t, '共用.md')
+    await t.caret('共用', 2)
+    await t.type('的')
+    await save(t)
+    const text = disk(t, '共用.md')
+    assert.match(text, /我的图\.svg/)
+    assert.match(text, /image_md\/共用-1\.svg/)
+    assert.match(text, /image_md\/共用的-2\.svg/)
+    assert.deepEqual(await widths(t), [31, 32, 34])
+  },
+  'a save that fails gives the names back': async (t) => {
+    await open(t, '互换.md')
+    await t.caret('互换', 2)
+    await t.type('了')
+    // Someone else changed the file; the save is refused and cancelled.
+    writeFileSync(join(t.work, '互换.md'), disk(t, '互换.md') + '\n外部\n')
+    const before = list(t)
+    await t.answer(2)
+    assert.equal(await save(t), false)
+    assert.deepEqual(list(t), before)
+    assert.match(await t.text(), /互换-1\.svg/)
+    assert.deepEqual(await widths(t), [22, 21, 23])
+  },
+  'source mode inserts under the right chapter': async (t) => {
+    writeFileSync(join(t.work, '源码.md'), '# 源码\n\n正文\n')
+    await t.answer(1)
+    await open(t, '源码.md')
+    await t.cmd('sourceMode')
+    await t.page.waitForFunction(() => window.__app.editor.source)
+    await t.page.evaluate(() => { const s = window.__app.editor.source; s.dispatch({ selection: { anchor: s.state.doc.length } }) })
+    await add(t, 'pics/猫.svg')
+    await t.cmd('sourceMode')
+    await t.page.waitForFunction(() => !window.__app.editor.source)
+    assert.match(await t.text(), /image_md\/源码-1-猫\.svg/)
+    assert.deepEqual(await widths(t), [11])
+    await save(t)
+  },
+  'chapter numbers and kept names': async (t) => {
+    await set(t, { imageNaming: 'number' })
+    await add(t, 'pics/狗.svg')
+    assert.match(await t.text(), /image_md\/0-\d-狗\.svg/)
+    await save(t)
+    assert.match(disk(t, '源码.md'), /image_md\/0-1-/)
+    await set(t, { imageNaming: 'original' })
+    await add(t, 'pics/鸟.svg')
+    assert.match(await t.text(), /image_md\/鸟\.svg/)
+    await set(t, { imageNaming: 'chapter' })
+    await save(t)
+  },
+  'a document moved in the file list takes its images along': async (t) => {
+    mkdirSync(join(t.work, 'sub'))
+    const [from, to] = [join(t.work, '笔记.md'), join(t.work, 'sub')]
+    const r = await t.page.evaluate(([a, b]) => window.mojian.fileOp('move', a, b), [from, to])
+    assert.ok(r.ok, r.message)
+    assert.equal(list(t, 'sub/image_md').length, 5)
+    assert.equal(list(t).filter((f) => f.startsWith('二、购物车-')).length, 0)
+  }
+})
+
+// A document without a path yet, and one saved under another folder.
+const t = await start({ files: pics })
+try {
+  await t.type('# 新篇\n正文')
+  await add(t, 'pics/猫.svg')
+  await paste(t)
+  assert.deepEqual(await widths(t), [11, 33])
+  mkdirSync(join(t.work, 'one'))
+  mkdirSync(join(t.work, 'two'))
+  await t.saveTo(join(t.work, 'one', '新.md'))
+  assert.ok(await save(t))
+  assert.deepEqual(list(t, 'one/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.match(disk(t, 'one/新.md'), /!\[猫\]\((?:\.\/)?image_md\/新篇-1-猫\.svg\)!\[image\]\((?:\.\/)?image_md\/新篇-2\.png\)/)
+  assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
+  await t.saveTo(join(t.work, 'two', '副本.md'))
+  await t.page.evaluate(() => window.__app.save({ as: true }))
+  assert.deepEqual(list(t, 'two/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.deepEqual(list(t, 'one/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.deepEqual(await widths(t), [11, 33])
+  assert.deepEqual(t.errors, [])
+  console.log('  ok    images › first save and save as bring the images')
+} catch (e) { console.log('  FAIL  images › first save and save as bring the images\n        ' + e.message); process.exitCode = 1 } finally { await t.close() }

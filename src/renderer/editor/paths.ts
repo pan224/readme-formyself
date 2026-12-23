@@ -8,7 +8,7 @@ export const isInside = (path: string, dir: string): boolean => path.toLowerCase
 
 const IS_ABS = /^(?:[a-z]:[\\/]|\\\\)/i
 
-function resolvePath(dir: string, rel: string): string {
+export function resolvePath(dir: string, rel: string): string {
   const unc = /^[\\/]{2}/.test(dir)
   const parts = IS_ABS.test(rel) ? [] : dir.split(/[\\/]/).filter(Boolean)
   for (const p of rel.split(/[\\/]/)) {
@@ -17,7 +17,12 @@ function resolvePath(dir: string, rel: string): string {
   return (unc || rel.startsWith('\\\\') ? '\\\\' : '') + parts.join('\\')
 }
 
-export interface PathContext { docPath: string | null; rootUrl: string | null }
+export interface PathContext {
+  docPath: string | null
+  rootUrl: string | null
+  /** Counts up when another picture takes over a file name, by lower-case path: the browser would go on showing the old one. */
+  versions?: ReadonlyMap<string, number>
+}
 
 /** Turns an image/video `src` into a URL this window can load. */
 export function resolveSrc(src: string, ctx: PathContext): string {
@@ -33,5 +38,13 @@ export function resolveSrc(src: string, ctx: PathContext): string {
     if (!ctx.docPath) return src
     s = resolvePath(dirname(ctx.docPath), s)
   }
-  return 'mojian://file/' + encodeURIComponent(s.replace(/\//g, '\\'))
+  const path = s.replace(/\//g, '\\')
+  const version = ctx.versions?.get(path.toLowerCase())
+  return 'mojian://file/' + encodeURIComponent(path) + (version ? '?v=' + version : '')
+}
+
+/** The local file an image address leads to, or null. */
+export function localFile(src: string, ctx: PathContext): string | null {
+  const url = resolveSrc(src, ctx)
+  return url.startsWith('mojian://file/') ? decodeURIComponent(url.slice(14).replace(/\?.*$/, '')) : null
 }

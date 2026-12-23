@@ -33,7 +33,7 @@ export function emojiSuggest(enabled: () => boolean): Plugin {
         update(view, prev) {
           const { $from, empty } = view.state.selection
           if (view.state.doc.eq(prev.doc)) { if (!view.state.selection.eq(prev.selection)) hide(); return }
-          const m = enabled() && empty && hasInline($from.parent) ? /(?:^|[^\w:]):([a-z0-9_+-]{2,})$/i.exec($from.parent.textContent.slice(0, $from.parentOffset)) : null
+          const m = enabled() && empty && hasInline($from.parent) ? /(?:^|[^\p{L}\p{N}_:]):([a-z0-9_+-]{2,})$/iu.exec($from.parent.textContent.slice(0, $from.parentOffset)) : null
           const at = m ? $from.pos - m[1].length - 1 : -1
           if (!m || at === dismissed) { hide(); return }
           const q = m[1].toLowerCase()

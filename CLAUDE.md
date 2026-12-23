@@ -14,7 +14,7 @@ npx vitest run tests/unit/inline.test.ts      # one file; add -t "name" for one 
 FUZZ_RUNS=60000 FUZZ_SEED=100000 npx vitest run tests/unit/fuzz.test.ts --testTimeout=50000   # wider round-trip fuzzing
 npm run test:e2e                              # build, then all end-to-end suites in parallel (~10 s)
 node tests/e2e/typing.mjs                     # one suite, against the last build in out/
-MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed
+MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed; images-monkey.mjs does the same around images
 node tests/e2e/gallery.mjs sujian night       # screenshots of themes (default: all) in tests/e2e/output/themes
 npm run pack                                  # unpacked app in release/win-unpacked
 npm run dist                                  # NSIS installer in release/
@@ -44,15 +44,26 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 - Replacing a node with an equal copy counts as an edit and reformats that block.
 - `Serializer` output must parse back to the same structure. Paragraph text that looks like block syntax is escaped in `guardParagraph`; a missed case can swallow the rest of the file on reopening. `tests/unit/fuzz.test.ts` and `tests/e2e/monkey.mjs` exist to catch this, so run both after touching `parse.ts` or `serialize.ts`.
 
+### Images
+
+`shared/image-names.ts` defines the names of copied images (`chapter-number-original.ext`), `editor/image-refs.ts` finds image addresses and chapters in a document. `ImageActions` (`ui/images.ts`) keeps names in step with the document:
+
+- Files are renamed only as part of a save (`App.write` → `arrange`), and renamed back if it fails, so the saved text always leads to files that exist.
+- Only "managed" images are renamed: inserted in this session, or named after the chapter they stood in when the document was loaded. Files that other Markdown files in the folder mention keep their names.
+- `Editor.setAddresses(…, quiet)` changes addresses outside the undo history and patches `origin`, so untouched blocks are still written back verbatim. Undo, redo and the clipboard hold addresses from before a rename; `editor/address-history.ts` brings them up to date by when the text was recorded, since an old name may belong to another picture by now.
+- A file name can come to hold another picture; `imageVersions` adds `?v=` to its URL then, because the browser would show the old one.
+
 ### Processes
 
 - `src/shared/types.ts` defines `Bridge`, the `window.mojian` API. A new call needs changes there, in `src/preload/index.ts` and in `registerIpc` in `src/main/index.ts`.
 - Commands are string ids. `src/shared/keys.ts` maps ids to shortcuts, `src/main/menu.ts` lists them, and they are implemented in `App.handlers` (renderer) or `mainCommands` (main). The renderer handles every key press; native menu accelerators are display only.
-- Settings live in the main process. The renderer sends patches and receives the full object back in every window.
+- Settings live in the main process. The renderer sends patches and receives the full object back in every window. When a default changes, raise `SETTINGS_VERSION` and extend `migrateSettings`: the file holds every setting, so old defaults would stay.
+- `colorMode` decides between `theme` (day) and `darkTheme` (night); `activeTheme` in `store.ts` is the only place that combines them.
 - Local files, images and themes reach the renderer only through the `mojian://` protocol (`src/main/protocol.ts`), which has an extension allow-list. User HTML always passes through DOMPurify in `editor/render.ts`.
 - Files on other computers (`\\server\...`, `file://server/...`) are only touched when `reachable` in `src/main/windows.ts` allows it: opening one sends the Windows login to that server, so a document must not be able to cause it. Links open programs only through the `SAFE_TO_OPEN` allow-list.
 - With `windowStyle: 'unified'` the title bar and menu are HTML (`ui/menubar.ts`), drawn from the same `src/main/menu.ts` template as the native menu.
 - Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.
+- Pandoc (`src/main/pandoc.ts`) gets this app's own HTML, not the Markdown: with `convert: true`, `editor/html.ts` leaves formulas as TeX and marks notes for a Lua filter. Its input must not name files on other computers or contain frames, because Pandoc fetches both.
 - Closing always asks the renderer (`requestClose`), because the dirty flag in the main process lags by a debounce.
 - UI strings are written inline as `tr('中文', 'English')`.
 

@@ -1,19 +1,19 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Bridge, DocFile, Draft, ExportRequest, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import type { Bridge, DocFile, Draft, ExportRequest, ImageMove, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
 import { tr } from '../shared/i18n'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
-import { importImage, imageFileOp, IMAGE_EXT } from './images'
+import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
-  allWins, attach, createWindow, focused, initialState, loadPage, lockDown, markdownArgs, openDialog, openPath, pendingDrafts, preloadPath,
-  detach, reachable, releaseFiles, removeDraft, reveal, saveDraft, setFocusHook, unifiedFrame, watchFolder, windowFor, winOf, type Win
+  allWins, attach, createWindow, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, unifiedFrame, watchFolder, windowFor, winOf, type Win
 } from './windows'
 
 // Tests run against a throwaway profile.
@@ -34,7 +34,7 @@ function broadcastSettings(): void {
 function applySettings(patch: Partial<Settings>): Settings {
   patchSettings(patch)
   if ('zoom' in patch) for (const w of allWins()) w.win.webContents.setZoomFactor(settings.zoom)
-  if ('separateDarkTheme' in patch && settings.separateDarkTheme) nativeTheme.themeSource = 'system'
+  if ('colorMode' in patch) nativeTheme.themeSource = settings.colorMode
   if ('spellLanguage' in patch || 'spellcheck' in patch) applySpellcheck()
   broadcastSettings()
   refreshMenu()
@@ -91,7 +91,12 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     if (w && list.length > 1) reveal(list[(list.indexOf(w) + 1) % list.length])
   },
   devTools: (w) => w?.win.webContents.toggleDevTools(),
-  theme: (_w, id) => applySettings(settings.separateDarkTheme && activeTheme() === settings.darkTheme ? { darkTheme: String(id) } : { theme: String(id) }),
+  // A theme belongs to day or night by its own colours. Unless the system decides, choosing one also shows it.
+  theme: async (_w, id) => {
+    const dark = !!(await listThemes()).find((t) => t.id === id)?.dark
+    applySettings({ [dark ? 'darkTheme' : 'theme']: String(id), ...(settings.colorMode === 'system' ? {} : { colorMode: dark ? 'dark' : 'light' }) })
+  },
+  colorMode: (_w, v) => applySettings({ colorMode: v as Settings['colorMode'] }),
   imageInsertAction: (_w, v) => applySettings({ imageInsertAction: v as Settings['imageInsertAction'] }),
   toggleSpellcheck: () => applySettings({ spellcheck: !settings.spellcheck }),
   openThemeFolder: () => shell.openPath(userDir('themes')),
@@ -210,7 +215,7 @@ function registerIpc(): void {
   ipcMain.on('frame', (e, f: { dark: boolean; color: string; symbol: string }) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     if (!win) return
-    if (!settings.separateDarkTheme) nativeTheme.themeSource = f.dark ? 'dark' : 'light'
+    if (settings.colorMode !== 'system') nativeTheme.themeSource = f.dark ? 'dark' : 'light'
     win.setBackgroundColor(f.color)
     if (win === prefs || winOf(e.sender.id)?.ownTitleBar) win.setTitleBarOverlay({ color: f.color, symbolColor: f.symbol })
   })
@@ -260,13 +265,22 @@ function registerIpc(): void {
   handle('choose-folder', async () => (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null)
   on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })
   handle('file-op', async (w, op: string, path: string, arg?: string) => {
-    const held = op === 'rename' || op === 'move' ? releaseFiles(path) : []
+    // A document moved to another folder takes the images of its image folder with it, so its text stays right.
+    const images = op === 'move' && isMarkdown(path) ? await imagesOf(path, join(arg ?? '', basename(path))) : null
+    if (images?.taken) return { ok: false, message: tr(`目标的图片文件夹里已有同名图片：${images.taken}`, `The image folder there already has an image named ${images.taken}`) }
+    const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
     const r = await fileOp(op, path, arg)
-    // Keep every window pointing at its file when the file or a parent folder moved.
-    for (const x of held) {
+    if (r.ok && images) await moveAlong(images.moves)
+    // Keep every window pointing at its file and folder when they or a parent folder moved.
+    for (const x of held.files) {
+      if (r.ok && op === 'trash') { if (x !== w || x.path !== path) x.win.webContents.send('file-changed', null); continue }
       if (r.ok && r.path) x.path = r.path + x.path!.slice(path.length)
       attach(x, { path: x.path, mtime: x.mtime } as DocFile)
       if (r.ok && x !== w) x.win.webContents.send('cmd', 'pathChanged', x.path)
+    }
+    for (const x of held.folders) {
+      if (!r.ok) watchFolder(x, x.folder)
+      else x.win.webContents.send('cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
     }
     return r
   })
@@ -281,6 +295,9 @@ function registerIpc(): void {
     properties: ['openFile', 'multiSelections'], filters: [{ name: tr('图片', 'Images'), extensions: IMAGE_EXT }]
   })).filePaths)
   handle('import-image', (_w, req) => importImage(req))
+  handle('arrange-images', (_w, req) => arrangeImages(req))
+  handle('unarrange-images', (_w, docPath: string, moves: ImageMove[]) => unarrangeImages(docPath, moves))
+  handle('carry-images', (_w, req) => carryImages(req))
   handle('image-file-op', (_w, op: string, src: string, docPath: string | null) => imageFileOp(op, src, docPath))
 
   handle('export-doc', async (w, r: ExportRequest) => {
@@ -308,7 +325,7 @@ async function launch(argv: string[]): Promise<void> {
     const file = draft.path && existsSync(draft.path) ? await readDoc(draft.path).catch(() => null) : null
     createWindow({ draft, file })
   }
-  const paths = markdownArgs(argv)
+  const paths = pathArgs(argv)
   for (const p of paths) await openPath(p)
   if (allWins().length) return
   if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)
@@ -320,7 +337,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.setAppUserModelId('app.mojian.editor')
   app.on('second-instance', (_e, argv, cwd) => {
-    const paths = markdownArgs(argv.map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
+    const paths = pathArgs(argv.map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
     if (!paths.length) createWindow()
     for (const p of paths) void openPath(p)
   })
@@ -332,7 +349,7 @@ else {
     applySpellcheck()
     session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
     setFocusHook(refreshMenu)
-    nativeTheme.on('updated', () => { if (settings.separateDarkTheme) broadcastSettings() })
+    nativeTheme.on('updated', () => { if (settings.colorMode === 'system') { broadcastSettings(); refreshMenu() } })
     await buildMenu(dispatch)
     await launch(process.argv)
   })

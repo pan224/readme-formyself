@@ -29,6 +29,15 @@
   --syn-string: #2f7029; --syn-link: #a34320; --syn-comment: #6b727b; --syn-meta: #5f666f; --syn-tag: #b52e24; --syn-header: #2b5fb8;
   --cjk-font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
 }
+/* For dark themes that leave variables out. Anything a theme sets in :root wins, as it comes later. */
+:root:where(.dark-paper) {
+  --bg-color: #2b2d30; --text-color: #cdd0d5; --side-bar-bg-color: #232527; --control-text-color: #9a9fa8; --control-text-hover-color: #eceef1;
+  --active-file-bg-color: #3b4148; --active-file-text-color: #fff; --active-file-border-color: #74aee6; --item-hover-bg-color: rgba(255, 255, 255, .06); --window-border: 1px solid #1d1f21;
+  --primary-color: #74aee6; --on-primary-color: #1d2024; --select-text-bg-color: #3a587b; --md-char-color: #7e848d; --meta-content-color: #9da3ac;
+  --code-bg-color: #232527; --code-border-color: #3a3d42; --table-border-color: #484c52; --table-head-bg-color: #33363a; --mark-bg-color: #62521a;
+  --syn-keyword: #c792ea; --syn-atom: #e5a96b; --syn-def: #7fb4f5; --syn-builtin: #6cc7dd; --syn-type: #e6c674; --syn-property: #7ccfc4;
+  --syn-string: #a5cf8b; --syn-link: #e59a78; --syn-comment: #868d97; --syn-meta: #9aa1ab; --syn-tag: #f0868b; --syn-header: #8bbcf5;
+}
 :where(#write) {
   max-width: 820px; margin: 0 auto; padding: 36px 48px 120px; line-height: 1.75; overflow-wrap: anywhere;
   /* Chromium spaces Chinese and Latin text apart and trims doubled full-width punctuation. */

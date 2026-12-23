@@ -3,6 +3,7 @@ import { lift, wrapIn } from 'prosemirror-commands'
 import { Fragment, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model'
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list'
 import { AllSelection, NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
+import { liftTarget } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import {
   addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, deleteTable, isInTable,
@@ -76,7 +77,7 @@ export function toggleWrap(ctx: LiveContext, open: string, close: string, match:
     if (dispatch) {
       const tr = state.tr
       const wrapped = ranges.every((r) => { const s = state.doc.textBetween(r.from, r.to); return s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close) })
-      for (const r of ranges.reverse()) {
+      for (const r of ranges.sort((a, b) => b.from - a.from)) {
         if (wrapped) tr.delete(r.to - close.length, r.to).delete(r.from, r.from + open.length)
         else tr.insertText(close, r.to).insertText(open, r.from)
       }
@@ -147,19 +148,32 @@ export const toParagraph: Command = (state, dispatch, view) => {
   return setTextType(n.paragraph)(state, dispatch, view)
 }
 
-export const toggleQuote: Command = (state, dispatch, view) => {
-  const q = ancestor(state.selection.$from, (x) => x.type === n.blockquote)
-  return q ? lift(state, dispatch) : wrapIn(n.blockquote)(state, dispatch, view)
+/** "Select all" covers the document from outside; seen from its first text to its last, the blocks around them count. */
+const fromInside = (cmd: Command): Command => (state, dispatch, view) => {
+  const { doc, selection, tr } = state
+  return cmd(selection instanceof AllSelection ? state.apply(tr.setSelection(TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size)))) : state, dispatch, view)
 }
-export const setAlert = (kind: string): Command => (state, dispatch, view) => {
+
+export const toggleQuote: Command = fromInside((state, dispatch, view) => {
+  const { $from, $to } = state.selection
+  const q = ancestor($from, (x) => x.type === n.blockquote)
+  if (!q) return wrapIn(n.blockquote)(state, dispatch, view)
+  // What stands in the quote is lifted out whole, a list with its bullets.
+  const range = $from.blockRange($to, (node) => node === q.node)
+  const target = range && liftTarget(range)
+  if (!range || target === null) return lift(state, dispatch)
+  dispatch?.(state.tr.lift(range, target).scrollIntoView())
+  return true
+})
+export const setAlert = (kind: string): Command => fromInside((state, dispatch, view) => {
   const q = ancestor(state.selection.$from, (x) => x.type === n.blockquote)
   if (!q) return wrapIn(n.blockquote, { alert: kind })(state, dispatch, view)
   dispatch?.(state.tr.setNodeMarkup(q.pos, null, { alert: q.node.attrs.alert === kind ? null : kind }))
   return true
-}
+})
 
 export function toggleList(type: NodeType, task = false): Command {
-  return (state, dispatch, view) => {
+  return fromInside((state, dispatch, view) => {
     const list = ancestor(state.selection.$from, isList)
     if (!list) {
       return wrapInList(type)(state, dispatch && ((tr: Transaction) => {
@@ -182,7 +196,7 @@ export function toggleList(type: NodeType, task = false): Command {
       dispatch(tr)
     }
     return true
-  }
+  })
 }
 
 export const setTask = (value: boolean | 'toggle'): Command => (state, dispatch) => {
@@ -279,12 +293,22 @@ export const insertParagraph = (side: -1 | 1): Command => (state, dispatch) => {
   return true
 }
 
+/** Moving a row or column rebuilds the table, which would leave the caret behind it: puts it back into its cell. */
+const keepCaret = (cmd: Command, down: number, right: number): Command => (state, dispatch, view) => {
+  const { top, left, map, tableStart } = selectedRect(state)
+  const offset = state.selection instanceof TextSelection ? state.selection.$head.parentOffset : 0
+  return cmd(state, dispatch && ((tr) => {
+    const cell = TableMap.get(tr.doc.nodeAt(tableStart - 1)!).map[(top + down) * map.width + left + right]
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, tableStart + cell + 2 + offset)).scrollIntoView())
+  }), view)
+}
+
 /** Moves the current table row, list item, or block past its neighbour. */
 export const moveBlock = (dir: -1 | 1): Command => (state, dispatch, view) => {
   if (isInTable(state)) {
     const { top, map } = selectedRect(state)
     const to = top + dir
-    return to >= 0 && to < map.height && fixHeader(moveTableRow({ from: top, to, select: false }))(state, dispatch, view)
+    return to >= 0 && to < map.height && keepCaret(fixHeader(moveTableRow({ from: top, to, select: false })), dir, 0)(state, dispatch, view)
   }
   const { $from, $to } = state.selection
   // The blocks to move are children `first` to `last` of the node at depth `at`.
@@ -365,7 +389,7 @@ export const table = {
   moveCol: (dir: -1 | 1): Command => (state, dispatch, view) => {
     if (!isInTable(state)) return false
     const { left, map } = selectedRect(state)
-    return left + dir >= 0 && left + dir < map.width && moveTableColumn({ from: left, to: left + dir, select: false })(state, dispatch, view)
+    return left + dir >= 0 && left + dir < map.width && keepCaret(moveTableColumn({ from: left, to: left + dir, select: false }), 0, dir)(state, dispatch, view)
   },
   moveRow: (from: number, to: number, pos: number): Command => (state, dispatch, view) =>
     fixHeader(moveTableRow({ from, to, pos }))(state, dispatch, view),
@@ -515,8 +539,10 @@ export const splitInline = (ctx: LiveContext): Command => (state, dispatch) => {
     const openers = [...path].reverse().map((x) => at.text.slice(x.from, x.openEnd)).join('')
     tr.insertText(closers + openers, at.start + pos)
     pos += closers.length
-    tr.split(at.start + pos)
-    dispatch(tr.setSelection(TextSelection.create(tr.doc, at.start + pos + 2 + openers.length)).scrollIntoView())
+    const { $from } = state.selection
+    const item = $from.depth > 1 && $from.node(-1).type === n.list_item ? $from.node(-1) : null
+    tr.split(at.start + pos, item ? 2 : 1, item ? [{ type: n.list_item, attrs: { checked: item.attrs.checked === null ? null : false } }] : undefined)
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, at.start + pos + (item ? 4 : 2) + openers.length)).scrollIntoView())
     return true
   }
   // At a span's edge: step outside the markers, then let the normal Enter handling run.

@@ -16,7 +16,7 @@ import { basename, dirname, isInside, stem } from './editor/paths'
 import { isSourceBlock, n, schema } from './editor/schema'
 import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, toast } from './ui/dom'
-import { buildHtml } from './ui/exporter'
+import { buildForPandoc, buildHtml } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { ImageActions } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
@@ -25,7 +25,7 @@ import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
 import { emojiSuggest } from './ui/suggest'
-import { toggleThemePanel } from './ui/themes'
+import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean }
 type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
@@ -41,6 +41,7 @@ export class App {
   private images: ImageActions
   private keys: Map<string, string>
   private menuBar: MenuBar | null = null
+  private themePanel: ThemePanel | null = null
   private themeDark = false
   private themeReady = false
   private focusMode = false
@@ -69,14 +70,20 @@ export class App {
       tableMenu: () => void this.tableMenu(),
       plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete)]
     })
-    this.images = new ImageActions(this.editor, () => this.file.path)
+    this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
     this.find = new FindBar($('main'), this.editor)
     this.sidebar = new Sidebar($('sidebar'), {
       settings: () => this.settings,
       setSettings: (p) => this.patch(p),
       open: (path, o = {}) => void this.openPath(path, o),
       current: () => this.file.path,
-      jump: (pos) => { if (this.editor.source) this.editor.toggleSource(); this.editor.jumpToPos(pos) },
+      jump: (i) => {
+        const { id } = this.editor.headings[i]
+        // Leaving the source reads the text anew, and with it the headings.
+        if (this.editor.source) this.run('sourceMode')
+        const h = this.editor.headings.find((x) => x.id === id) ?? this.editor.headings[i]
+        if (h) this.editor.jumpToPos(h.pos + 1)
+      },
       setFolder: (p) => this.sidebar.setFolder(p),
       moved: (from, to) => {
         const { path } = this.file
@@ -87,7 +94,7 @@ export class App {
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
       this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words)
-    this.status.theme.title = tr('主题与字号', 'Theme and text size')
+    this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
 
     this.listen()
@@ -96,6 +103,9 @@ export class App {
     if (init.folder) this.sidebar.setFolder(init.folder)
     if (init.draft) this.recover(init.draft, init.file)
     else this.editor.load(init.file?.content ?? '')
+    // The names fit the text as it was saved, not a draft that goes on from there.
+    if (init.draft && init.file) this.images.adopt(true, parseMarkdown(init.file.content).doc)
+    else this.images.adopt()
     this.syncState()
     void this.sidebar.draw()
     this.editor.focus()
@@ -133,7 +143,14 @@ export class App {
     // The corner buttons keep their size at every zoom level, so the title bar must too.
     $('titlebar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
-    document.documentElement.style.fontSize = `${s.fontSize}px`
+    const size = `${s.fontSize}px`
+    const width = s.textWidth ? `${s.textWidth}%` : ''
+    const root = document.documentElement.style
+    if (root.fontSize !== size || root.getPropertyValue('--text-width') !== width) {
+      const change = () => { root.fontSize = size; root.setProperty('--text-width', width); document.body.classList.toggle('own-width', !!width) }
+      if (this.editor) this.editor.keepPlace(change)
+      else change()
+    }
     setAlertsEnabled(s.alerts)
     this.pushMenu()
   }
@@ -155,9 +172,9 @@ export class App {
     const ready = () => {
       if (!link.isConnected) return
       for (const x of old) x.remove()
-      const c = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255]
-      const dark = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 128
+      const dark = paperIsDark()
       document.body.classList.toggle('dark', dark)
+      document.documentElement.classList.toggle('dark-paper', dark)
       document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
       this.themeReady = true
       reportFrame(dark)
@@ -177,13 +194,14 @@ export class App {
       this.settings = s
       this.applyLayout()
       this.loadTheme(theme)
-      const layoutOnly = new Set(['zoom', 'theme', 'darkTheme', 'sidebarVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
+      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
       const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => s[k] !== before[k])
       if (changed.includes('alerts')) this.editor.reparse()
       if (changed.includes('language')) void this.menuBar?.load()
       if (changed.some((k) => !layoutOnly.has(k))) this.editor.refresh()
       if (changed.some((k) => /^(file|group|sidebar|collaps)/.test(k))) void this.sidebar.draw()
       this.countSoon()
+      this.themePanel?.update()
     })
     mojian.onLoadFile((f) => this.show(f))
     mojian.onFileChanged((f) => void this.externalChange(f))
@@ -194,6 +212,10 @@ export class App {
     $('content').addEventListener('compositionend', () => document.body.classList.remove('composing'))
 
     window.addEventListener('keydown', (e) => this.onKey(e), true)
+    // When a field goes away with the focus in it, typing would lead nowhere: the text takes it.
+    window.addEventListener('focusout', () => setTimeout(() => {
+      if (document.activeElement === document.body && document.hasFocus() && !document.querySelector('dialog[open], .menu-panel')) this.editor.focus()
+    }))
     window.addEventListener('blur', () => { if (this.settings.autoSave && this.file.path && this.dirty) void this.save({ quiet: true }) })
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
     $('source').addEventListener('contextmenu', () => void window.mojian.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
@@ -281,11 +303,14 @@ export class App {
 
   private load(text: string): void {
     this.editor.load(text)
+    this.images.adopt()
     if (this.find.isOpen) this.find.apply()
   }
 
   private setPath(path: string): void {
+    if (this.file.path) this.images.moved(this.file.path, path)
     this.file.path = path
+    this.editor.refresh()
     this.syncState()
     void this.sidebar.draw()
   }
@@ -303,7 +328,7 @@ export class App {
   }
 
   private async openPath(path: string, o: { newWindow?: boolean; line?: number } = {}): Promise<void> {
-    if (path.toLowerCase() === this.file.path?.toLowerCase()) { if (o.line !== undefined) this.editor.jumpToLine(o.line); return }
+    if (path.toLowerCase() === this.file.path?.toLowerCase()) { if (o.line !== undefined) this.editor.jumpToLine(o.line); this.editor.focus(); return }
     if (o.newWindow) { window.mojian.openPath(path, true); return }
     if (!await this.settle()) return
     const f = await window.mojian.openFile(path)
@@ -321,8 +346,10 @@ export class App {
   }
 
   private async write(o: SaveOptions): Promise<boolean> {
+    const before = this.file.path
+    const undoNames = before && !o.as ? await this.images.arrange() : null
     const content = this.editor.getText()
-    const hadPath = !!this.file.path
+    const hadPath = !!before
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
     const r = await window.mojian.save({
       path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
@@ -337,9 +364,12 @@ export class App {
         if (!this.sidebar.folder) this.sidebar.setFolder(dirname(r.file.path))
         this.editor.refresh()
         void this.sidebar.refresh()
+        // The text now names the copies of the images made for it.
+        if (await this.images.carry(before)) await this.write({ quiet: true })
       }
       return true
     }
+    await undoNames?.().catch(() => { /* the text goes on naming the files as they are now */ })
     if (r.reason === 'conflict') {
       if (o.quiet) return false
       const pick = await window.mojian.confirm(tr('磁盘上的文件已被其他程序修改。', 'The file was changed by another program.'), this.file.path ?? '', [tr('覆盖', 'Overwrite'), tr('重新加载', 'Reload'), tr('取消', 'Cancel')], 2)
@@ -361,6 +391,7 @@ export class App {
     }
     this.file = { ...f }
     this.editor.replaceText(f.content)
+    this.images.adopt(false)
     this.editor.markSaved(f.content.replace(/\r\n?/g, '\n'))
     this.dropDraft()
     this.syncState()
@@ -406,7 +437,7 @@ export class App {
       let html = ''
       this.editor.view.state.doc.forEach((x) => {
         if (x.type === n.footnote_def && x.attrs.label === ref.dataset.ref) {
-          x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)), { footnotes: [] })}</p>`; return !c.isTextblock })
+          x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)))}</p>`; return !c.isTextblock })
         }
       })
       tip.innerHTML = html || `<p>${tr('未定义的脚注', 'Undefined footnote')}</p>`
@@ -441,6 +472,7 @@ export class App {
   private handlers: Record<string, Handler> = {
     requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.mojian.closeWindow(true) } },
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
+    folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (p) => this.setPath(String(p)),
     save: () => this.save(),
     saveAs: () => this.save({ as: true }),
@@ -459,6 +491,7 @@ export class App {
       if (!r || !await this.settle()) return
       this.detach()
       this.load(r.markdown)
+      this.images.awaitSave()
       this.editor.markUnsaved()
       this.syncState()
     },
@@ -569,13 +602,24 @@ export class App {
     typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
     toggleStatusBar: () => this.patch({ showStatusBar: !this.settings.showStatusBar }),
     wordCount: () => this.wordCount(),
-    themePanel: () => toggleThemePanel(this.status.theme, {
-      current: () => document.getElementById('theme')?.dataset.id ?? this.settings.theme,
-      pick: (id) => window.mojian.mainCommand('theme', id),
-      fontSize: () => this.settings.fontSize,
-      setFontSize: (fontSize) => this.patch({ fontSize }),
-      closed: () => this.editor.focus()
-    }),
+    textWidth: (v) => this.patch({ textWidth: Number(v) }),
+    themePanel: async () => {
+      if (this.themePanel) { this.themePanel.close(); return }
+      this.themePanel = await openThemePanel(this.status.theme, {
+        settings: () => this.settings,
+        fontSize: (fontSize) => this.patch({ fontSize }),
+        textWidth: (textWidth, last) => {
+          if (last) { this.settings.textWidth = -1; this.patch({ textWidth }) } else { this.settings.textWidth = textWidth; this.applyLayout() }
+        },
+        // As the lines are now, counted with the margins the user's own width has.
+        shownWidth: () => {
+          const { dom } = this.editor.view
+          const style = getComputedStyle(dom)
+          return Math.min(100, Math.round(100 * (dom.offsetWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 56) / $('content').clientWidth))
+        },
+        closed: () => { this.themePanel = null; this.editor.focus() }
+      })
+    },
     quickStart: () => this.showGuide(),
     markdownReference: () => this.showGuide()
   }
@@ -689,14 +733,16 @@ export class App {
     // Paper is white: a dark screen theme would print dark pages.
     const paper = format === 'pdf' && this.themeDark && !this.settings.exportTheme
     if (this.editor.source) this.run('sourceMode')
-    return buildHtml(this.editor, this.settings, stem(this.name), format, paper ? 'github' : theme, this.themeDark && !paper && !this.settings.exportTheme)
+    const dark = this.settings.exportTheme ? !!(await window.mojian.themes()).find((t) => t.id === theme)?.dark : this.themeDark && !paper
+    return buildHtml(this.editor, this.settings, stem(this.name), format, paper ? 'github' : theme, dark)
   }
 
   async export(format: ExportFormat): Promise<string | null> {
+    if (this.editor.source) this.run('sourceMode')
+    const title = stem(this.name)
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
-    const r = await window.mojian.exportDoc({
-      format, title: stem(this.name), html: pandoc ? '' : await this.exportHtml(format), markdown: pandoc ? this.editor.getText() : '', sourcePath: this.file.path
-    })
+    const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
+    const r = await window.mojian.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor), meta } : { html: await this.exportHtml(format) }) })
     if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.mojian.reveal(r.path!) })
     return r.ok ? r.path! : null
   }
@@ -769,3 +815,15 @@ const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed',
   'toggleSidebar', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextWindow', 'devTools'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])
+
+/** Whether the page the text stands on is dark. A theme may colour the body, the page or neither. */
+function paperIsDark(): boolean {
+  document.documentElement.classList.remove('dark-paper')
+  const probe = h('i', { hidden: true })
+  probe.style.backgroundColor = 'var(--bg-color)'
+  document.body.append(probe)
+  const colors = [document.body, document.documentElement, document.getElementById('write'), probe].map((el) => (el ? getComputedStyle(el).backgroundColor.match(/[\d.]+/g)?.map(Number) : null))
+  probe.remove()
+  const [r, g, b] = colors.find((c) => c && (c[3] ?? 1) > 0.5) ?? [255, 255, 255]
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128
+}

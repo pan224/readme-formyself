@@ -85,8 +85,14 @@ purify.addHook('afterSanitizeAttributes', (el) => {
   }
 })
 
-export function sanitizeHtml(html: string): string {
-  return purify.sanitize(html, { ADD_TAGS: ['iframe'], ADD_ATTR: ['allowfullscreen', 'frameborder', 'scrolling', 'target', 'align'], FORBID_TAGS: ['style', 'form'], ALLOW_UNKNOWN_PROTOCOLS: false })
+// Pictures of this computer: `src` was set by us, or is a path the author wrote.
+purify.addHook('uponSanitizeAttribute', (el, data) => {
+  if (data.attrName === 'src' && /^(?:IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName) && /^(?:mojian:\/\/file\/|file:|[a-z]:[\\/])/i.test(data.attrValue)) data.forceKeepAttr = true
+})
+
+/** `whole` keeps every id: in a finished document they are link targets, and no script of ours reads them. */
+export function sanitizeHtml(html: string, whole = false): string {
+  return purify.sanitize(html, { SANITIZE_DOM: !whole, ADD_TAGS: ['iframe'], ADD_ATTR: ['allowfullscreen', 'frameborder', 'scrolling', 'target', 'align'], FORBID_TAGS: ['style', 'form'], ALLOW_UNKNOWN_PROTOCOLS: false })
 }
 
 /** Allows only presentational declarations in a user-written `style` attribute. */
@@ -100,11 +106,12 @@ export function safeStyle(css: string): string {
 /** Sanitized HTML with local media rewritten to loadable URLs. */
 export function renderHtmlBlock(html: string, ctx: PathContext): DocumentFragment {
   const t = document.createElement('template')
-  t.innerHTML = sanitizeHtml(html)
-  for (const el of t.content.querySelectorAll('img[src],video[src],audio[src],source[src]')) {
-    el.setAttribute('src', resolveSrc(el.getAttribute('src')!, ctx))
-  }
-  return t.content
+  // Addresses first: cleaning would take the `C:` of a Windows path for a protocol.
+  t.innerHTML = html
+  for (const el of t.content.querySelectorAll('img[src],video[src],audio[src],source[src]')) el.setAttribute('src', resolveSrc(el.getAttribute('src')!, ctx))
+  const clean = document.createElement('template')
+  clean.innerHTML = sanitizeHtml(t.innerHTML)
+  return clean.content
 }
 
 export const mathPlaceholder = () => tr('<空公式块>', '<Empty Math Block>')

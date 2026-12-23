@@ -91,7 +91,7 @@ await suite('files', {
     await win.evaluate(() => window.__app.run('close'))
   },
   'image import copies into assets': async (t) => {
-    await t.page.evaluate(() => window.mojian.setSettings({ imageInsertAction: 'copyToAssets' }))
+    await t.page.evaluate(() => window.mojian.setSettings({ imageInsertAction: 'copyToAssets', imageNaming: 'original' }))
     await t.page.waitForTimeout(100)
     await t.page.evaluate(async () => {
       const c = document.createElement('canvas')

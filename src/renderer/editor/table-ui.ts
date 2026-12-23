@@ -52,6 +52,8 @@ class TableTools {
     this.col.addEventListener('mousedown', (e) => this.drag(e, 'col'))
     this.row.addEventListener('mousedown', (e) => this.drag(e, 'row'))
     container.append(this.bar, this.col, this.row, this.drop)
+    // A wide table scrolls in its frame.
+    container.addEventListener('scroll', (e) => { if (e.target !== container) this.update() }, true)
     this.update()
   }
 
@@ -66,7 +68,7 @@ class TableTools {
     const rect = map.findCell(cellPos - t.pos - 1)
     const fig = this.view.nodeDOM(t.pos) as HTMLElement | null
     const el = fig?.querySelector('table')
-    return el ? { ...t, map, row: rect.top, col: rect.left, el: el as HTMLTableElement } : null
+    return fig && el ? { ...t, map, row: rect.top, col: rect.left, el: el as HTMLTableElement, frame: fig } : null
   }
 
   update(): void {
@@ -76,14 +78,18 @@ class TableTools {
     const base = this.container.getBoundingClientRect()
     const at = (r: DOMRect) => ({ x: r.left - base.left + this.container.scrollLeft, y: r.top - base.top + this.container.scrollTop })
     const box = c.el.getBoundingClientRect()
-    const p = at(box)
-    this.bar.style.cssText = `left:${p.x}px;top:${p.y - 34}px;width:${Math.max(box.width, 190)}px`
+    const frame = c.frame.getBoundingClientRect()
+    const p = at(frame)
+    p.y = at(box).y
+    this.bar.style.cssText = `left:${p.x}px;top:${p.y - 34}px;width:${Math.max(Math.min(box.width, frame.width), 190)}px`
     const align = c.node.nodeAt(c.map.map[c.col])!.attrs.align
     for (const b of this.bar.querySelectorAll<HTMLElement>('button')) b.classList.toggle('active', b.dataset.id === align)
     const cell = c.el.rows[c.row]?.cells[c.col]?.getBoundingClientRect()
     if (!cell) return
     const q = at(cell)
-    this.col.style.cssText = `left:${q.x}px;top:${p.y - 7}px;width:${cell.width}px`
+    const [left, right] = [Math.max(cell.left, frame.left), Math.min(cell.right, frame.right)]
+    this.col.hidden = right - left < 8
+    this.col.style.cssText = `left:${q.x + left - cell.left}px;top:${p.y - 7}px;width:${right - left}px`
     this.row.style.cssText = `left:${p.x - 9}px;top:${q.y}px;height:${cell.height}px`
   }
 
@@ -147,8 +153,8 @@ class TableTools {
       for (const el of cells.children as Iterable<HTMLElement>) el.classList.toggle('on', +el.dataset.r! <= r && +el.dataset.c! <= k)
     }
     const apply = () => {
-      const r = Math.max(1, Math.min(200, +rows.value || 1))
-      const k = Math.max(1, Math.min(50, +cols.value || 1))
+      const r = Math.max(1, Math.min(Math.max(200, c.map.height), +rows.value || c.map.height))
+      const k = Math.max(1, Math.min(Math.max(50, c.map.width), +cols.value || c.map.width))
       this.closeGrid()
       table.resize(r, k)(this.view.state, this.view.dispatch, this.view)
       this.view.focus()

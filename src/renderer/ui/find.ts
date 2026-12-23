@@ -1,5 +1,5 @@
 /** Find and replace bar for both the live editor and source mode. */
-import { findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
+import { openSearchPanel, searchPanelOpen, findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
 import { findNext, findPrev, getSearchState, replaceAll, replaceNext, SearchQuery, setSearchState } from 'prosemirror-search'
 import type { Editor } from '../editor/editor'
 import { tr } from '../../shared/i18n'
@@ -62,7 +62,11 @@ export class FindBar {
     const q = { search, replace: this.replaceInput.value, caseSensitive: this.flags.caseSensitive, wholeWord: this.flags.wholeWord, regexp: this.flags.regexp, literal: !this.flags.regexp }
     const { view, source } = this.editor
     view.dispatch(setSearchState(view.state.tr, new SearchQuery(q)))
-    source?.dispatch({ effects: setSearchQuery.of(new CMQuery(q)) })
+    if (source) {
+      // CodeMirror marks matches only while its own panel is open; the panel is hidden by CSS.
+      if (search && !searchPanelOpen(source.state)) { const at = document.activeElement as HTMLElement | null; openSearchPanel(source); at?.focus() }
+      source.dispatch({ effects: setSearchQuery.of(new CMQuery(q)) })
+    }
   }
 
   apply(): void {
@@ -112,7 +116,16 @@ export class FindBar {
     this.apply()
     const { source, view } = this.editor
     if (source) (all ? cmReplaceAll : cmReplaceNext)(source)
-    else (all ? replaceAll : replaceNext)(view.state, view.dispatch)
+    else if (!this.flags.regexp) {
+      // The library reads "$1" and "$&" in the replacement even for a plain search.
+      const query = getSearchState(view.state)!.query
+      const { tr, selection } = view.state
+      const found: { from: number; to: number }[] = []
+      for (let r = query.findNext(view.state, all ? 0 : selection.from); r; r = all ? query.findNext(view.state, r.to) : null) if (all || r.from === selection.from && r.to === selection.to) found.push(r)
+      for (const r of found.reverse()) tr.insertText(this.replaceInput.value, r.from, r.to)
+      if (tr.docChanged) view.dispatch(tr)
+      if (!all) findNext(view.state, view.dispatch)
+    } else (all ? replaceAll : replaceNext)(view.state, view.dispatch)
     this.updateCount()
   }
 

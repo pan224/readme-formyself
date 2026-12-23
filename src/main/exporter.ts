@@ -1,13 +1,16 @@
-import { BrowserWindow, dialog } from 'electron'
-import { spawn } from 'node:child_process'
+import { BrowserWindow, dialog, nativeImage } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import { basename, dirname, extname, join, relative, isAbsolute } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { ExportFormat, ExportRequest } from '../shared/types'
 import { tr } from '../shared/i18n'
+import { imageFolder } from '../shared/image-names'
+import { localPath } from './images'
+import { convertFrom, convertTo, importName, requirePandoc } from './pandoc'
+import { PngWriter } from './png'
 import { exportPages, SCHEME } from './protocol'
-import { settings } from './store'
+import { settings, userDir } from './store'
 
 type Result = { ok: boolean; path?: string; message?: string }
 
@@ -53,63 +56,78 @@ async function withPage<T>(html: string, width: number, fn: (win: BrowserWindow)
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
+/** Paper sizes in inches. */
+const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4: [8.27, 11.69], A5: [5.83, 8.27], Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17] }
+
+/** Shrinks formulas wider than the paper; on screen they scroll. */
+const fitFormulas = (win: BrowserWindow, width: number) => win.webContents.executeJavaScript(`(() => {
+  document.body.style.width = '${width}px'
+  for (const block of document.querySelectorAll('.md-math-block')) {
+    const line = block.querySelector('.katex-display > .katex')
+    if (line) line.style.whiteSpace = 'nowrap'
+    if (block.scrollWidth > block.clientWidth) block.style.fontSize = Math.floor(98 * block.clientWidth / block.scrollWidth) + '%'
+    block.style.overflow = 'visible'
+  }
+  document.body.style.width = ''
+})()`).catch(() => { /* they are cut off, but the rest is fine */ })
+
 function toPdf(html: string, title: string): Promise<Buffer> {
   const inch = settings.pdfMargin / 25.4
   const bar = (body: string) => `<div style="font-size:8px;width:100%;padding:0 10mm;color:#888;display:flex;justify-content:space-between">${body}</div>`
-  return withPage(html, 900, (w) => within(120_000, w.webContents.printToPDF({
-    pageSize: settings.pdfPageSize,
-    printBackground: true,
-    margins: { top: inch, bottom: inch, left: inch, right: inch },
-    displayHeaderFooter: settings.pdfHeaderFooter,
-    headerTemplate: bar(`<span>${escape(title)}</span><span></span>`),
-    footerTemplate: bar('<span></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span>'),
-    generateTaggedPDF: true,
-    generateDocumentOutline: true
-  }), tooSlow))
+  return withPage(html, 900, async (w) => {
+    await fitFormulas(w, Math.floor(96 * ((PAPER[settings.pdfPageSize] ?? PAPER.A4)[0] - 2 * inch)))
+    return within(120_000, w.webContents.printToPDF({
+      pageSize: settings.pdfPageSize,
+      printBackground: true,
+      margins: { top: inch, bottom: inch, left: inch, right: inch },
+      displayHeaderFooter: settings.pdfHeaderFooter,
+      headerTemplate: bar(`<span>${escape(title)}</span><span></span>`),
+      footerTemplate: bar('<span></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span>'),
+      generateTaggedPDF: true,
+      generateDocumentOutline: true
+    }), tooSlow)
+  })
 }
+
+/** Skia textures stop at 16384 px, so a long document is captured in slices and joined. */
+const SLICE = 16_000
 
 function toPng(html: string): Promise<Buffer> {
   return withPage(html, settings.imageExportWidth, async ({ webContents: { debugger: dbg } }) => {
     dbg.attach('1.3')
+    await dbg.sendCommand('Emulation.setScrollbarsHidden', { hidden: true })
     await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: settings.imageExportWidth, height: 10, deviceScaleFactor: 1, mobile: false })
     const { cssContentSize: size } = await within(15_000, dbg.sendCommand('Page.getLayoutMetrics'), tooSlow)
-    // Skia textures stop at 16384 px, so very long documents are captured at a reduced scale.
-    const scale = Math.min(2, 16000 / size.height)
-    const shot = await within(60_000, dbg.sendCommand('Page.captureScreenshot', {
-      format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: size.width, height: size.height, scale }
-    }), tooSlow)
-    return Buffer.from(shot.data, 'base64')
+    // Twice the size for sharp text; very long pictures stay within what viewers open.
+    const scale = Math.max(1, Math.min(2, Math.floor(60_000 / size.height)))
+    const capture = (y: number, height: number) => within(60_000, dbg.sendCommand('Page.captureScreenshot', {
+      format: 'png', captureBeyondViewport: true, clip: { x: 0, y, width: size.width, height, scale }
+    }), tooSlow).then((shot) => Buffer.from(shot.data, 'base64'))
+    const step = SLICE / scale
+    if (size.height <= step) return await capture(0, size.height)
+    const png = new PngWriter()
+    for (let y = 0; y < size.height; y += step) await png.add(nativeImage.createFromBuffer(await capture(y, Math.min(step, size.height - y))))
+    return await png.end()
     // An ordinary hidden window stops drawing: the second capture of a session would never finish.
   }, true)
 }
 
-export function findPandoc(): string | null {
-  const candidates = [settings.pandocPath, join(process.env.LOCALAPPDATA ?? '', 'Pandoc/pandoc.exe'), join(process.env.ProgramFiles ?? '', 'Pandoc/pandoc.exe')]
-  // Looked up here because Windows would try the document's folder before the PATH.
-  const onPath = (process.env.PATH ?? '').split(';').filter((d) => isAbsolute(d)).map((d) => join(d, 'pandoc.exe'))
-  return [...candidates, ...onPath].find((p) => p && existsSync(p)) ?? null
-}
-
-function pandoc(args: string[], input: string | null, cwd?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const exe = findPandoc()
-    if (!exe) throw new Error(tr('此格式需要 Pandoc。请从 pandoc.org 安装，或在偏好设置 → 导出中指定路径。', 'This format needs Pandoc. Install it from pandoc.org, or set its path in Preferences → Export.'))
-    const p = spawn(exe, args, { cwd, windowsHide: true })
-    let out = ''
-    let err = ''
-    p.stdout.setEncoding('utf8').on('data', (d) => { out += d })
-    p.stderr.setEncoding('utf8').on('data', (d) => { err += d })
-    p.on('error', reject)
-    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `pandoc exited with code ${code}`))))
-    p.stdin.on('error', () => { /* reported through 'close' */ })
-    p.stdin.end(input ?? '')
+/** Addresses of local pictures as seen from the folder the page is saved in. */
+function rebase(html: string, source: string | null, target: string): string {
+  return html.replace(/(<(?:img|video|audio|source)\b[^>]*? src=")([^"]*)"/g, (m, a, raw) => {
+    const src = raw.replace(/&#(\d+);/g, (_x: string, c: string) => String.fromCharCode(Number(c))).replace(/&amp;/g, '&')
+    const path = localPath(src, source)
+    if (!path || (source && dirname(source) === dirname(target) && !isAbsolute(src) && !/^file:/i.test(src))) return m
+    const way = relative(dirname(target), path)
+    // Another drive has no relative way.
+    return `${a}${isAbsolute(way) ? pathToFileURL(path).href : way.split('\\').map(encodeURIComponent).join('/')}"`
   })
 }
 
 export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: string): Promise<Result> {
   const f = FORMATS[r.format]
   try {
-    if (f.pandoc) await pandoc(['--version'], null)
+    if (f.pandoc) requirePandoc()
     let path = target
     if (!path) {
       const base = r.sourcePath ? join(dirname(r.sourcePath), basename(r.sourcePath, extname(r.sourcePath))) : r.title
@@ -119,15 +137,8 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
     }
     if (r.format === 'pdf') await writeFile(path, await toPdf(r.html, r.title))
     else if (r.format === 'image') await writeFile(path, await toPng(r.html))
-    else if (!f.pandoc) await writeFile(path, r.html, 'utf8')
-    else {
-      const dir = r.sourcePath ? dirname(r.sourcePath) : undefined
-      const args = ['-f', 'gfm+tex_math_dollars+footnotes+yaml_metadata_block', '-t', f.pandoc, '--standalone', '-o', path,
-        ...(dir ? ['--resource-path', dir] : [])]
-      // Older Pandoc versions reject some gfm extensions; its own dialect always accepts them.
-      await pandoc(args, r.markdown, dir).catch((e: Error) =>
-        /extension/i.test(e.message) ? pandoc(['-f', 'markdown', ...args.slice(2)], r.markdown, dir) : Promise.reject(e))
-    }
+    else if (f.pandoc) await convertTo(f.pandoc, r, path)
+    else await writeFile(path, rebase(r.html, r.sourcePath, path), 'utf8')
     return { ok: true, path }
   } catch (e) {
     return { ok: false, message: (e as Error).message }
@@ -135,7 +146,10 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
 }
 
 export function printDoc(html: string): Promise<void> {
-  return withPage(html, 900, (w) => new Promise((done) => w.webContents.print({ silent: false, printBackground: true }, () => done())))
+  return withPage(html, 900, async (w) => {
+    await fitFormulas(w, 700)
+    await new Promise<void>((done) => w.webContents.print({ silent: false, printBackground: true }, () => done()))
+  })
 }
 
 export async function importDoc(win: BrowserWindow): Promise<{ name: string; markdown: string } | null> {
@@ -145,14 +159,13 @@ export async function importDoc(win: BrowserWindow): Promise<{ name: string; mar
   })
   if (r.canceled) return null
   const file = r.filePaths[0]
-  const ext = extname(file).slice(1).toLowerCase()
-  const from = ({ tex: 'latex', ltx: 'latex', rest: 'rst', wiki: 'mediawiki', htm: 'html' } as Record<string, string>)[ext] ?? ext
-  const name = basename(file, extname(file))
+  const name = importName(file)
+  // Pictures wait in the profile until the document is saved, unless images are left where they are.
+  const media = imageFolder(settings, null, '') ? userDir('user-images', randomUUID()) : join(dirname(file), name + '.assets')
   try {
-    return { name, markdown: await pandoc(['-f', from, '-t', 'gfm+tex_math_dollars', '--wrap=none', `--extract-media=${join(dirname(file), name + '.assets')}`, file], null) }
+    return { name, markdown: await convertFrom(file, media) }
   } catch (e) {
     dialog.showErrorBox(tr('导入失败', 'Import failed'), (e as Error).message)
     return null
   }
 }
-

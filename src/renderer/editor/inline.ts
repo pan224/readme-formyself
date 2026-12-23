@@ -23,6 +23,8 @@ export interface InlineNode {
   children: InlineNode[]
   href?: string
   title?: string
+  /** Where the address of an inline link or image stands, with its angle brackets. */
+  hrefAt?: [number, number]
   /** Emoji character, decoded entity, footnote id, or HTML tag name, depending on `type`. */
   value?: string
   /** Raw attribute text of an HTML tag. */
@@ -99,11 +101,12 @@ const unescapeText = (s: string): string =>
   s.replace(/\\([!-/:-@[-`{-~])|&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, esc) => esc ?? decodeEntity(m) ?? m)
 
 /** Parses `(dest "title")` starting at the opening paren. */
-function parseTarget(text: string, pos: number, lenient: boolean): { end: number; href: string; title: string } | null {
+function parseTarget(text: string, pos: number, lenient: boolean): { end: number; href: string; title: string; hrefAt?: [number, number] } | null {
   let i = pos + 1
   const ws = () => { while (i < text.length && /\s/.test(text[i])) i++ }
   ws()
   let href = ''
+  const begin = i
   if (text[i] === '<') {
     const m = /^<((?:[^<>\n\\]|\\.)*)>/.exec(text.slice(i))
     if (!m) return null
@@ -133,11 +136,13 @@ function parseTarget(text: string, pos: number, lenient: boolean): { end: number
       ws()
     }
   }
-  if (text[i] === ')') return { end: i + 1, href: unescapeText(href), title: unescapeText(title) }
+  if (text[i] === ')') return { end: i + 1, href: unescapeText(href), title: unescapeText(title), hrefAt: [begin, afterDest] }
   if (!lenient) return null
   // Images pasted from Explorer often carry unescaped spaces; accept them up to the closing paren.
   const m = /^\(([^()\n]+)\)/.exec(text.slice(pos))
-  return m ? { end: pos + m[0].length, href: m[1].trim(), title: '' } : null
+  if (!m) return null
+  const start = pos + 1 + m[1].length - m[1].trimStart().length
+  return { end: pos + m[0].length, href: m[1].trim(), title: '', hrefAt: [start, start + m[1].trim().length] }
 }
 
 const DELIM_TYPES: Record<string, InlineType> = { '~2': 'del', '~1': 'sub', '=2': 'mark', '^1': 'sup' }
@@ -299,10 +304,10 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
         if (b < 0) break
         const open = parts[b] as Bracket
         if (!open.active) { parts.splice(b, 1); break }
-        let end = -1, href = '', title = ''
+        let end = -1, href = '', title = '', hrefAt: [number, number] | undefined
         if (text[i + 1] === '(') {
           const t = parseTarget(text, i + 1, open.image)
-          if (t) ({ end, href, title } = t)
+          if (t) ({ end, href, title, hrefAt } = t)
         }
         if (end < 0) {
           const label = /^\[((?:[^[\]\\]|\\.)*)\]/.exec(text.slice(i + 1))
@@ -311,7 +316,7 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
           if (ref) { end = i + 1 + (label ? label[0].length : 0); href = ref.href; title = ref.title }
         }
         if (end < 0) { parts.splice(b, 1); break }
-        const el = node(open.image ? 'image' : 'link', open.from, end, open.to, i, { href, title })
+        const el = node(open.image ? 'image' : 'link', open.from, end, open.to, i, { href, title, hrefAt })
         el.children = resolve(parts.splice(b + 1), opts)
         parts[b] = el
         // Links cannot contain links: deactivate any earlier link opener.

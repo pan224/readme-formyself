@@ -9,7 +9,8 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { AllSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { Decoration, DecorationSource, EditorView, NodeView } from 'prosemirror-view'
 import { cmHighlighter, langOf, languageNames, loadLanguage } from './highlight'
-import { tocHtml, type Heading } from './html'
+import type { Heading } from './headings'
+import { tocHtml } from './html'
 import { n, schema } from './schema'
 import { DIAGRAMS, mathPlaceholder, renderDiagram, renderHtmlBlock, renderMath } from './render'
 import type { PathContext } from './paths'
@@ -114,10 +115,13 @@ export class SourceBlockView implements NodeView {
     }
     const commit = () => {
       const pos = this.getPos()
-      if (pos === undefined || input.value === this.node.attrs.lang) return
-      this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, lang: input.value.trim() }))
+      // A backtick would end the opening line of the block, and with it the block.
+      const lang = input.value.replace(/[`\n]/g, '').trim()
+      if (pos === undefined || lang === this.node.attrs.lang) return
+      this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, lang }))
     }
-    input.addEventListener('change', commit)
+    input.addEventListener('input', commit)
+    input.addEventListener('blur', () => { input.value = this.node.attrs.lang })
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); commit(); this.cm.focus() }
     })
@@ -173,6 +177,17 @@ export class SourceBlockView implements NodeView {
     this.view.focus()
   }
 
+  /** Enter after typing the line that ends the block in Markdown: leaves the block instead of keeping the line in it. */
+  private closeBlock(): boolean {
+    const end = this.node.type === n.math_block ? '$$' : this.node.type === n.front_matter ? '---' : null
+    const { doc, selection: { main } } = this.cm.state
+    const line = doc.lineAt(main.head)
+    if (!end || !main.empty || main.head !== doc.length || line.text.trimEnd() !== end) return false
+    this.cm.dispatch({ changes: { from: Math.max(0, line.from - 1), to: doc.length } })
+    this.exit(1)
+    return true
+  }
+
   private keys() {
     // Refocusing afterwards lets ProseMirror put the caret where the history step says it was.
     const pm = (cmd: typeof undo) => () => { cmd(this.view.state, this.view.dispatch); this.view.focus(); return true }
@@ -183,6 +198,7 @@ export class SourceBlockView implements NodeView {
       { key: 'ArrowRight', run: () => this.leave(1, 'char') },
       { key: 'Alt-ArrowUp', run: moveLineUp }, { key: 'Alt-ArrowDown', run: moveLineDown },
       { key: 'Mod-Enter', run: () => { this.exit(1); return true } },
+      { key: 'Enter', run: () => this.closeBlock() },
       { key: 'Escape', run: () => { this.exit(1); return true } },
       { key: 'Mod-z', run: pm(undo) }, { key: 'Mod-y', run: pm(redo) }, { key: 'Mod-Shift-z', run: pm(redo) },
       { key: 'Tab', run: (cm: CM) => {

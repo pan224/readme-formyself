@@ -2,7 +2,7 @@ import { app, nativeTheme } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Settings } from '../shared/types'
-import { defaultSettings, sanitizeSettings } from '../shared/settings'
+import { defaultSettings, migrateSettings, sanitizeSettings, SETTINGS_VERSION } from '../shared/settings'
 import { setLocale } from '../shared/i18n'
 import { defaultKeys } from '../shared/keys'
 
@@ -27,6 +27,19 @@ export let settings: Settings = { ...defaultSettings }
 export let state: AppState = {
   recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, trustedServers: [], bounds: { width: 1000, height: 720 }
 }
+/** Keeps what has the right form: the app must start whatever the file holds. */
+function sanitizeState(raw: Record<string, unknown>): AppState {
+  const out: Record<string, unknown> = { ...state }
+  for (const [k, v] of Object.entries(state)) {
+    const x = raw[k]
+    if (Array.isArray(v)) { if (Array.isArray(x)) out[k] = x.filter((i) => typeof i === 'string') } else if (k === 'bounds') {
+      const b = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+      const n = (key: string) => (Number.isFinite(b[key]) ? Math.round(b[key] as number) : undefined)
+      out.bounds = { x: n('x'), y: n('y'), width: Math.max(400, n('width') ?? 1000), height: Math.max(300, n('height') ?? 720), maximized: b.maximized === true }
+    } else out[k] = typeof x === 'string' ? x : null
+  }
+  return out as unknown as AppState
+}
 let keyOverrides: Record<string, string> = {}
 /** Shortcuts in effect. A key the user gave to one command is taken from the command that had it. */
 export function shortcuts(): Record<string, string> {
@@ -40,18 +53,19 @@ export const locale = (): 'zh' | 'en' =>
 
 export function loadStore(): void {
   mkdirSync(userDir('themes'), { recursive: true })
-  settings = sanitizeSettings(readJson(userDir('settings.json')))
+  settings = sanitizeSettings(migrateSettings(readJson(userDir('settings.json'))))
+  nativeTheme.themeSource = settings.colorMode
   const raw = readJson(userDir('state.json'))
-  if (raw && typeof raw === 'object') state = { ...state, ...raw }
-  const conf = readJson(userDir('conf.user.json')) as { keyBinding?: Record<string, string> } | null
-  if (conf?.keyBinding && typeof conf.keyBinding === 'object') keyOverrides = conf.keyBinding
+  if (raw && typeof raw === 'object') state = sanitizeState(raw as Record<string, unknown>)
+  const conf = readJson(userDir('conf.user.json')) as { keyBinding?: unknown } | null
+  if (conf?.keyBinding && typeof conf.keyBinding === 'object') keyOverrides = Object.fromEntries(Object.entries(conf.keyBinding).filter(([, k]) => typeof k === 'string'))
   setLocale(locale())
 }
 
 export function patchSettings(patch: Partial<Settings>): Settings {
   settings = sanitizeSettings({ ...settings, ...patch })
   setLocale(locale())
-  writeFileSync(userDir('settings.json'), JSON.stringify(settings, null, 2))
+  writeFileSync(userDir('settings.json'), JSON.stringify({ version: SETTINGS_VERSION, ...settings }, null, 2))
   return settings
 }
 
@@ -73,8 +87,8 @@ export function rememberClosed(path: string): void {
   saveState({ closedFiles: bump(state.closedFiles, path) })
 }
 
-export const isDark = () => nativeTheme.shouldUseDarkColors
-export const activeTheme = () => (settings.separateDarkTheme && isDark() ? settings.darkTheme : settings.theme)
+export const isDark = () => (settings.colorMode === 'system' ? nativeTheme.shouldUseDarkColors : settings.colorMode === 'dark')
+export const activeTheme = () => (isDark() ? settings.darkTheme : settings.theme)
 
 /** Creates conf.user.json with a commented-by-example body the first time it is opened. */
 export function ensureConfFile(): string {

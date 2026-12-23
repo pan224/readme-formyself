@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 const dir = 'resources/themes/'
 const vars = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
-const base = vars(readFileSync('src/renderer/styles/content.css', 'utf8'))
+const [lightCss, darkCss] = readFileSync('src/renderer/styles/content.css', 'utf8').split(':root:where(.dark-paper)')
+const base = vars(lightCss)
 
 const rgb = (hex: string) => (hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : hex.slice(1).match(/../g)!).map((h) => parseInt(h, 16) / 255)
 const luminance = (hex: string) => {
@@ -16,9 +17,9 @@ const contrast = (a: string, b: string) => {
 }
 
 describe('built-in themes', () => {
-  for (const file of readdirSync(dir)) {
+  for (const file of [...readdirSync(dir), 'defaults for dark themes']) {
     it(`${file} is named and readable`, () => {
-      const css = readFileSync(dir + file, 'utf8')
+      const css = file.endsWith('.css') ? readFileSync(dir + file, 'utf8') : '/* @theme x | y */' + darkCss.slice(0, darkCss.indexOf('}'))
       expect(css).toMatch(/^\/\* @theme .+ \| .+/)
       const v = { ...base, ...vars(css) }
       const at = (fg: string, bg: string, min: number) => {

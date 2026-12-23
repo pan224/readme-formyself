@@ -4,6 +4,8 @@ import type { ExportFormat, Settings } from '../../shared/types'
 import type { Editor } from '../editor/editor'
 import { escapeHtml } from '../editor/entities'
 import { docToHtml } from '../editor/html'
+import { localFile } from '../editor/paths'
+import { n } from '../editor/schema'
 import contentCss from '../styles/content.css?raw'
 import exportCss from '../styles/export.css?raw'
 import { tr } from '../../shared/i18n'
@@ -25,22 +27,74 @@ function mathCss(): Promise<string> {
   })()
 }
 
+const dataUrl = async (url: string): Promise<string | null> => {
+  const r = await fetch(url).catch(() => null)
+  if (!r?.ok) return null
+  const blob = await r.blob()
+  // A whole Chinese font would make every exported page tens of megabytes.
+  if (blob.size > 4_000_000) return null
+  return new Promise((done) => { const f = new FileReader(); f.onload = () => done(String(f.result)); f.readAsDataURL(blob) })
+}
+
+/** A theme's CSS with what it refers to: imported sheets put in place, pictures and fonts as full addresses or as data. */
+async function themeStyles(id: string, embed: boolean): Promise<{ imports: string; css: string }> {
+  const remote: string[] = []
+  const load = async (css: string, base: string, depth: number): Promise<string> => {
+    css = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    const parts: Promise<string>[] = []
+    const put = (p: Promise<string>) => `\0${parts.push(p) - 1}\0`
+    css = css.replace(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?\s*([^;]*);/gi, (_m, href, media) => {
+      if (/^(?:https?:)?\/\//i.test(href)) { remote.push(`@import url("${href}") ${media};`); return '' }
+      if (depth > 4) return ''
+      const url = new URL(href, base).href
+      return put(fetch(url).then((r) => (r.ok ? r.text() : ''), () => '').then((text) => load(text, url, depth + 1)).then((text) => (media.trim() ? `@media ${media} {${text}}` : text)))
+    })
+    css = css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)/gi, (m, a, b, c) => {
+      const href = a ?? b ?? c
+      if (!href || /^(?:data:|#|https?:|\/\/)/i.test(href)) return m
+      const url = new URL(href, base).href
+      return embed ? put(dataUrl(url).then((data) => `url("${data ?? 'about:blank'}")`)) : `url("${url}")`
+    })
+    const done = await Promise.all(parts)
+    return css.replace(/\0(\d+)\0/g, (_m, i) => done[Number(i)])
+  }
+  const css = await load(await window.mojian.themeCss(id), `mojian://theme/${encodeURIComponent(id)}.css`, 0)
+  return { imports: remote.join('\n'), css }
+}
+
+/** HTML for Pandoc, with zoomed pictures given the width they are shown at. */
+export async function buildForPandoc(editor: Editor): Promise<{ html: string; toc: boolean }> {
+  const { doc } = editor.view.state
+  const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
+  const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true }), 'text/html')
+  await Promise.all([...page.querySelectorAll<HTMLImageElement>('img[style*="zoom"]')].map(async (img) => {
+    const zoom = /zoom:\s*([\d.]+)(%?)/.exec(img.getAttribute('style')!)
+    const real = new Image()
+    real.src = editor.src(img.getAttribute('src')!)
+    await Promise.race([real.decode().catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+    if (zoom && real.naturalWidth) img.setAttribute('width', String(Math.max(1, Math.round(real.naturalWidth * Number(zoom[1]) / (zoom[2] ? 100 : 1)))))
+    img.removeAttribute('style')
+  }))
+  return { html: page.body.innerHTML, toc: doc.children.some((c) => c.type === n.toc) }
+}
+
 export async function buildHtml(editor: Editor, settings: Settings, title: string, format: ExportFormat, themeId: string, dark: boolean): Promise<string> {
   const plain = format === 'html-plain'
   // Files on disk keep the author's image paths; in-app rendering needs loadable URLs.
   const local = format !== 'html' && !plain
-  const body = await docToHtml(editor.view.state.doc, editor.htmlOptions(true, local ? (s) => editor.src(s) : undefined, dark))
+  const body = await docToHtml(editor.view.state.doc, editor.htmlOptions(true, local ? (s) => editor.src(s) : (s) => (/^[\\/](?![\\/])/.test(s) && localFile(s, editor.paths())) || s, dark))
   const heading = editor.frontMatter('title') ?? title
   const head = `<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(heading)}</title>`
   if (plain) return `<!DOCTYPE html>\n<html>\n<head>\n${head}\n</head>\n<body>\n${body}</body>\n</html>\n`
-  const css = [contentCss, exportCss, await window.mojian.themeCss(themeId), body.includes('class="katex') ? await mathCss() : ''].join('\n').replace(/<\/style/gi, '')
+  const theme = await themeStyles(themeId, !local)
+  const css = [theme.imports, contentCss, exportCss, theme.css, body.includes('class="katex') ? await mathCss() : ''].join('\n').replace(/<\/style/gi, '')
   const csp = local ? '<meta http-equiv="Content-Security-Policy" content="script-src \'none\'; object-src \'none\'">\n' : ''
   return `<!DOCTYPE html>
-<html lang="${tr('zh-CN', 'en')}">
+<html lang="${tr('zh-CN', 'en')}"${dark ? ' class="dark-paper"' : ''}>
 <head>
 ${head}
-${csp}<style>:root{font-size:${settings.fontSize}px}
-${css}</style>
+${csp}<style>${css}
+:root{font-size:${settings.fontSize}px}</style>
 </head>
 <body class="typora-export${local ? ' typora-export-' + format : ''}">
 <div class="typora-export-content">

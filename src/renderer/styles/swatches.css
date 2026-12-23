@@ -13,3 +13,10 @@
 .swatch[aria-checked=true] .swatch-name { font-weight: 600; }
 .swatch:focus-visible { outline: 0; }
 .swatch:focus-visible .swatch-paper { outline: 2px solid var(--ring); outline-offset: 4px; }
+
+/* Day, night or system */
+.mode-switch { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 7px; background: var(--item-hover-bg-color); }
+.mode-switch button { height: 27px; font: inherit; color: var(--control-text-color); background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.mode-switch button:hover { color: var(--control-text-hover-color); }
+.mode-switch button[aria-checked=true] { color: var(--text-color); font-weight: 600; background: var(--bg-color); box-shadow: 0 1px 3px rgba(0, 0, 0, .22); }
+.theme-chooser h4 { margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--meta-content-color); }

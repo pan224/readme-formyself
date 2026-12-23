@@ -5,7 +5,7 @@ import { readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState } from '../shared/types'
 import { tr } from '../shared/i18n'
-import { isMarkdown, readDoc } from './files'
+import { readDoc } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -24,6 +24,8 @@ export interface Win {
   init: { file: DocFile | null; folder: string | null; draft: Draft | null }
   fileWatcher: FSWatcher | null
   folderWatcher: FSWatcher | null
+  /** Folder its side bar shows. */
+  folder: string | null
   context: ContextMenuParams | null
 }
 
@@ -92,7 +94,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   const file = init.file ?? null
   const w: Win = {
     win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { file, folder: init.folder ?? null, draft: init.draft ?? null }, fileWatcher: null, folderWatcher: null, context: null
+    init: { file, folder: init.folder ?? null, draft: init.draft ?? null }, fileWatcher: null, folderWatcher: null, folder: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
@@ -179,16 +181,20 @@ function watchFile(w: Win): void {
   } catch { /* network drives may not support watching */ }
 }
 
-/** Lets go of a file or everything in a folder: Windows refuses to move a folder that is being watched. */
-export function releaseFiles(path: string): Win[] {
-  const held = allWins().filter((w) => w.path && (samePath(w.path, path) || w.path.toLowerCase().startsWith(path.toLowerCase() + '\\')))
-  for (const w of held) { w.fileWatcher?.close(); w.fileWatcher = null }
-  return held
+const within = (path: string | null, root: string) => !!path && (samePath(path, root) || path.toLowerCase().startsWith(root.toLowerCase() + '\\'))
+/** Lets go of a file or everything in a folder: Windows refuses to move or delete a folder that is being watched. */
+export function release(path: string): { files: Win[]; folders: Win[] } {
+  const files = allWins().filter((w) => within(w.path, path))
+  const folders = allWins().filter((w) => within(w.folder, path))
+  for (const w of files) { w.fileWatcher?.close(); w.fileWatcher = null }
+  for (const w of folders) { w.folderWatcher?.close(); w.folderWatcher = null }
+  return { files, folders }
 }
 
 export function watchFolder(w: Win, path: string | null): void {
   w.folderWatcher?.close()
   w.folderWatcher = null
+  w.folder = path
   if (!path) return
   rememberFolder(path)
   let timer: NodeJS.Timeout | undefined
@@ -201,8 +207,11 @@ export function watchFolder(w: Win, path: string | null): void {
   } catch { /* see watchFile */ }
 }
 
-/** Opens a file or folder: focuses it if already open, reuses an untouched window, else makes a new one. */
-export async function openPath(path: string, opts: { from?: Win; newWindow?: boolean } = {}): Promise<void> {
+let opening: Promise<void> = Promise.resolve()
+/** Opens a file or folder: focuses it if already open, reuses an untouched window, else makes a new one. One at a time, or a file named twice would get two windows. */
+export const openPath = (path: string, opts: { from?: Win; newWindow?: boolean } = {}): Promise<void> => (opening = opening.then(() => openNow(path, opts)))
+
+async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }): Promise<void> {
   try {
     if (statSync(path).isDirectory()) {
       const { from } = opts
@@ -259,6 +268,6 @@ export async function pendingDrafts(): Promise<Draft[]> {
   return out
 }
 
-/** Files and folders named on a command line. In development Electron's own app path is among the arguments. */
-export const markdownArgs = (argv: string[]) => argv.slice(1).filter((a) => !a.startsWith('-') && existsSync(a) &&
-  (app.isPackaged || resolve(a) !== resolve(app.getAppPath())) && (statSync(a).isDirectory() || isMarkdown(a)))
+/** Files and folders named on a command line; "Open with" may name any kind of file. In development Electron's own app path is among the arguments. */
+export const pathArgs = (argv: string[]) => argv.slice(1).filter((a) => !a.startsWith('-') && existsSync(a) &&
+  (app.isPackaged || resolve(a) !== resolve(app.getAppPath())))

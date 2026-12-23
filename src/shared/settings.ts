@@ -4,11 +4,12 @@ export const defaultSettings: Settings = {
   language: 'auto',
   onLaunch: 'new',
   autoSave: false,
+  colorMode: 'system',
   theme: 'sujian',
   darkTheme: 'night',
-  separateDarkTheme: false,
   windowStyle: 'unified',
   fontSize: 16,
+  textWidth: 0,
   zoom: 1,
   showStatusBar: true,
   sidebarVisible: false,
@@ -28,8 +29,9 @@ export const defaultSettings: Settings = {
   copyWholeLine: false,
   defaultLineEnding: 'crlf',
   typewriterAlwaysCenter: true,
-  imageInsertAction: 'none',
-  imageFolder: './assets',
+  imageInsertAction: 'copyToFolder',
+  imageFolder: './image_md',
+  imageNaming: 'chapter',
   imageActionForLocal: true,
   imageActionForRemote: false,
   imagePreferRelative: true,
@@ -56,13 +58,42 @@ export const defaultSettings: Settings = {
   imageExportWidth: 900
 }
 
-/** Drops unknown keys and values of the wrong type, so a hand-edited settings file cannot break startup. */
+/** Limits of the numbers, and the values of settings that are a choice. */
+const RANGES: Partial<Record<keyof Settings, [number, number]>> = { zoom: [0.5, 3], fontSize: [10, 32], textWidth: [0, 100], indentSize: [1, 8], imageExportWidth: [400, 2000], pdfMargin: [0, 50] }
+const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
+  colorMode: ['light', 'dark', 'system'], imageNaming: ['chapter', 'number', 'original'], windowStyle: ['unified', 'classic'], language: ['auto', 'zh', 'en'],
+  imageInsertAction: ['none', 'copyToFolder', 'copyToAssets', 'copyToNamedAssets', 'upload']
+}
+
+/** Drops unknown keys and values that make no sense, so a hand-edited settings file cannot break startup. */
 export function sanitizeSettings(raw: unknown): Settings {
   const out: Record<string, unknown> = { ...defaultSettings }
   if (raw && typeof raw === 'object') {
     for (const [k, v] of Object.entries(raw)) {
-      if (k in defaultSettings && typeof v === typeof out[k]) out[k] = v
+      const key = k as keyof Settings
+      if (!(k in defaultSettings) || typeof v !== typeof out[k] || (CHOICES[key] && !CHOICES[key].includes(v as string)) || Number.isNaN(v)) continue
+      const range = RANGES[key]
+      out[k] = range ? Math.min(range[1], Math.max(range[0], v as number)) : v
     }
   }
   return out as unknown as Settings
+}
+
+/** Written into the settings file, so that files of older versions can be told apart. */
+export const SETTINGS_VERSION = 2
+
+/**
+ * Brings a settings file of the first version up to date. That version wrote every setting, chosen or not,
+ * so its old defaults would otherwise hide the new ones for good.
+ */
+export function migrateSettings(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || 'version' in raw) return raw
+  const out = { ...raw } as Record<string, unknown>
+  if ('separateDarkTheme' in out) {
+    const dark = ['night', 'dengxia', 'ciqing', 'beita'].includes(String(out.theme))
+    out.colorMode = out.separateDarkTheme ? 'system' : dark ? 'dark' : 'light'
+    if (dark && !out.separateDarkTheme) { out.darkTheme = out.theme; delete out.theme }
+  }
+  if ('imageFolder' in out && (out.imageInsertAction === 'none' || out.imageInsertAction === 'copyToAssets')) { delete out.imageInsertAction; delete out.imageFolder }
+  return out
 }

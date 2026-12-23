@@ -1,17 +1,20 @@
 import { dialog, net, shell } from 'electron'
 import { exec } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { copyFile, mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants, existsSync } from 'node:fs'
+import { copyFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
 import { reachable } from './windows'
-import { uniquePath } from './files'
+import { isMarkdown, readDoc, uniquePath } from './files'
+import { imageFolder, imageName, mentionCounter } from '../shared/image-names'
 import { tr } from '../shared/i18n'
+import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
-type Result = { ok: boolean; src?: string; message?: string }
+type Result = Awaited<ReturnType<Bridge['importImage']>>
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'apng', 'tif', 'tiff']
 const isRemote = (s: string) => /^https?:/i.test(s)
 const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? e.message : String(e) })
@@ -31,17 +34,22 @@ export function toSrc(path: string, docPath: string | null): string {
     const rel = relative(dirname(docPath), path)
     if (rel && !isAbsolute(rel)) src = settings.imageDotSlash && !rel.startsWith('..') ? './' + rel : rel
   }
-  src = src.split(sep).join('/')
-  if (settings.imageEscapeUrl) return encodeURI(src).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
-  return /[\s()]/.test(src) ? `<${src}>` : src
+  return address(src.split(sep).join('/'))
 }
+
+/** Escapes only what would end or change an address: Chinese names stay readable in the source. */
+function address(path: string): string {
+  if (settings.imageEscapeUrl) return path.replace(/[\s()#%"']/g, (c) => (/[()']/.test(c) ? '%' + c.charCodeAt(0).toString(16) : encodeURIComponent(c)))
+  return bracketed(path.replace(/#|%(?=[\da-f]{2})/gi, encodeURIComponent))
+}
+const bracketed = (src: string) => (/[\s()]/.test(src) ? `<${src}>` : src)
 
 /** Resolves an image `src` from a document to a local path, or null for remote and data URLs. */
 export function localPath(src: string, docPath: string | null): string | null {
   if (/^file:/i.test(src)) { try { return fileURLToPath(src) } catch { return null } }
   if (/^[a-z][a-z0-9+.-]+:/i.test(src)) return null
-  let p = src
-  try { p = decodeURI(src).replace(/%23/g, '#').replace(/%3F/gi, '?') } catch { /* keep the literal text */ }
+  let p = src.replace(/[?#].*$/, '')
+  try { p = decodeURIComponent(p) } catch { /* keep the literal text */ }
   if (isAbsolute(p) && /^[a-z]:|^\\\\/i.test(p)) return normalize(p)
   return docPath ? resolve(dirname(docPath), p) : null
 }
@@ -56,15 +64,20 @@ async function download(url: string): Promise<{ data: Buffer; ext: string }> {
 
 /** Target folder for the current insert setting, or null to leave the file where it is. */
 function targetFolder(docPath: string | null, copyTo: string | null): string | null {
-  const action = settings.imageInsertAction
-  const folder = copyTo ?? (action === 'copyToFolder' ? settings.imageFolder
-    : action === 'copyToAssets' ? './assets'
-      : action === 'copyToNamedAssets' ? './${filename}.assets' : null)
+  const folder = imageFolder(settings, copyTo, docPath ? basename(docPath, extname(docPath)) : 'untitled')
   if (!folder) return null
-  const name = docPath ? basename(docPath, extname(docPath)) : 'untitled'
-  const expanded = folder.replaceAll('${filename}', name)
-  if (isAbsolute(expanded)) return expanded
-  return docPath ? resolve(dirname(docPath), expanded) : null
+  if (isAbsolute(folder)) return normalize(folder)
+  return docPath ? resolve(dirname(docPath), folder) : null
+}
+
+/** Writes a new file into `dir` through `put`, which must refuse to replace one. Returns its path. */
+async function addImage(dir: string, ext: string, place: ImagePlace | undefined, original: string, put: (path: string) => Promise<void>): Promise<string> {
+  await mkdir(dir, { recursive: true })
+  for (let i = 0; ; i++) {
+    const name = place ? imageName(place.chapter, place.n + i, original) : `${original || 'image-' + stamp()}${i ? '-' + i : ''}`
+    const path = join(dir, name + ext)
+    try { await put(path); return path } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+  }
 }
 
 export async function uploadImage(path: string): Promise<string> {
@@ -81,7 +94,7 @@ export async function uploadImage(path: string): Promise<string> {
 const NOT_REACHABLE = () => tr('这张图片在网络上的另一台电脑上，出于安全考虑没有读取。', 'This image is on another computer on the network and was not read, for safety.')
 
 /** `inserted` marks a file the user chose or dropped, as opposed to one that a document refers to. */
-export async function importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean }): Promise<Result> {
+export async function importImage(req: Parameters<Bridge['importImage']>[0]): Promise<Result> {
   try {
     const { docPath } = req
     const server = serverOf(req.source ?? null)
@@ -91,30 +104,32 @@ export async function importImage(req: { source?: string; data?: ArrayBuffer; mi
     }
     if (req.copyTo === '@upload') return { ok: true, src: await uploadImage(req.source!) }
     const folder = targetFolder(docPath, req.copyTo)
+    const place = settings.imageNaming === 'original' ? undefined : req.place
+    const upload = settings.imageInsertAction === 'upload' && !req.copyTo
+    // A relative folder has no place yet while the document has none.
+    const waits = !folder && !docPath && !!imageFolder(settings, req.copyTo, '')
+    const added = async (ext: string, original: string, put: (path: string) => Promise<void>): Promise<Result> =>
+      ({ ok: true, src: toSrc(await addImage(folder!, ext, place, original, put), docPath), ...(place ? { original } : {}) })
     if (req.data) {
       const ext = '.' + (/image\/([a-z]+)/.exec(req.mime ?? '')?.[1] ?? 'png').replace('jpeg', 'jpg')
-      const dir = folder ?? userDir('user-images')
-      await mkdir(dir, { recursive: true })
-      const path = await uniquePath(join(dir, `image-${stamp()}${ext}`))
-      await writeFile(path, Buffer.from(req.data))
-      if (settings.imageInsertAction === 'upload' && !req.copyTo) return { ok: true, src: await uploadImage(path) }
-      return { ok: true, src: toSrc(path, docPath) }
+      const put = (path: string) => writeFile(path, Buffer.from(req.data!), { flag: 'wx' })
+      if (folder && !upload) return await added(ext, '', put)
+      const path = await addImage(userDir('user-images'), ext, undefined, '', put)
+      return upload ? { ok: true, src: await uploadImage(path) } : { ok: true, src: toSrc(path, docPath), ...(waits ? { waits } : {}) }
     }
     const source = req.source!
     if (isRemote(source)) {
       if (!folder || !(settings.imageActionForRemote || req.copyTo)) return { ok: true, src: source }
       const { data, ext } = await download(source)
-      await mkdir(folder, { recursive: true })
-      const path = await uniquePath(join(folder, `image-${stamp()}${ext}`))
-      await writeFile(path, data)
-      return { ok: true, src: toSrc(path, docPath) }
+      let original = basename(new URL(source).pathname, ext)
+      try { original = decodeURIComponent(original) } catch { /* keep the literal text */ }
+      return await added(ext, original.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), (path) => writeFile(path, data, { flag: 'wx' }))
     }
-    if (settings.imageInsertAction === 'upload' && settings.imageActionForLocal && !req.copyTo) return { ok: true, src: await uploadImage(source) }
-    if (!folder || !(settings.imageActionForLocal || req.copyTo) || dirname(source).toLowerCase() === folder.toLowerCase()) return { ok: true, src: toSrc(source, docPath) }
-    await mkdir(folder, { recursive: true })
-    const path = await uniquePath(join(folder, basename(source)))
-    await copyFile(source, path)
-    return { ok: true, src: toSrc(path, docPath) }
+    if (upload && settings.imageActionForLocal) return { ok: true, src: await uploadImage(source) }
+    const applies = settings.imageActionForLocal || !!req.copyTo
+    if (!folder || !applies || dirname(source).toLowerCase() === folder.toLowerCase()) return { ok: true, src: toSrc(source, docPath), ...(waits && applies ? { waits } : {}) }
+    const ext = extname(source)
+    return await added(ext, basename(source, ext), (path) => copyFile(source, path, constants.COPYFILE_EXCL))
   } catch (e) { return fail(e) }
 }
 
@@ -139,3 +154,136 @@ export async function imageFileOp(op: string, src: string, docPath: string | nul
   } catch (e) { return fail(e) }
 }
 
+// Keeping image files in step with the document -------------------------------------------------
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+/** Moves files all at once or not at all. Targets may be names that other files of the list give up. */
+async function moveFiles(moves: ImageMove[]): Promise<void> {
+  const done: ImageMove[] = []
+  const step = async (from: string, to: string) => {
+    if (existsSync(to) && !same(from, to)) throw new Error(tr('文件已存在：', 'The file exists: ') + to)
+    await rename(from, to)
+    done.push({ from, to })
+  }
+  const parked = moves.filter((m) => moves.some((x) => x !== m && same(x.from, m.to))).map((m) => ({ ...m, temp: join(dirname(m.from), `~${randomUUID()}${extname(m.from)}`) }))
+  try {
+    for (const m of parked) await step(m.from, m.temp)
+    for (const m of moves) if (!parked.some((x) => x.from === m.from)) await step(m.from, m.to)
+    for (const m of parked) await step(m.temp, m.to)
+  } catch (e) {
+    for (const m of done.reverse()) await rename(m.to, m.from).catch(() => {})
+    throw e
+  }
+}
+
+/** Which of these images other documents beside this one also show. Those must keep their names. */
+async function usedElsewhere(docPath: string, images: string[]): Promise<Set<string>> {
+  const used = new Set<string>()
+  const dir = dirname(docPath)
+  for (const name of await readdir(dir).catch(() => [])) {
+    const path = join(dir, name)
+    if (!isMarkdown(path) || same(path, docPath)) continue
+    const info = await stat(path).catch(() => null)
+    if (!info?.isFile() || info.size > 5_000_000) continue
+    const text = await readDoc(path).then((d) => d.content, () => '')
+    const mentions = mentionCounter(text)
+    for (const p of images) if (mentions(basename(p))) used.add(p.toLowerCase())
+  }
+  return used
+}
+
+export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridge['arrangeImages']>[0]): Promise<ImageMove[]> {
+  const folder = targetFolder(docPath, copyTo)
+  // In a folder shared by documents from anywhere, nobody can tell who else uses an image.
+  if (!folder || isAbsolute(imageFolder(settings, copyTo, '') ?? '/')) return []
+  const files = items.flatMap((x) => {
+    const path = localPath(x.src, docPath)
+    return path && same(dirname(path), folder) && existsSync(path) ? [{ ...x, path }] : []
+  })
+  const place = (fixed: Set<string>) => {
+    const own = new Set(files.map((f) => f.path.toLowerCase()).filter((p) => !fixed.has(p)))
+    const last = new Map<string, number>()
+    return files.map((f) => {
+      const key = f.chapter.toLowerCase()
+      let n = (last.get(key) ?? 0) + 1
+      if (!fixed.has(f.path.toLowerCase())) {
+        const at = () => join(folder, imageName(f.chapter, n, f.original) + extname(f.path))
+        // A name taken by a file that is not ours is passed over, never replaced.
+        while (!own.has(at().toLowerCase()) && existsSync(at())) n++
+        last.set(key, n)
+        return { src: f.src, from: f.path, to: at() }
+      }
+      last.set(key, n)
+      return { src: f.src, from: f.path, to: f.path }
+    }).filter((m) => m.from !== m.to)
+  }
+  let moves = place(new Set())
+  if (!moves.length) return []
+  const fixed = await usedElsewhere(docPath, files.map((f) => f.path))
+  if (fixed.size) moves = place(fixed)
+  try { await moveFiles(moves) } catch { return [] }
+  // The way to the folder stays as the author wrote it.
+  return moves.map((m) => ({ from: m.src, to: bracketed(m.src.slice(0, m.src.search(/[^\\/]*$/)).replaceAll('\\', '/') + address(basename(m.to)).replace(/^<(.*)>$/, '$1')) }))
+}
+
+export async function unarrangeImages(docPath: string, moves: ImageMove[]): Promise<void> {
+  const path = (src: string) => localPath(src.replace(/^<(.*)>$/, '$1'), docPath)!
+  await moveFiles(moves.map((m) => ({ from: path(m.to), to: path(m.from) })))
+}
+
+export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge['carryImages']>[0]): Promise<(ImageMove & { original?: string })[]> {
+  const folder = targetFolder(to, copyTo)
+  const before = from && targetFolder(from, copyTo)
+  const out: (ImageMove & { original?: string })[] = []
+  for (const { src, waits, place } of items) {
+    try {
+      const path = localPath(src, from)
+      if (!path || !reachable(path) || !existsSync(path)) continue
+      const kept = same(dirname(path), userDir('user-images'))
+      const ext = extname(path)
+      if (!from) {
+        if (!folder || !(waits || kept)) continue
+        const original = kept ? '' : basename(path, ext)
+        const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
+        out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
+      } else if (folder && before && same(dirname(path), before)) {
+        await mkdir(folder, { recursive: true })
+        let target = join(folder, basename(path))
+        // Saved there once before: the same picture need not lie there twice.
+        if (!existsSync(target) || !(await readFile(target)).equals(await readFile(path))) {
+          target = await uniquePath(target)
+          await copyFile(path, target, constants.COPYFILE_EXCL)
+        }
+        if (!same(localPath(src, to) ?? '', target)) out.push({ from: src, to: toSrc(target, to) })
+      } else if (!isAbsolute(src) && !/^[a-z][a-z0-9+.-]*:/i.test(src)) {
+        out.push({ from: src, to: toSrc(path, to) })
+      }
+    } catch { /* one image that cannot be copied keeps its address */ }
+  }
+  return out
+}
+
+/** The files a document needs from its image folder when it moves to `target`, and the first name already taken there. */
+export async function imagesOf(docPath: string, target: string): Promise<{ moves: (ImageMove & { copy: boolean })[]; taken: string | null }> {
+  const setting = imageFolder(settings, null, basename(docPath, extname(docPath)))
+  const none = { moves: [], taken: null }
+  if (!setting || isAbsolute(setting) || same(dirname(docPath), dirname(target))) return none
+  const [here, there] = [resolve(dirname(docPath), setting), resolve(dirname(target), setting)]
+  const text = await readDoc(docPath).then((d) => d.content, () => '')
+  const mentions = mentionCounter(text)
+  const names = (await readdir(here).catch(() => [] as string[])).filter((f) => IMAGE_EXT.includes(extname(f).slice(1).toLowerCase()) && mentions(f))
+  if (!names.length) return none
+  const shared = await usedElsewhere(docPath, names.map((f) => join(here, f)))
+  return {
+    moves: names.map((f) => ({ from: join(here, f), to: join(there, f), copy: shared.has(join(here, f).toLowerCase()) })),
+    taken: names.find((f) => existsSync(join(there, f))) ?? null
+  }
+}
+
+export async function moveAlong(moves: (ImageMove & { copy: boolean })[]): Promise<void> {
+  for (const m of moves) {
+    await mkdir(dirname(m.to), { recursive: true })
+    await copyFile(m.from, m.to, constants.COPYFILE_EXCL).then(() => (m.copy ? undefined : unlink(m.from))).catch(() => {})
+  }
+}

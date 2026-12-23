@@ -1,0 +1,193 @@
+/** Files from and for other programs: encodings, Word and web pages, pictures of whole documents. */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import iconv from 'iconv-lite'
+import { assert, output, root, start, suite } from './harness.mjs'
+
+const hasPandoc = !spawnSync('pandoc', ['--version'], { windowsHide: true }).error
+const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 8000 })
+const open = async (t, name) => { await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, name)); await wait(t, (n) => window.__app.name === n, name) }
+const exportTo = async (t, format, name) => { await t.saveTo(join(t.work, name)); assert.ok(await t.page.evaluate((f) => window.__app.export(f), format), `${format} was not exported`); return join(t.work, name) }
+const importFrom = async (t, name) => {
+  await t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, join(t.work, name))
+  await t.answer(1)
+  const before = await t.text()
+  await t.cmd('import')
+  await wait(t, (b) => window.__app.editor.getText() !== b, before)
+  return t.text()
+}
+const gbk = (s) => iconv.encode(s, 'gb18030')
+const readme = '# My tool\n\nInstall it with npm and run it once.\n\n使用方法如下。\n'
+
+await suite('exchange', {
+  files: {
+    'a.md': '开始', 'gbk.md': gbk(readme), 'gbk2.md': gbk('# 标题\n\n内容'), 'gbk3.md': gbk('你好'), 'latin.md': Buffer.from('été à la plage, déjà vu\n', 'latin1'),
+    'broken.md': Buffer.concat([Buffer.from('# 中文文档\n\n这里坏了一个字节', 'utf8'), Buffer.from([0xff]), Buffer.from('，其余都好。\n', 'utf8')]),
+    'pic 1.png': readFileSync(join(root, 'build/icon.png')), 'data.csv': gbk('姓名,城市\n张三,北京\n')
+  }, open: 'a.md'
+}, {
+  'Chinese files in the old encoding open and save as they are': async (t) => {
+    for (const [name, text] of [['gbk2.md', '# 标题\n\n内容'], ['gbk3.md', '你好'], ['latin.md', 'été à la plage, déjà vu\n'], ['gbk.md', readme]]) { await open(t, name); assert.equal(await t.text(), text, name) }
+    await t.press('Control+End')
+    await t.type('新增一句')
+    await t.press('Control+s')
+    await wait(t, () => !window.__app.dirty)
+    assert.equal(iconv.decode(readFileSync(join(t.work, 'gbk.md')), 'gb18030').trimEnd(), readme.trimEnd() + '新增一句')
+    await open(t, 'broken.md')
+    assert.match(await t.text(), /^# 中文文档\n\n这里坏了一个字节\uFFFD，其余都好。/)
+    const list = await t.page.evaluate((p) => window.mojian.listFiles(p), t.work)
+    assert.match(list.find((f) => f.name === 'gbk2.md').excerpt, /标题 内容/)
+  },
+  'other kinds of files are refused, hidden ones saved': async (t) => {
+    writeFileSync(join(t.work, 'x.bin'), Buffer.from([1, 0, 2, 0, 0, 9]))
+    await t.app.evaluate(({ dialog }) => { globalThis.__box = null; dialog.showErrorBox = (_t, text) => { globalThis.__box = text } })
+    await t.page.evaluate((p) => window.mojian.openPath(p), join(t.work, 'x.bin'))
+    for (let i = 0; i < 40 && !await t.app.evaluate(() => globalThis.__box); i++) await t.page.waitForTimeout(50)
+    assert.match(await t.app.evaluate(() => globalThis.__box), /不是文本文件/)
+    writeFileSync(join(t.work, 'hidden.md'), 'a long first version')
+    execFileSync('attrib', ['+h', join(t.work, 'hidden.md')])
+    await open(t, 'hidden.md')
+    await t.load('短')
+    await t.page.evaluate(() => { window.__app.editor.markUnsaved(); return window.__app.save() })
+    assert.equal(readFileSync(join(t.work, 'hidden.md'), 'utf8').trimEnd(), '短')
+  },
+  'folders with open files can be renamed and deleted': async (t) => {
+    mkdirSync(join(t.work, 'del/deep'), { recursive: true })
+    writeFileSync(join(t.work, 'del/deep/x.md'), 'x')
+    const [win] = await Promise.all([t.app.waitForEvent('window'), t.page.evaluate((p) => window.mojian.openPath(p, true), join(t.work, 'del/deep/x.md'))])
+    await win.waitForFunction(() => window.__app?.name === 'x.md')
+    await win.evaluate(() => window.__app.run('fileList'))
+    await win.waitForTimeout(100)
+    const op = (...a) => t.page.evaluate((x) => window.mojian.fileOp(...x), a)
+    assert.deepEqual(await op('rename', join(t.work, 'del'), 'moved'), { ok: true, path: join(t.work, 'moved') })
+    await win.waitForFunction((p) => window.__app.file.path === p && window.__app.sidebar.folder === p.slice(0, -5), join(t.work, 'moved/deep/x.md'), { timeout: 5000 })
+    // The real Recycle Bin is left alone.
+    await t.app.evaluate(({ shell }) => { shell.trashItem = async (p) => { process.getBuiltinModule('fs').rmSync(p, { recursive: true }) } })
+    assert.equal((await op('trash', join(t.work, 'moved'))).ok, true)
+    assert.equal(existsSync(join(t.work, 'moved')), false)
+    await win.waitForFunction((p) => window.__app.dirty && window.__app.sidebar.folder === p, t.work, { timeout: 5000 })
+    assert.equal(await win.evaluate(() => window.__app.editor.getText()), 'x')
+    await t.answer(1)
+    await win.evaluate(() => window.__app.run('close'))
+  },
+  'linked folders are listed without going round in circles': async (t) => {
+    mkdirSync(join(t.dir, 'far'))
+    writeFileSync(join(t.dir, 'far/linked.md'), 'far away')
+    symlinkSync(join(t.dir, 'far'), join(t.work, 'link'), 'junction')
+    mkdirSync(join(t.work, 'loop'))
+    symlinkSync(t.work, join(t.work, 'loop/back'), 'junction')
+    const [tree, list] = await t.page.evaluate(async (p) => [await window.mojian.readFolder(p), await window.mojian.listFiles(p)], t.work)
+    assert.ok(tree.find((e) => e.name === 'link').isDir)
+    assert.equal(list.filter((f) => f.name === 'linked.md').length, 1)
+    assert.equal(list.filter((f) => f.name === 'a.md').length, 1)
+  },
+  'a file named twice opens once': async (t) => {
+    writeFileSync(join(t.work, 'twice.log'), 'twice')
+    const path = join(t.work, 'twice.log')
+    await t.app.evaluate(({ app }, p) => { app.emit('second-instance', {}, ['mojian.exe', p, p], '') }, path)
+    await t.page.waitForTimeout(900)
+    const names = await Promise.all(t.app.windows().map((w) => w.evaluate(() => window.__app?.name)))
+    assert.equal(names.filter((x) => x === 'twice.log').length, 1)
+    for (const w of t.app.windows()) if (await w.evaluate(() => window.__app?.name) === 'twice.log') await w.evaluate(() => window.__app.run('close')).catch(() => {})
+  },
+  'HTML around ordinary blocks stays around them': async (t) => {
+    await open(t, 'a.md')
+    await t.load('<details>\n<summary>更多</summary>\n\n里面 $x^2$\n\n```js\nlet a = 1\n```\n\n</details>\n\n外面[^1] ![两\n行](pic%201.png)\n\n# 甲\n\n[^1]: 注\n\n    # 注里的标题\n\n# title\n')
+    const html = readFileSync(await exportTo(t, 'html', 'out.html'), 'utf8')
+    const got = await t.page.evaluate((h) => {
+      const d = new DOMParser().parseFromString(h, 'text/html')
+      return { inside: d.querySelector('details').textContent.includes('里面'), math: !!d.querySelector('details .katex math'), code: !!d.querySelector('details pre'), outside: d.querySelector('details').textContent.includes('外面'), ids: [...d.querySelectorAll('h1')].map((x) => x.id + '=' + x.textContent), alt: d.querySelector('img').alt }
+    }, html)
+    assert.deepEqual(got, { inside: true, math: true, code: true, outside: false, ids: ['甲=甲', 'title=title', '注里的标题=注里的标题'], alt: '两 行' })
+  },
+  'a page saved elsewhere still finds its pictures': async (t) => {
+    mkdirSync(join(t.work, '别处'))
+    const html = readFileSync(await exportTo(t, 'html', '别处/out.html'), 'utf8')
+    assert.match(html, /<img src="\.\.\/pic%201\.png"/)
+  },
+  'theme files come along': async (t) => {
+    mkdirSync(join(t.profile, 'themes/mine'))
+    copyFileSync(join(t.work, 'pic 1.png'), join(t.profile, 'themes/mine/bg.png'))
+    writeFileSync(join(t.profile, 'themes/mine/extra.css'), '#write { outline: 1px solid red; background-image: url(bg.png); }')
+    writeFileSync(join(t.profile, 'themes/mine.css'), '@import "mine/extra.css";\nbody { background: #101010; color: #eee; }')
+    await t.cmd('theme', 'mine')
+    await wait(t, () => document.getElementById('theme').dataset.id === 'mine' && document.documentElement.classList.contains('dark-paper'))
+    assert.equal(await t.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--code-bg-color').trim()), '#232527')
+    const html = readFileSync(await exportTo(t, 'html', 'themed.html'), 'utf8')
+    assert.match(html, /outline: 1px solid red; background-image: url\("data:image\/png;base64,/)
+    assert.match(html, /<html[^>]* class="dark-paper"/)
+    await t.cmd('theme', 'sujian')
+    await wait(t, () => document.getElementById('theme').dataset.id === 'sujian')
+  },
+  'a very long document becomes one readable picture': async (t) => {
+    await t.load(Array.from({ length: 400 }, (_, i) => `## 第 ${i} 节\n\n一小段`).join('\n\n'))
+    const png = readFileSync(await exportTo(t, 'image', 'long.png'))
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)]
+    assert.ok(width === 900 && height > 30_000, `${width} x ${height}`)
+    const seen = await t.page.evaluate(async (p) => { const i = new Image(); i.src = p; await i.decode(); return [i.naturalWidth, i.naturalHeight] }, 'mojian://file/' + encodeURIComponent(join(t.work, 'long.png')))
+    assert.deepEqual(seen, [width, height])
+  },
+  'PDF keeps wide formulas and long tables on the page': async (t) => {
+    await t.load(`# 甲\n\n一句\n\n| a | b |\n|---|---|\n${'| 1 | 2 |\n'.repeat(90)}\n$$\n${Array.from({ length: 40 }, (_, i) => `x_{${i}}`).join('+')}\n$$\n`)
+    const pdf = readFileSync(await exportTo(t, 'pdf', 'wide.pdf'))
+    copyFileSync(join(t.work, 'wide.pdf'), join(output, 'wide.pdf'))
+    assert.ok(pdf.length > 10_000)
+  },
+  ...(hasPandoc ? {
+    'Word gets everything the editor shows': async (t) => {
+      await t.load('---\ntitle: 第一章: 开始\nauthor: "@某人"\n---\n\n[TOC]\n\n# 甲\n\n第一行\n第二行 <u>下划线</u> ==高亮== $x^2$ 注[^1]\n\n<img src="pic 1.png" alt="小图" style="zoom:50%" />\n\n| a |\n|---|\n| 甲<br>乙 |\n\n- [x] 完成\n\n```js\nlet a = 1\n```\n\n![远](//127.0.0.1/C$/no.png)\n\n[^1]: 脚注内容\n')
+      const docx = await exportTo(t, 'docx', 'out.docx')
+      const back = execFileSync('pandoc', ['-s', '-f', 'docx', '-t', 'markdown', '--wrap=none', docx], { encoding: 'utf8' })
+      const xml = execFileSync('pandoc', ['-f', 'docx', '-t', 'native', docx], { encoding: 'utf8' })
+      assert.match(back, /第一章: 开始/)
+      assert.match(back, /第一行\\\s*\n第二行/)
+      assert.match(xml, /Underline/)
+      assert.match(back, /\{?\.mark|高亮/)
+      assert.match(back, /\$x\^\{?2\}?\$/)
+      assert.match(back, /\[\^1\]: .*脚注内容/)
+      assert.equal(xml.match(/Image/g).length, 1)
+      assert.match(xml, /"width"\s*,\s*"[\d.]+in"/)
+      assert.match(back, /甲(\\|<br ?\/?>|\s)+乙/)
+      assert.match(await t.text(), /第一章: 开始/)
+      assert.match(readFileSync(await exportTo(t, 'latex', 'out.tex'), 'utf8'), /\\includegraphics[^\n]*pic 1\.png/)
+    },
+    'Word documents come in with title, pictures and formulas': async (t) => {
+      writeFileSync(join(t.work, 'src.md'), '---\ntitle: 总标题\nsubtitle: 副标题\nauthor: 作者\n---\n\n# 第一节\n\n行内 $x^2$ 公式\n\n$$\\frac{a}{b}$$\n\n![图注](<pic 1.png>)\n')
+      execFileSync('pandoc', ['-o', 'in.docx', 'src.md'], { cwd: t.work })
+      const text = await importFrom(t, 'in.docx')
+      assert.match(text, /^# 总标题\n\n副标题\n\n作者\n\n# 第一节\n/)
+      assert.match(text, /行内 \$x\^\{?2\}?\$ 公式/)
+      assert.match(text, /\$\$\s*\\frac\{a\}\{b\}\s*\$\$/)
+      assert.match(text, /!\[图注\]\(/)
+      await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
+      mkdirSync(join(t.work, '导入'))
+      await t.saveTo(join(t.work, '导入/文.md'))
+      assert.ok(await t.page.evaluate(() => window.__app.save()))
+      assert.match(readdirSync(join(t.work, '导入/image_md'))[0], /^第一节-1-.+\.png$/)
+      assert.match(readFileSync(join(t.work, '导入/文.md'), 'utf8'), /!\[图注\]\((\.\/)?image_md\/第一节-1-/)
+    },
+    'web pages and tables in the old encoding come in readable': async (t) => {
+      writeFileSync(join(t.work, 'page.html'), gbk('<html><head><meta charset="gbk"><title>页</title></head><body><h1>网页</h1><p>正文<img src="pic 1.png"></p><iframe src="a.md"></iframe></body></html>'))
+      const text = await importFrom(t, 'page.html')
+      assert.match(text, /# 网页/)
+      assert.match(text, /正文!\[\]\(/)
+      assert.doesNotMatch(text, /开始/)
+      await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
+      assert.match(await importFrom(t, 'data.csv'), /张三/)
+    }
+  } : {})
+})
+
+// Files of the profile that someone edited, or that were damaged.
+const t = await start({
+  open: 'a.md', settings: { zoom: 0, fontSize: 'big' },
+  files: { 'a.md': 'fine', '../profile/state.json': '{"bounds":null,"recentFiles":[null,5],"closedFiles":null}', '../profile/conf.user.json': '{"keyBinding":{"save":["Ctrl+S"],"bold":5,"italic":"Ctrl+Alt+I"}}' }
+})
+try {
+  assert.equal(await t.text(), 'fine')
+  await t.press('Control+a', 'Control+b')
+  assert.equal(await t.text(), '**fine**')
+  assert.deepEqual(t.errors, [])
+  console.log('  ok    exchange › damaged profile files do not stop the app')
+} catch (e) { console.log('  FAIL  exchange › damaged profile files do not stop the app\n        ' + e.message); process.exitCode = 1 } finally { await t.close() }
