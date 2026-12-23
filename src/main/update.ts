@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tr } from '../shared/i18n'
-import { isNewer, parseRelease, type Release } from '../shared/release'
+import { isNewer, parseRelease, shownVersion, type Release } from '../shared/release'
 import type { UpdateState } from '../shared/types'
 import { already, DamagedFile, download, type Fetch, NoSource, type Progress, type Source, type Wanted } from './download'
 import { settings, userDir } from './store'
@@ -27,7 +27,7 @@ const MIRRORS = test ? (process.env.CINNABAR_UPDATE_MIRRORS ?? '').split(' ').fi
 /** Whether this copy was put here by the installer; one that was merely unpacked is not replaced by it. */
 const installed = !!test || (app.isPackaged && existsSync(join(dirname(app.getPath('exe')), `Uninstall ${app.getName()}.exe`)))
 
-let state: UpdateState = { phase: 'idle', now: app.getVersion(), installed }
+let state: UpdateState = { phase: 'idle', now: shownVersion(app.getVersion()), installed }
 export const updateState = (): UpdateState => state
 
 let release: Release | null = null

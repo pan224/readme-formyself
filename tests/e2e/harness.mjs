@@ -25,8 +25,9 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   // `null`: a profile without settings, as on the very first start.
   if (settings) writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', ...settings }))
   const app = await _electron.launch({
+    // The scale of the display would change results: at 200 % remembered heights are off by 1/128 px per block, which adds up.
     // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.
-    args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(packaged ? [] : [root]), ...(open ? [join(work, open)] : [])],
+    args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--force-device-scale-factor=${process.env.CINNABAR_SCALE ?? 1}`, ...(packaged ? [] : [root]), ...(open ? [join(work, open)] : [])],
     executablePath: packaged ?? join(root, 'node_modules/electron/dist/electron.exe'),
     env: { ...process.env, CINNABAR_USER_DATA: profile, CINNABAR_E2E: '1', ...env }
   })

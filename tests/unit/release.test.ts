@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { cleanArg } from '../../src/shared/args'
-import { isNewer, parseRelease } from '../../src/shared/release'
+import { isNewer, parseRelease, shownVersion } from '../../src/shared/release'
 
 const sum = 'A'.repeat(86) + '=='
 const yml = (o = {}) => Object.entries({ version: '0.4.0', path: 'Cinnabar-Setup-0.4.0.exe', sha512: sum, ...o }).map(([k, v]) => `${k}: ${v}`).join('\n') + ('size' in o ? '' : '\n    size: 9')
@@ -21,6 +21,14 @@ describe('release information', () => {
     expect(isNewer('1.0.0', '0.99.99')).toBe(true)
     expect(isNewer('0.4.0', '0.4.0')).toBe(false)
     expect(isNewer('0.3.9', '0.4.0')).toBe(false)
+  })
+  it('is offered to versions made since the last release, which have a fourth number', () => {
+    expect(shownVersion('0.6.0+12')).toBe('0.6.0.12')
+    expect(shownVersion('0.6.0')).toBe('0.6.0')
+    for (const now of ['0.6.0+12', '0.6.0.12']) {
+      expect(isNewer('0.6.1', now)).toBe(true)
+      expect(isNewer('0.6.0', now)).toBe(false)
+    }
   })
 })
 

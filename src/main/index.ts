@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Bridge, DocFile, Draft, ExportRequest, ImageMove, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
+import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
@@ -116,7 +117,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   updateInstall: () => installUpdate(),
   updatePage: () => updatePage(),
   about: (w) => dialog.showMessageBox(w!.win, {
-    title: 'Cinnabar', message: `Cinnabar ${app.getVersion()}`,
+    title: 'Cinnabar', message: `Cinnabar ${shownVersion(app.getVersion())}`,
     detail: tr('所见即所得的 Markdown 编辑器。\n独立实现，与 Typora 及其开发者无关。', 'A seamless live-preview Markdown editor.\nAn independent project, not affiliated with Typora.')
       + `\n\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}`
   })

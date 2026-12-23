@@ -11,6 +11,13 @@ export function parseRelease(yml: string): Release | null {
   return version && file && sha512 && size ? { version, file, sha512, size } : null
 }
 
+/**
+ * Versions between two releases have a fourth number. npm and electron-builder allow only three, so `package.json`
+ * has it as 0.6.0+1, which is shown as 0.6.0.1.
+ */
+export const shownVersion = (version: string): string => version.replace('+', '.')
+
+/** Compares releases, so the fourth number does not matter. */
 export function isNewer(version: string, than: string): boolean {
   const [a, b] = [version, than].map((v) => v.split('.').map((x) => parseInt(x, 10) || 0))
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)

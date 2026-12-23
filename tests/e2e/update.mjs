@@ -56,7 +56,7 @@ const alone = await quiet.page.locator('.status-update').innerText()
 await quiet.close()
 
 let t = await start({ open: 'a.md', files: { 'a.md': 'x\n' }, env })
-const now = await t.app.evaluate(({ app }) => app.getVersion())
+const now = (await t.app.evaluate(({ app }) => app.getVersion())).replace('+', '.')
 const label = () => t.page.locator('.status-update').innerText()
 const labelled = (text) => t.page.waitForFunction((x) => document.querySelector('.status-update').innerText.includes(x), text, { timeout: 8000 })
 const card = () => t.page.evaluate(() => { const c = document.getElementById('update-card'); return c.hidden ? null : c.innerText.replace(/\s+/g, ' ').trim() })
@@ -96,7 +96,8 @@ await step('later means later: the note stays, and a click opens the card again'
   await t.page.locator('.update-close').click()
 })
 await step('while it asks, it says so, and one can go on writing', async () => {
-  release = { ...next, version: now }
+  // Releases have three numbers, versions between them four.
+  release = { ...next, version: now.split('.').slice(0, 3).join('.') }
   wait = 900
   await t.cmd('checkUpdate')
   await labelled('正在检查更新')
