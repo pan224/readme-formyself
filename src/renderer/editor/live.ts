@@ -1,0 +1,319 @@
+/**
+ * Live preview: hides Markdown markers and styles their content, revealing the source of whatever
+ * span the caret touches. Only textblocks that changed, or that the selection entered or left, are
+ * re-decorated, so typing cost does not grow with document size.
+ */
+import type { Node as PMNode } from 'prosemirror-model'
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
+import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from './inline'
+import { hasInline, n } from './schema'
+import { parseLinkDef } from './parse'
+import { renderMath, safeStyle } from './render'
+import { STYLE_TAGS, styleAttrs } from './html'
+import { tr as t } from '../../shared/i18n'
+
+export interface LiveContext {
+  inline(): Omit<InlineOptions, 'refs'>
+  src(src: string): string
+}
+
+interface LiveState {
+  deco: DecorationSet
+  refs: ReadonlyMap<string, LinkRef>
+  refsKey: string
+  /** Position of the textblock whose spans may be revealed, or -1. */
+  active: number
+}
+
+export const liveKey = new PluginKey<LiveState>('live-preview')
+
+const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
+
+export function inlineOptions(state: EditorState, ctx: LiveContext): InlineOptions {
+  return { ...ctx.inline(), refs: liveKey.getState(state)?.refs ?? new Map() }
+}
+
+/** Parse tree of one textblock, cached on the (immutable) node. */
+export function inlineTree(node: PMNode, opts: InlineOptions, refsKey = ''): InlineNode[] {
+  const key = `${+opts.math}${+opts.sub}${+opts.sup}${+opts.highlight}${refsKey}`
+  const hit = cache.get(node)
+  if (hit?.key === key) return hit.nodes
+  const nodes = parseInline(node.textContent, opts)
+  cache.set(node, { nodes, key })
+  return nodes
+}
+
+export function treeAt(state: EditorState, node: PMNode, ctx: LiveContext): InlineNode[] {
+  return inlineTree(node, inlineOptions(state, ctx), liveKey.getState(state)?.refsKey)
+}
+
+function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; key: string } {
+  const refs = new Map<string, LinkRef>()
+  let key = ''
+  doc.forEach((c) => {
+    if (c.type !== n.link_def) return
+    const d = parseLinkDef(c.textContent)
+    if (d && !refs.has(d.label)) { refs.set(d.label, d); key += c.textContent + '\n' }
+  })
+  return { refs, key }
+}
+
+function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, ctx: LiveContext) {
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const wrap = document.createElement('span')
+    wrap.className = 'md-image'
+    wrap.contentEditable = 'false'
+    wrap.dataset.src = href
+    const img = document.createElement('img')
+    if (title) img.title = title
+    img.alt = alt
+    img.draggable = false
+    if (attrs.style) img.style.cssText = safeStyle(attrs.style)
+    for (const k of ['width', 'height', 'align']) if (attrs[k]) img.setAttribute(k, attrs[k])
+    img.onerror = () => { wrap.classList.add('md-img-error'); wrap.dataset.error = href ? t('图片无法加载：', 'Image not found: ') + href : t('点击输入图片地址', 'Click to enter an image address') }
+    img.onload = () => wrap.classList.remove('md-img-error')
+    if (href) img.src = ctx.src(href)
+    else img.onerror(new Event('error'))
+    wrap.append(img)
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      const pos = getPos()
+      if (pos === undefined) return
+      view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+    })
+    return wrap
+  }
+}
+
+function widget(cls: string, html: string, text: boolean) {
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const el = document.createElement('span')
+    el.className = cls
+    el.contentEditable = 'false'
+    if (text) el.textContent = html
+    else el.innerHTML = html
+    el.addEventListener('mousedown', (e) => {
+      const pos = getPos()
+      if (e.button !== 0 || pos === undefined) return
+      e.preventDefault()
+      view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+    })
+    return el
+  }
+}
+
+type Sel = { from: number; to: number } | null
+
+/** Decorations for one textblock. `start` is the document position of its first character. */
+function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ctx: LiveContext): Decoration[] {
+  const out: Decoration[] = []
+  const text = node.textContent
+  const inline = (from: number, to: number, attrs: Record<string, string>) => {
+    if (to > from) out.push(Decoration.inline(start + from, start + to, attrs))
+  }
+  const wid = (at: number, key: string, dom: (v: EditorView, p: () => number | undefined) => HTMLElement) =>
+    out.push(Decoration.widget(start + at, dom, { side: -1, key, ignoreSelection: true, marks: [] }))
+
+  const visit = (list: InlineNode[], insideLink: boolean) => {
+    for (const x of list) {
+      const open = !!sel && sel.from <= x.to && sel.to >= x.from
+      const marker = open ? 'md-meta' : 'md-hide'
+      const markers = () => { inline(x.from, x.openEnd, { class: marker }); inline(x.closeStart, x.to, { class: marker }) }
+      const body = (nodeName: string, attrs: Record<string, string> = {}) => inline(x.openEnd, x.closeStart, { nodeName, ...attrs })
+      switch (x.type) {
+        case 'strong': case 'em': case 'del': case 'mark': case 'sub': case 'sup':
+          markers(); body(x.type); visit(x.children, insideLink)
+          break
+        case 'code':
+          markers(); body('code', { spellcheck: 'false' })
+          break
+        case 'math': {
+          const tex = text.slice(x.openEnd, x.closeStart)
+          if (open) {
+            markers(); body('span', { class: 'md-math-src', spellcheck: 'false' })
+            wid(x.to, `mp:${tex}`, widget('md-math-popup', renderMath(tex, !!x.display), false))
+          } else {
+            inline(x.from, x.to, { class: 'md-hide' })
+            wid(x.to, `m:${x.display}:${tex}`, widget('md-inline-math', renderMath(tex, !!x.display), false))
+          }
+          break
+        }
+        case 'link':
+          if (x.closeStart === x.openEnd) { inline(x.from, x.to, { class: 'md-meta' }); break }
+          markers()
+          body('a', { class: 'md-link', 'data-href': x.href!, title: (x.title || x.href!) + '\n' + t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
+          visit(x.children, true)
+          break
+        case 'image': {
+          const alt = text.slice(x.openEnd, x.closeStart)
+          inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
+          wid(x.to, `i:${x.href}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, ctx))
+          break
+        }
+        case 'autolink': case 'url':
+          markers()
+          if (!insideLink) body('a', { class: 'md-link', 'data-href': x.href!, spellcheck: 'false', title: t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
+          break
+        case 'footnote':
+          markers(); body('sup', { class: 'md-footnote', 'data-ref': x.value! })
+          break
+        case 'emoji': case 'entity':
+          inline(x.from, x.to, { class: open ? 'md-meta' : 'md-hide' })
+          if (!open) wid(x.to, `e:${x.value}`, widget('md-emoji', x.value!, true))
+          break
+        case 'escape':
+          inline(x.from, x.openEnd, { class: marker })
+          break
+        case 'comment':
+          inline(x.from, x.to, { class: 'md-comment', spellcheck: 'false' })
+          break
+        case 'break':
+          inline(x.from, x.to, { class: 'md-meta md-softbreak' })
+          break
+        case 'html':
+          if (STYLE_TAGS.has(x.value!)) {
+            const attrs = styleAttrs(x.value!, x.attrs)
+            const href = attrs.href
+            delete attrs.href
+            markers(); body(x.value!, { ...attrs, ...(href ? { class: 'md-link', 'data-href': href } : {}) })
+          } else {
+            inline(x.from, x.openEnd, { class: 'md-meta md-html-tag' }); inline(x.closeStart, x.to, { class: 'md-meta md-html-tag' })
+          }
+          visit(x.children, insideLink || x.value === 'a')
+          break
+        case 'htmltag': {
+          const a = parseAttrs(x.attrs)
+          if (x.value === 'br' && !open) {
+            inline(x.from, x.to, { class: 'md-hide' })
+            wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
+          } else if (x.value === 'img') {
+            inline(x.from, x.to, { class: open ? 'md-meta md-image-src' : 'md-hide', spellcheck: 'false' })
+            wid(x.to, `h:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, ctx))
+          } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
+        }
+      }
+    }
+  }
+  visit(nodes, false)
+  return out
+}
+
+/** The textblock holding the whole selection, if it has inline Markdown. */
+function activeBlock(state: EditorState): number {
+  const { $from, $to } = state.selection
+  return state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
+}
+
+export function livePreview(ctx: LiveContext): Plugin<LiveState> {
+  /** While composing or dragging a selection, decorations only move; reshaping the DOM would break either. */
+  let frozen = false
+
+  const forBlock = (node: PMNode, pos: number, state: EditorState, active: number, refs: ReadonlyMap<string, LinkRef>, refsKey: string) => {
+    const sel = pos === active ? { from: state.selection.from - pos - 1, to: state.selection.to - pos - 1 } : null
+    return decorate(node, pos + 1, sel, inlineTree(node, { ...ctx.inline(), refs }, refsKey), ctx)
+  }
+
+  const full = (state: EditorState): LiveState => {
+    const { refs, key } = collectRefs(state.doc)
+    const active = activeBlock(state)
+    const all: Decoration[] = []
+    state.doc.descendants((node, pos) => {
+      if (hasInline(node)) all.push(...forBlock(node, pos, state, active, refs, key))
+      return !node.isTextblock
+    })
+    return { deco: DecorationSet.create(state.doc, all), refs, refsKey: key, active }
+  }
+
+  const apply = (tr: Transaction, prev: LiveState, _old: EditorState, state: EditorState): LiveState => {
+    const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
+    if (meta === 'all') return full(state)
+    if (!tr.docChanged && !tr.selectionSet && !meta) return prev
+
+    let { deco, refs, refsKey } = prev
+    if (tr.docChanged) {
+      const next = collectRefs(state.doc)
+      if (next.key !== refsKey) return full(state)
+      deco = deco.map(tr.mapping, tr.doc)
+    }
+    const oldActive = prev.active < 0 ? -1 : tr.mapping.map(prev.active)
+    if (frozen && !meta) return { deco, refs, refsKey, active: oldActive }
+
+    const dirty = new Set<number>()
+    tr.mapping.maps.forEach((map, i) => {
+      const rest = tr.mapping.slice(i + 1)
+      map.forEach((_a, _b, from, to) => {
+        const a = Math.max(0, rest.map(from, -1) - 1)
+        const b = Math.min(state.doc.content.size, rest.map(to, 1) + 1)
+        state.doc.nodesBetween(a, b, (node, pos) => { if (hasInline(node)) dirty.add(pos); return !node.isTextblock })
+      })
+    })
+    const active = activeBlock(state)
+    if (oldActive >= 0) dirty.add(oldActive)
+    if (active >= 0) dirty.add(active)
+
+    const remove: Decoration[] = []
+    const add: Decoration[] = []
+    for (const pos of dirty) {
+      const node = pos < state.doc.content.size ? state.doc.nodeAt(pos) : null
+      if (!node || !hasInline(node)) continue
+      remove.push(...deco.find(pos + 1, pos + 1 + node.content.size))
+      add.push(...forBlock(node, pos, state, active, refs, refsKey))
+    }
+    return { deco: deco.remove(remove).add(state.doc, add), refs, refsKey, active }
+  }
+
+  return new Plugin<LiveState>({
+    key: liveKey,
+    state: { init: (_c, state) => full(state), apply },
+    props: {
+      decorations: (state) => liveKey.getState(state)!.deco,
+      handleDOMEvents: {
+        compositionstart: () => { frozen = true; return false },
+        compositionend: (view) => {
+          setTimeout(() => { frozen = false; if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(liveKey, 'block')) }, 30)
+          return false
+        },
+        mousedown: (view, e) => {
+          if (e.button !== 0 || (e.target as HTMLElement).closest('[contenteditable=false]')) return false
+          frozen = true
+          const release = () => {
+            window.removeEventListener('mouseup', release, true)
+            window.removeEventListener('dragend', release, true)
+            window.removeEventListener('blur', release)
+            // Let ProseMirror read the final selection first.
+            setTimeout(() => { frozen = false; if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(liveKey, 'block')) }, 0)
+          }
+          window.addEventListener('mouseup', release, true)
+          window.addEventListener('dragend', release, true)
+          window.addEventListener('blur', release)
+          return false
+        }
+      }
+    }
+  })
+}
+
+/** Marks the focused textblock and its top-level ancestor, for heading hints, focus mode and node views. */
+export const focusMarks = (): Plugin => new Plugin({
+  props: {
+    decorations(state) {
+      const { $head } = state.selection
+      const out: Decoration[] = []
+      const node = state.selection as unknown as { node?: PMNode }
+      if (node.node) out.push(Decoration.node(state.selection.from, state.selection.to, { class: 'md-focus' }, { focus: true }))
+      else if ($head.depth > 0) {
+        out.push(Decoration.node($head.before(), $head.after(), { class: 'md-focus' }, { focus: true }))
+        if ($head.depth > 1) out.push(Decoration.node($head.before(1), $head.after(1), { class: 'md-focus-container' }))
+      }
+      const doc = state.doc
+      if (doc.childCount === 1 && doc.child(0).type === n.paragraph && !doc.child(0).content.size) {
+        out.push(Decoration.node(0, doc.child(0).nodeSize, { class: 'md-empty-doc' }))
+      }
+      return DecorationSet.create(doc, out)
+    }
+  }
+})

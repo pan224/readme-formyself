@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' mojian:; img-src * data: blob: mojian:; media-src * data: blob: mojian:; font-src 'self' data: mojian: https:; frame-src https:; connect-src 'self' ws: mojian: data:">
+  <title>Mojian</title>
+</head>
+<body>
+  <div id="app">
+    <header id="titlebar" hidden></header>
+    <aside id="sidebar" class="sidebar" hidden></aside>
+    <main id="main">
+      <div id="content"></div>
+      <div id="source" class="source-mode cm-s-typora-default" hidden></div>
+    </main>
+    <footer id="statusbar"></footer>
+  </div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+/* @theme 灯下 | Lamplight
+   For late reading: warm brown and amber, with almost no blue light. */
+:root {
+  color-scheme: dark;
+  --bg-color: #2a221b; --text-color: #dccbb1; --side-bar-bg-color: #211a14; --control-text-color: #a8957d; --control-text-hover-color: #f3e2c4;
+  --active-file-bg-color: #443628; --active-file-text-color: #f7e8cd; --active-file-border-color: #e3a04f; --item-hover-bg-color: rgba(255, 220, 170, .07); --window-border: 1px solid #1a140f;
+  --primary-color: #e8a857; --on-primary-color: #2a221b; --select-text-bg-color: #6a4b2a; --md-char-color: #8f7c65; --meta-content-color: #ad9a82;
+  --code-bg-color: #211a14; --code-border-color: #43372b; --table-border-color: #544535; --table-head-bg-color: #352b22; --mark-bg-color: #6b4c17;
+  --syn-keyword: #e59a6f; --syn-atom: #e6b566; --syn-def: #e6c78a; --syn-builtin: #d3b98a; --syn-type: #e2bf6d; --syn-property: #c7b27a;
+  --syn-string: #b7bd76; --syn-link: #e08f5f; --syn-comment: #93806a; --syn-meta: #ad9a82; --syn-tag: #e5836a; --syn-header: #f0d5a4;
+  --heading-font: Corbel, "Segoe UI Semibold", var(--cjk-font);
+}
+#write { max-width: 780px; font-variant-numeric: lining-nums; font-family: Corbel, "Segoe UI", var(--cjk-font); font-size: 1.04em; line-height: 1.95; caret-color: #e8a857; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #f3ddb5; font-weight: 700; }
+#write h1 { font-size: 2.05em; }
+#write strong { color: #f3e2c4; }
+#write blockquote { border-left-color: #8a6236; }
+#write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
+#write .md-alert { --alert-color: #c9b38f; } #write .md-alert-tip { --alert-color: #b7bd76; } #write .md-alert-important { --alert-color: #dba27a; } #write .md-alert-warning { --alert-color: #e8b650; } #write .md-alert-caution { --alert-color: #e8806a; }

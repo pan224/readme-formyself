@@ -1,0 +1,60 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { Bridge } from '../shared/types'
+
+const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args) as Promise<any>
+const send = (channel: string) => (...args: unknown[]) => ipcRenderer.send(channel, ...args)
+const listen = (channel: string) => (cb: (...args: any[]) => void) => { ipcRenderer.on(channel, (_e, ...args) => cb(...args)) }
+
+const bridge: Bridge = {
+  init: call('init'),
+  onCommand: listen('cmd'),
+  onSettings: listen('settings'),
+  onLoadFile: listen('load-file'),
+  onFileChanged: listen('file-changed'),
+  onFolderChanged: listen('folder-changed'),
+  onFullscreen: listen('fullscreen'),
+  setSettings: call('set-settings'),
+  mainCommand: send('main-command'),
+  setMenuState: send('menu-state'),
+  setFrame: send('frame'),
+  menu: call('menu'),
+  menuClick: send('menu-click'),
+  setDocState: send('doc-state'),
+
+  openFile: call('open-file'),
+  openPath: send('open-path'),
+  save: call('save'),
+  confirmDiscard: call('confirm-discard'),
+  confirm: call('confirm'),
+  detachFile: send('detach-file'),
+  closeWindow: send('close-window'),
+  saveDraft: send('save-draft'),
+  removeDraft: send('remove-draft'),
+
+  readFolder: call('read-folder'),
+  listFiles: call('list-files'),
+  searchFolder: call('search-folder'),
+  chooseFolder: call('choose-folder'),
+  watchFolder: send('watch-folder'),
+  fileOp: call('file-op'),
+  reveal: send('reveal'),
+  openExternal: call('open-external'),
+  recent: call('recent'),
+
+  themes: call('themes'),
+  themeCss: call('theme-css'),
+
+  pickImages: call('pick-images'),
+  importImage: call('import-image'),
+  imageFileOp: call('image-file-op'),
+  pathForFile: (f) => webUtils.getPathForFile(f),
+
+  exportDoc: call('export-doc'),
+  print: send('print'),
+  importDoc: call('import-doc'),
+  popupMenu: call('popup-menu'),
+  writeClipboard: send('write-clipboard'),
+  readClipboardText: call('read-clipboard-text')
+}
+
+contextBridge.exposeInMainWorld('mojian', bridge)

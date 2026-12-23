@@ -1,0 +1,65 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+墨笺 / Mojian: a Typora-style live-preview Markdown editor for Windows (TypeScript + Electron). It is an independent work: no Typora names, assets or theme CSS.
+
+## Commands
+
+```sh
+npm run dev                                   # run with hot reload
+npm run typecheck
+npm test                                      # unit tests (vitest)
+npx vitest run tests/unit/inline.test.ts      # one file; add -t "name" for one test
+FUZZ_RUNS=60000 FUZZ_SEED=100000 npx vitest run tests/unit/fuzz.test.ts --testTimeout=50000   # wider round-trip fuzzing
+npm run test:e2e                              # build, then all end-to-end suites in parallel (~10 s)
+node tests/e2e/typing.mjs                     # one suite, against the last build in out/
+MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed
+node tests/e2e/gallery.mjs sujian night       # screenshots of themes (default: all) in tests/e2e/output/themes
+npm run pack                                  # unpacked app in release/win-unpacked
+npm run dist                                  # NSIS installer in release/
+```
+
+- End-to-end suites drive `out/`, so rebuild (`npx electron-vite build`) after changing `src/`. Set `MOJIAN_EXE` to test a packaged exe instead.
+- If downloads from GitHub fail, set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` and `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`.
+- There is no linter.
+
+## Architecture
+
+### Document model
+
+Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there are no marks. `editor/inline.ts` parses that text into a tree, and the same tree feeds two consumers:
+
+- `editor/live.ts` turns it into decorations that style the text and hide the markers, except in the span the caret touches. It is frozen during IME composition and mouse drags; redrawing then breaks both.
+- `editor/html.ts` turns it into HTML for export, clipboard and previews.
+
+New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only), `schema.ts`, `serialize.ts` and `html.ts`.
+
+Code, math, HTML and front matter blocks are ProseMirror nodes shown through an embedded CodeMirror (`editor/nodeviews.ts`). Source mode is a separate CodeMirror over the whole text; `Editor.source` is non-null while it is active, and most commands must handle that case.
+
+### Saving without reformatting
+
+`editor/origin.ts` remembers the source text and preceding separator of every top-level block. ProseMirror nodes are immutable, so a block that is still the same object is written back verbatim; only edited blocks go through `Serializer`. The exception is `needsRewrite` in `serialize.ts`: a kept block is rewritten when its new neighbours would change its meaning (an unclosed fence that something now follows, indented code below a list). Consequences:
+
+- Replacing a node with an equal copy counts as an edit and reformats that block.
+- `Serializer` output must parse back to the same structure. Paragraph text that looks like block syntax is escaped in `guardParagraph`; a missed case can swallow the rest of the file on reopening. `tests/unit/fuzz.test.ts` and `tests/e2e/monkey.mjs` exist to catch this, so run both after touching `parse.ts` or `serialize.ts`.
+
+### Processes
+
+- `src/shared/types.ts` defines `Bridge`, the `window.mojian` API. A new call needs changes there, in `src/preload/index.ts` and in `registerIpc` in `src/main/index.ts`.
+- Commands are string ids. `src/shared/keys.ts` maps ids to shortcuts, `src/main/menu.ts` lists them, and they are implemented in `App.handlers` (renderer) or `mainCommands` (main). The renderer handles every key press; native menu accelerators are display only.
+- Settings live in the main process. The renderer sends patches and receives the full object back in every window.
+- Local files, images and themes reach the renderer only through the `mojian://` protocol (`src/main/protocol.ts`), which has an extension allow-list. User HTML always passes through DOMPurify in `editor/render.ts`.
+- Files on other computers (`\\server\...`, `file://server/...`) are only touched when `reachable` in `src/main/windows.ts` allows it: opening one sends the Windows login to that server, so a document must not be able to cause it. Links open programs only through the `SAFE_TO_OPEN` allow-list.
+- With `windowStyle: 'unified'` the title bar and menu are HTML (`ui/menubar.ts`), drawn from the same `src/main/menu.ts` template as the native menu.
+- Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.
+- Closing always asks the renderer (`requestClose`), because the dirty flag in the main process lags by a debounce.
+- UI strings are written inline as `tr('中文', 'English')`.
+
+### Styles
+
+`styles/content.css` is shared by the editor and exported HTML. Its rules use `:where(#write)`, so any theme selector wins. Themes in `resources/themes` set CSS variables (`--heading-font`, `--on-primary-color`, `--syn-*` for code) and start with `/* @theme 中文 | English`, which `src/main/protocol.ts` reads for the menu and swatches; a new one also goes in `ORDER` there. `tests/unit/themes.test.ts` checks names and contrast of every theme. User themes in the profile's `themes` folder override built-in ones of the same name. Ids and classes such as `#write` and `.md-fences` follow Typora's names so that its community themes have a chance of working; keep them stable.
+
+### Environment variables for tests
+
+`MOJIAN_USER_DATA` (profile folder), `MOJIAN_E2E` (no focus stealing, no recent-file entries), `MOJIAN_EXPORT_TO` (export path prefix, skips the save dialog). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.

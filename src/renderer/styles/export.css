@@ -1,0 +1,11 @@
+body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-color); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.typora-export .typora-export-content { margin: 0 auto; }
+.typora-export #write { margin: 0 auto; }
+.typora-export li > p { margin: .5em 0; }
+.typora-export-pdf #write { max-width: none !important; padding: 0 !important; }
+.typora-export-pdf .typora-export-content { margin: 0; }
+@media print {
+  #write pre, #write figure, #write blockquote, #write img, #write .md-math-block, #write .md-diagram, #write tr { break-inside: avoid; }
+  #write h1, #write h2, #write h3, #write h4, #write h5, #write h6 { break-after: avoid; }
+  #write p, #write li { orphans: 3; widows: 3; }
+}

@@ -1,0 +1,57 @@
+# 墨笺 Mojian
+
+Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在处出现，其余时候看到的就是成稿。
+
+![素笺主题](docs/sujian.png)
+
+用 TypeScript 和 Electron 写成。这是一个独立项目，编辑方式受 Typora 启发，与 Typora 及其开发者无关，也不含它的代码或素材。
+
+## 能做什么
+
+- **所见即所得**：标题、列表、任务、表格、代码块、公式（KaTeX）、图表（Mermaid、flowchart.js）、脚注、提示块、目录、YAML 头。`Ctrl+/` 切换源码模式。
+- **不改动没碰过的内容**：保存时，没有编辑过的段落按原文逐字写回，不会重排整个文件。
+- **文件**：文件夹树、大纲、文件夹内搜索、自动保存、异常退出后恢复草稿。能识别 GBK 等编码，并保留原来的编码和换行符。
+- **图片**：粘贴、拖放，复制到指定文件夹，或交给上传命令。
+- **导出**：PDF、HTML、PNG。安装 [Pandoc](https://pandoc.org) 后还有 Word、EPUB、LaTeX 等格式。
+- **专注**：专注模式、打字机模式、字数统计、中英文界面。
+
+## 主题
+
+自带 13 个主题。点右下角的墨滴，或打开“主题”菜单切换。默认是上图的素笺，下面是另外 12 个。
+
+![另外 12 个主题](docs/themes.jpg)
+
+| 浅色 | 深色 |
+| --- | --- |
+| 素笺、文档、书页、极简、信笺、薛涛笺、竹青、报纸、图纸 | 夜间、灯下、磁青、碑拓 |
+
+想自己做主题，在“偏好设置 → 外观”打开主题文件夹，放入 `.css` 文件即可。
+
+## 运行
+
+需要 Windows 和 [Node.js](https://nodejs.org) 22.12 以上。
+
+```sh
+npm install
+npm run dev     # 开发运行
+npm run dist    # 生成安装包，在 release 文件夹里
+```
+
+下载 Electron 失败时，先设置镜像：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+```
+
+安装包没有代码签名，Windows 首次运行时可能会提示“未知发布者”。
+
+## 测试
+
+```sh
+npm run typecheck
+npm test            # 单元测试，含随机文档的往返测试
+npm run test:e2e    # 启动真实窗口的端到端测试
+```
+
+代码结构见 [CLAUDE.md](CLAUDE.md)。

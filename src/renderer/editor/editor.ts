@@ -1,0 +1,409 @@
+/** The editor: owns the ProseMirror view, the source-mode view, and the document's text identity. */
+import { history as cmHistory, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands'
+import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+import { search as cmSearch } from '@codemirror/search'
+import { Compartment, EditorState as CMState } from '@codemirror/state'
+import { EditorView as CM, keymap as cmKeymap } from '@codemirror/view'
+import { dropCursor } from 'prosemirror-dropcursor'
+import { gapCursor } from 'prosemirror-gapcursor'
+import { history } from 'prosemirror-history'
+import type { Node as PMNode } from 'prosemirror-model'
+import { search } from 'prosemirror-search'
+import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin } from 'prosemirror-state'
+import { tableEditing } from 'prosemirror-tables'
+import { EditorView } from 'prosemirror-view'
+import type { Settings } from '../../shared/types'
+import { clipboard } from './clipboard'
+import { cmHighlighter } from './highlight'
+import { collectHeadings, renderDoc, type Heading, type HtmlOptions } from './html'
+import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
+import { focusMarks, inlineOptions, livePreview, type LiveContext } from './live'
+import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
+import { parseMarkdown } from './parse'
+import { resolveSrc, type PathContext } from './paths'
+import { isSourceBlock, n } from './schema'
+import { serializeMarkdown, type SerializeOptions } from './serialize'
+import { emptyOrigin, type Origin } from './origin'
+import { tableTools } from './table-ui'
+
+export interface EditorHost {
+  settings(): Settings
+  docPath(): string | null
+  dark(): boolean
+  /** Document or selection changed. `doc` is false for selection-only changes. */
+  onChange(doc: boolean): void
+  onHeadings(h: Heading[]): void
+  openLink(href: string): void
+  pasteImages(files: File[], pos?: number): void
+  dropFiles(files: File[], pos: number): boolean
+  dropText(e: DragEvent, pos: number): boolean
+  tableMenu(): void
+  /** Extra plugins that need key events before the editor's own keymaps. */
+  plugins(): Plugin[]
+}
+
+export class Editor implements LiveContext {
+  view: EditorView
+  source: CM | null = null
+  headings: Heading[] = []
+  private origin: Origin = emptyOrigin()
+  private savedDoc: PMNode
+  private savedText = ''
+  private headingKey = ''
+  private sourceOptions = new Compartment()
+  typewriter = false
+
+  constructor(private content: HTMLElement, private sourceHost: HTMLElement, private host: EditorHost) {
+    const mount = document.createElement('div')
+    content.append(mount)
+    const { doc, origin } = parseMarkdown('')
+    this.origin = origin
+    this.savedDoc = doc
+    const nodeCtx: NodeViewContext = {
+      settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings
+    }
+    const sourceView = (node: PMNode, view: EditorView, getPos: () => number | undefined, deco: any, inner: any) => new SourceBlockView(node, view, getPos, deco, inner, nodeCtx)
+    this.view = new EditorView({ mount }, {
+      state: this.freshState(doc),
+      attributes: { id: 'write', class: 'md-write', role: 'textbox', 'aria-multiline': 'true' },
+      nodeViews: {
+        fence: sourceView, math_block: sourceView, html_block: sourceView, front_matter: sourceView,
+        toc: () => new TocView(nodeCtx, (id) => this.jumpTo(id))
+      },
+      dispatchTransaction: (tr) => {
+        const before = this.view.state
+        const state = before.apply(tr)
+        this.view.updateState(state)
+        const changed = !state.doc.eq(before.doc)
+        if (changed) this.updateHeadings()
+        if (changed || !state.selection.eq(before.selection)) {
+          if (this.typewriter && !tr.getMeta('pointer')) this.centerCaret()
+          host.onChange(changed)
+        }
+      },
+      handleScrollToSelection: () => (this.typewriter ? (this.centerCaret(), true) : false),
+      scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
+      scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
+      handleDrop: (view, e, _slice, moved) => {
+        if (moved) return false
+        const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? view.state.selection.from
+        const files = [...(e.dataTransfer?.files ?? [])]
+        return files.length ? host.dropFiles(files, pos) : host.dropText(e, pos)
+      }
+    })
+    content.addEventListener('mousedown', (e) => {
+      // Clicking the empty area under the text continues the document.
+      if (e.target !== content && e.target !== this.view.dom) return
+      const last = this.view.dom.lastElementChild?.getBoundingClientRect()
+      if (!last || e.clientY <= last.bottom || e.button !== 0) return
+      e.preventDefault()
+      const { state } = this.view
+      const tail = state.doc.lastChild!
+      if (tail.type === n.paragraph || tail.type === n.heading) this.view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)))
+      else appendParagraph(state, this.view.dispatch)
+      this.view.focus()
+    })
+  }
+
+  // LiveContext
+  inline() {
+    const s = this.host.settings()
+    return { math: s.inlineMath, sub: s.subscript, sup: s.superscript, highlight: s.highlight }
+  }
+  src(src: string): string { return resolveSrc(src, this.paths()) }
+
+  inlineOptions() { return inlineOptions(this.view.state, this) }
+
+  paths(): PathContext { return { docPath: this.host.docPath(), rootUrl: this.frontMatter('typora-root-url') } }
+
+  /** Reads one top-level scalar from the YAML front matter. */
+  frontMatter(key: string): string | null {
+    const first = this.view?.state.doc.firstChild
+    if (first?.type !== n.front_matter) return null
+    const m = new RegExp(`^${key}:[ \\t]*(.+?)[ \\t]*$`, 'm').exec(first.textContent)
+    return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : null
+  }
+
+  private freshState(doc: PMNode): EditorState {
+    const settings = () => this.host.settings()
+    return EditorState.create({
+      doc,
+      selection: Selection.atStart(doc),
+      plugins: [
+        ...this.host.plugins(),
+        livePreview(this),
+        focusMarks(),
+        markdownInputRules(),
+        autoPair(settings),
+        clickHandling((href) => this.host.openLink(href)),
+        clipboard({
+          settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
+          toHtml: (d) => renderDoc(d, this.htmlOptions(false)),
+          pasteImages: (files) => this.host.pasteImages(files)
+        }),
+        ...editorKeymaps(this, settings),
+        history({ newGroupDelay: 400 }),
+        search(),
+        dropCursor({ class: 'md-dropcursor', width: 2, color: false }),
+        gapCursor(),
+        tableEditing(),
+        tableTools(this.content, () => this.host.tableMenu())
+      ]
+    })
+  }
+
+  serializeOptions(): SerializeOptions {
+    const s = this.host.settings()
+    return { headingStyle: s.headingStyle, bulletMarker: s.bulletMarker, orderedDelimiter: s.orderedDelimiter }
+  }
+
+  htmlOptions(standalone: boolean, src: (s: string) => string = (s) => s, dark = this.host.dark()): HtmlOptions {
+    return { inline: this.inlineOptions(), diagrams: this.host.settings().diagrams, dark, src, standalone }
+  }
+
+  /** Replaces the document and forgets history. */
+  load(text: string, caret = 0): void {
+    this.leaveSource()
+    const { doc, origin } = parseMarkdown(text)
+    this.origin = origin
+    this.savedDoc = doc
+    this.savedText = text.replace(/\r\n?/g, '\n')
+    const state = this.freshState(doc)
+    this.view.updateState(state)
+    if (caret) this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(caret, doc.content.size)))))
+    this.updateHeadings()
+    this.content.scrollTop = 0
+    this.host.onChange(true)
+  }
+
+  /** Applies new text as one undoable edit, touching only the blocks that differ. */
+  replaceText(text: string): void {
+    if (this.source) {
+      this.source.dispatch({ changes: { from: 0, to: this.source.state.doc.length, insert: text } })
+      return
+    }
+    const { doc, origin } = parseMarkdown(text)
+    const old = this.view.state.doc
+    let a = 0
+    while (a < old.childCount && a < doc.childCount && old.child(a).eq(doc.child(a))) a++
+    let b = 0
+    while (b < old.childCount - a && b < doc.childCount - a && old.child(old.childCount - 1 - b).eq(doc.child(doc.childCount - 1 - b))) b++
+    if (a < old.childCount || a < doc.childCount) {
+      const offset = (d: PMNode, i: number) => { let p = 0; for (let k = 0; k < i; k++) p += d.child(k).nodeSize; return p }
+      const tr = this.view.state.tr.replaceWith(offset(old, a), offset(old, old.childCount - b), doc.children.slice(a, doc.childCount - b))
+      this.view.dispatch(tr)
+    }
+    // Same content, but the kept nodes are the old objects: line the origin up with them by index.
+    const now = this.view.state.doc
+    if (now.childCount === origin.blocks.length) origin.blocks.forEach((o, i) => { o.node = now.child(i) })
+    this.origin = origin
+  }
+
+  /** Rebuilds the document after a setting changed how Markdown is read. */
+  reparse(): void {
+    if (this.source) return
+    const clean = !this.dirty
+    this.replaceText(this.getText())
+    if (clean) this.markSaved(this.savedText)
+  }
+
+  getText(): string {
+    if (this.source) return this.source.state.doc.toString()
+    return serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions()).text
+  }
+
+  markSaved(text = this.getText()): void {
+    if (!this.source) this.origin = serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions()).origin
+    this.savedDoc = this.view.state.doc
+    this.savedText = text
+  }
+
+  get dirty(): boolean {
+    return this.source ? this.source.state.doc.toString() !== this.savedText : !this.view.state.doc.eq(this.savedDoc)
+  }
+  /** Marks recovered text as not matching the file on disk. */
+  markUnsaved(): void { this.savedDoc = parseMarkdown('\u0000').doc; this.savedText = '\u0000' }
+
+  private updateHeadings(): void {
+    const h = collectHeadings(this.view.state.doc, this.inlineOptions())
+    const key = JSON.stringify(h.map((x) => [x.level, x.text]))
+    this.headings = h
+    if (key !== this.headingKey) { this.headingKey = key; refreshTocs() }
+    this.host.onHeadings(h)
+  }
+
+  /** Index of the heading the caret is under, or -1. */
+  currentHeading(): number {
+    const pos = this.view.state.selection.from
+    return this.headings.findLastIndex((h) => h.pos < pos)
+  }
+
+  jumpTo(id: string): boolean {
+    const want = decodeURIComponent(id).toLowerCase()
+    const h = this.headings.find((x) => x.id === want) ?? this.headings.find((x) => x.text.toLowerCase() === want)
+    if (h) this.jumpToPos(h.pos + 1)
+    return !!h
+  }
+  jumpToPos(pos: number): void {
+    const { state } = this.view
+    this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(pos, state.doc.content.size)))))
+    this.view.focus()
+    const top = this.view.coordsAtPos(this.view.state.selection.from).top - this.content.getBoundingClientRect().top
+    this.content.scrollTo({ top: this.content.scrollTop + top - 30 })
+  }
+  /** Moves to a zero-based source line, e.g. from a folder search result. */
+  jumpToLine(line: number): void {
+    if (this.source) {
+      const l = this.source.state.doc.line(Math.min(line + 1, this.source.state.doc.lines))
+      this.source.dispatch({ selection: { anchor: l.from }, effects: CM.scrollIntoView(l.from, { y: 'center' }) })
+      this.source.focus()
+      return
+    }
+    const { offset } = this.blockAtOffset(offsetOfLine(this.getText(), line))
+    this.jumpToPos(offset + 1)
+  }
+
+  centerCaret(): void {
+    requestAnimationFrame(() => {
+      const active = document.activeElement?.closest('.cm-editor') ? window.getSelection()?.getRangeAt(0).getBoundingClientRect() : null
+      const c = active?.height ? active : this.view.coordsAtPos(this.view.state.selection.head)
+      const box = this.content.getBoundingClientRect()
+      this.content.scrollBy({ top: (c.top + c.bottom) / 2 - box.top - box.height / 2 })
+    })
+  }
+
+  run(cmd: Command): boolean {
+    const ok = cmd(this.view.state, this.view.dispatch, this.view)
+    this.view.focus()
+    return ok
+  }
+
+  insertAt(text: string, pos?: number): void {
+    if (this.source) { this.source.dispatch(this.source.state.replaceSelection(text)); this.source.focus(); return }
+    const { state } = this.view
+    let tr = state.tr
+    let at = pos ?? state.selection.from
+    const $p = state.doc.resolve(at)
+    if (isSourceBlock($p.parent) || !$p.parent.isTextblock) {
+      at = $p.depth ? $p.after(1) : at
+      tr = tr.insert(at, n.paragraph.create())
+      at++
+    } else if (pos === undefined) tr = tr.deleteSelection()
+    tr.insertText(text, at)
+    this.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + text.length)).scrollIntoView())
+    this.view.focus()
+  }
+
+  selectedNode(): PMNode | null {
+    const s = this.view.state.selection
+    return s instanceof NodeSelection ? s.node : null
+  }
+
+  focus(): void { (this.source ?? this.view).focus() }
+
+  /** Re-reads settings, theme and paths everywhere they affect rendering. */
+  refresh(): void {
+    refreshLive(this.view)
+    refreshSourceBlocks()
+    this.updateHeadings()
+    this.view.dom.spellcheck = this.host.settings().spellcheck
+    this.source?.dispatch({ effects: this.sourceOptions.reconfigure(this.sourceExtensions()) })
+  }
+
+  // Source mode ---------------------------------------------------------------------------------
+
+  private sourceExtensions() {
+    const s = this.host.settings()
+    return [indentUnit.of(' '.repeat(s.indentSize)), CMState.tabSize.of(s.indentSize), CM.contentAttributes.of({ spellcheck: String(s.spellcheck) })]
+  }
+
+  /** Top-level block containing a text offset, with its document position and start offset. */
+  private blockAtOffset(target: number): { offset: number; start: number; node: PMNode } {
+    const { origin } = serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions())
+    let text = 0
+    let pos = 0
+    let last = { offset: 0, start: 0, node: this.view.state.doc.firstChild! }
+    for (const b of origin.blocks) {
+      const start = text + b.sep.length
+      if (start > target) break
+      last = { offset: pos, start, node: b.node }
+      text = start + b.src.length
+      pos += b.node.nodeSize
+    }
+    return last
+  }
+
+  toggleSource(): boolean {
+    if (this.source) this.leaveSource()
+    else this.enterSource()
+    this.focus()
+    this.host.onChange(false)
+    return !!this.source
+  }
+
+  private enterSource(): void {
+    const { state } = this.view
+    const { text, origin } = serializeMarkdown(state.doc, this.origin, this.serializeOptions())
+    this.origin = origin
+    const index = state.selection.$from.index(0)
+    let at = 0
+    for (let i = 0; i <= index && i < origin.blocks.length; i++) at += origin.blocks[i].sep.length + (i < index ? origin.blocks[i].src.length : 0)
+    const $f = state.selection.$from
+    if ($f.depth === 1 && $f.parent.type !== n.table) {
+      const src = origin.blocks[index]?.src ?? ''
+      const lead = src.indexOf($f.parent.textContent.split('\n')[0])
+      at += Math.max(0, lead) + $f.parentOffset
+    }
+    // Carry an unsaved state across: in source mode "dirty" is a text comparison.
+    if (!this.dirty) this.savedText = text
+    this.content.hidden = true
+    this.sourceHost.hidden = false
+    this.source = new CM({
+      parent: this.sourceHost,
+      state: CMState.create({
+        doc: text,
+        selection: { anchor: Math.min(at, text.length) },
+        extensions: [
+          cmKeymap.of([indentWithTab, ...historyKeymap, ...defaultKeymap.filter((k) => !/^(Mod|Alt)-/.test(k.key ?? '') || /Arrow|Home|End|Backspace|Delete|Mod-a/.test(k.key!))]),
+          cmHistory(), CM.lineWrapping, cmSearch({ top: true }),
+          cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
+          syntaxHighlighting(cmHighlighter),
+          this.sourceOptions.of(this.sourceExtensions()),
+          CM.updateListener.of((u) => { if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
+        ]
+      })
+    })
+    this.source.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
+  }
+
+  private leaveSource(): void {
+    const cm = this.source
+    if (!cm) return
+    const text = cm.state.doc.toString()
+    const head = cm.state.selection.main.head
+    const wasDirty = text !== this.savedText
+    this.source = null
+    cm.destroy()
+    this.sourceHost.hidden = true
+    this.content.hidden = false
+    this.replaceText(text)
+    if (!wasDirty) this.savedDoc = this.view.state.doc
+    // The text differs from the file although it reads as the same document, so no document counts as saved.
+    else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc
+    const { offset, start, node } = this.blockAtOffset(head)
+    const within = node.isTextblock ? Math.max(0, Math.min(node.content.size, head - start - (node.type === n.heading ? node.attrs.level + 1 : 0))) : 0
+    this.jumpToPos(offset + 1 + within)
+  }
+}
+
+function offsetOfLine(text: string, line: number): number {
+  let at = 0
+  for (let i = 0; i < line; i++) {
+    const next = text.indexOf('\n', at)
+    if (next < 0) break
+    at = next + 1
+  }
+  return at
+}

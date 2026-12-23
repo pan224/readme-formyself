@@ -1,0 +1,110 @@
+/** Renders math, diagrams and raw HTML. Everything here returns sanitized or library-generated markup. */
+import DOMPurify from 'dompurify'
+import katex from 'katex'
+import 'katex/contrib/mhchem'
+import { escapeHtml } from './entities'
+import { resolveSrc, type PathContext } from './paths'
+import { tr } from '../../shared/i18n'
+
+const mathCache = new Map<string, string>()
+
+export function renderMath(tex: string, display: boolean): string {
+  const key = (display ? 'D' : 'I') + tex
+  let html = mathCache.get(key)
+  if (html === undefined) {
+    try {
+      html = katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: 'ignore', trust: false, output: 'htmlAndMathml' })
+    } catch (e) {
+      html = `<span class="md-math-error">${escapeHtml(tex)}<br>${escapeHtml((e as Error).message.replace(/^KaTeX parse error: /, ''))}</span>`
+    }
+    if (mathCache.size > 2000) mathCache.clear()
+    mathCache.set(key, html)
+  }
+  return html
+}
+
+export const DIAGRAMS = new Set(['mermaid', 'flow', 'flowchart', 'sequence'])
+const diagramCache = new Map<string, string>()
+let serial = 0
+/** Mermaid keeps global state, so renders run one at a time. */
+let queue: Promise<unknown> = Promise.resolve()
+
+/** js-sequence-diagrams source -> Mermaid. */
+export function sequenceToMermaid(code: string): string {
+  const out = ['sequenceDiagram']
+  for (const raw of code.split('\n')) {
+    const line = raw.trim()
+    let m: RegExpExecArray | null
+    if (!line || line.startsWith('#')) continue
+    if ((m = /^title:\s*(.+)$/i.exec(line))) out.splice(0, 0, '---', `title: ${JSON.stringify(m[1])}`, '---')
+    else if ((m = /^participant\s+(.+)$/i.exec(line))) out.push(`participant ${m[1]}`)
+    else if ((m = /^note\s+(left of|right of|over)\s+([^:]+):\s*(.*)$/i.exec(line))) out.push(`Note ${m[1].toLowerCase()} ${m[2].trim()}: ${m[3].replace(/\\n/g, '<br/>')}`)
+    else if ((m = /^(.+?)\s*(--?>>?)\s*([^:]+):\s*(.*)$/.exec(line))) {
+      const arrow = { '->': '->>', '-->': '-->>', '->>': '-)', '-->>': '--)' }[m[2]]
+      out.push(`${m[1]}${arrow}${m[3].trim()}: ${m[4].replace(/\\n/g, '<br/>')}`)
+    } else out.push(line)
+  }
+  return out.join('\n')
+}
+
+export function renderDiagram(lang: string, code: string, dark: boolean): Promise<string> {
+  const key = `${lang}|${dark}|${code}`
+  const cached = diagramCache.get(key)
+  if (cached !== undefined) return Promise.resolve(cached)
+  const job = queue.then(async () => {
+    let svg: string
+    if (lang === 'flow' || lang === 'flowchart') {
+      const flowchart = (await import('flowchart.js')).default
+      const host = document.createElement('div')
+      host.style.cssText = 'position:absolute;left:-10000px;top:0'
+      document.body.append(host)
+      try {
+        const color = dark ? '#ccc' : '#333'
+        flowchart.parse(code).drawSVG(host, { 'line-width': 1.5, 'font-size': 14, 'line-color': color, 'element-color': color, 'font-color': color, fill: 'transparent', 'yes-text': 'yes', 'no-text': 'no', 'arrow-end': 'block' })
+        // Unlike Mermaid, flowchart.js passes links on unchecked.
+        svg = purify.sanitize(host.innerHTML, { USE_PROFILES: { svg: true, svgFilters: true } })
+      } finally { host.remove() }
+    } else {
+      const { default: mermaid } = await import('mermaid')
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: 'inherit', suppressErrorRendering: true })
+      svg = (await mermaid.render(`mermaid-${++serial}`, lang === 'sequence' ? sequenceToMermaid(code) : code)).svg
+    }
+    if (diagramCache.size > 300) diagramCache.clear()
+    diagramCache.set(key, svg)
+    return svg
+  })
+  queue = job.catch(() => {})
+  return job
+}
+
+const purify = DOMPurify()
+purify.addHook('afterSanitizeAttributes', (el) => {
+  if (el.tagName === 'IFRAME') {
+    el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation')
+    if (!/^https:/i.test(el.getAttribute('src') ?? '')) el.removeAttribute('src')
+  }
+})
+
+export function sanitizeHtml(html: string): string {
+  return purify.sanitize(html, { ADD_TAGS: ['iframe'], ADD_ATTR: ['allowfullscreen', 'frameborder', 'scrolling', 'target', 'align'], FORBID_TAGS: ['style', 'form'], ALLOW_UNKNOWN_PROTOCOLS: false })
+}
+
+/** Allows only presentational declarations in a user-written `style` attribute. */
+export function safeStyle(css: string): string {
+  const probe = document.createElement('span')
+  probe.style.cssText = css
+  for (const p of ['position', 'inset', 'top', 'left', 'right', 'bottom', 'z-index', 'pointer-events', 'background-image']) probe.style.removeProperty(p)
+  return probe.style.cssText
+}
+
+/** Sanitized HTML with local media rewritten to loadable URLs. */
+export function renderHtmlBlock(html: string, ctx: PathContext): DocumentFragment {
+  const t = document.createElement('template')
+  t.innerHTML = sanitizeHtml(html)
+  for (const el of t.content.querySelectorAll('img[src],video[src],audio[src],source[src]')) {
+    el.setAttribute('src', resolveSrc(el.getAttribute('src')!, ctx))
+  }
+  return t.content
+}
+
+export const mathPlaceholder = () => tr('<空公式块>', '<Empty Math Block>')

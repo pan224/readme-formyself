@@ -1,0 +1,11 @@
+/* @theme 文档 | Document
+   Clean sans-serif page in the manner of a rendered README. */
+:root { --primary-color: #2d6fb3; --active-file-border-color: #2d6fb3; --text-color: #2f3338; --control-text-color: #6b7178; }
+#write { max-width: 860px; font-family: "Segoe UI", "Helvetica Neue", Arial, var(--cjk-font); line-height: 1.7; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #1f2328; }
+#write h1 { font-size: 2.1em; padding-bottom: .3em; border-bottom: 1px solid #e3e6ea; }
+#write h2 { font-size: 1.6em; padding-bottom: .25em; border-bottom: 1px solid #e3e6ea; }
+#write h3 { font-size: 1.35em; } #write h4 { font-size: 1.15em; } #write h6 { color: #6b737c; }
+#write blockquote { border-left-width: 4px; }
+#write table tr:nth-child(2n + 1) td { background: #fafbfc; }
+#write a { text-decoration: none; } #write a:hover { text-decoration: underline; }

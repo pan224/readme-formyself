@@ -1,0 +1,17 @@
+/* @theme 竹青 | Bamboo
+   The low-contrast green many Chinese readers use to rest their eyes. Quotations hang from a jointed bamboo stem. */
+:root {
+  --bg-color: #dce9d5; --text-color: #21301f; --side-bar-bg-color: #cfdfc7; --control-text-color: #4d6146; --control-text-hover-color: #1c2b1a;
+  --active-file-bg-color: #b9d0ae; --active-file-text-color: #152413; --active-file-border-color: #2c6b3f; --item-hover-bg-color: rgba(30, 80, 40, .08); --window-border: 1px solid #bdd1b3;
+  --primary-color: #24653a; --select-text-bg-color: #aacfa9; --md-char-color: #75896d; --meta-content-color: #4d6146;
+  --code-bg-color: #d0e0c8; --code-border-color: #bcd0b2; --table-border-color: #a9c29e; --table-head-bg-color: #cfdfc7; --mark-bg-color: #f0e58f;
+  --syn-comment: #5b7052; --syn-string: #28682a; --syn-meta: #55694e; --syn-atom: #7d5200; --syn-type: #7d5200; --syn-builtin: #0a6286; --syn-property: #0a635e; --syn-link: #9b3f1c; --syn-tag: #a82c22;
+  --heading-font: Candara, "Segoe UI Semibold", var(--cjk-font);
+}
+#write { max-width: 800px; font-variant-numeric: lining-nums; font-family: Candara, "Segoe UI", var(--cjk-font); line-height: 1.9; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #17472a; font-weight: 700; }
+#write h1 { font-size: 2.05em; }
+#write blockquote { position: relative; padding-left: 1.5em; border: 0; color: #36492f; }
+#write blockquote:not(.md-alert)::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 2px; background: repeating-linear-gradient(to bottom, #5b9566 0 26px, #2f6b40 26px 28px, transparent 28px 30px); }
+#write blockquote.md-alert { padding-left: 16px; border-left: 4px solid var(--alert-color); color: inherit; }
+#write .md-alert-tip { --alert-color: #14612c; } #write .md-alert-warning { --alert-color: #7a4f00; }

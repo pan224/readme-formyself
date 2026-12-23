@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron } from 'playwright-core'
+
+export const root = resolve(import.meta.dirname, '../..')
+export const output = join(import.meta.dirname, 'output')
+mkdirSync(output, { recursive: true })
+/** Set MOJIAN_EXE to test a packaged build instead of `out/`. */
+const packaged = process.env.MOJIAN_EXE
+
+/** Starts the built app with a throwaway profile and working folder, or with those of an earlier start (`reuse`). */
+export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse } = {}) {
+  const dir = reuse?.dir ?? mkdtempSync(join(tmpdir(), 'mojian-e2e-'))
+  const work = join(dir, 'work')
+  const profile = join(dir, 'profile')
+  mkdirSync(work, { recursive: true })
+  mkdirSync(join(profile, 'drafts'), { recursive: true })
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(join(work, name, '..'), { recursive: true })
+    writeFileSync(join(work, name), body)
+  }
+  for (const [name, body] of Object.entries(drafts)) writeFileSync(join(profile, 'drafts', name), JSON.stringify(body))
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', ...settings }))
+  const app = await _electron.launch({
+    // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.
+    args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(packaged ? [] : [root]), ...(open ? [join(work, open)] : [])],
+    executablePath: packaged ?? join(root, 'node_modules/electron/dist/electron.exe'),
+    env: { ...process.env, MOJIAN_USER_DATA: profile, MOJIAN_E2E: '1', ...env }
+  })
+  const child = app.process()
+  const errors = []
+  const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
+  app.on('window', watch)
+  await app.evaluate(({ app: a, dialog }) => {
+    a.on('render-process-gone', (_e, _w, d) => console.error('renderer gone: ' + JSON.stringify(d)))
+    // A dialog no step prepared for is cancelled and reported; a real one would wait for a person.
+    const cancel = (o) => { console.error('unexpected dialog: ' + (o?.message ?? o?.title ?? '')); return o }
+    dialog.showMessageBox = async (_w, o) => ({ response: cancel(o ?? _w).cancelId ?? 0, checkboxChecked: false })
+    dialog.showSaveDialog = async (_w, o) => { cancel(o); return { canceled: true, filePath: '' } }
+    dialog.showOpenDialog = async (_w, o) => { cancel(o); return { canceled: true, filePaths: [] } }
+    dialog.showErrorBox = (title, text) => { console.error('unexpected dialog: ' + title + ' ' + text) }
+  })
+  child.stderr.on('data', (d) => { if (/renderer gone|unexpected dialog|FATAL|Check failed/.test(d)) console.log('        ' + String(d).trim().slice(0, 600)) })
+  const page = await app.firstWindow()
+  watch(page)
+  await page.waitForFunction(() => window.__app)
+  await page.waitForTimeout(150)
+
+  const t = {
+    app, page, dir, work, profile, errors,
+    text: () => page.evaluate(() => window.__app.editor.getText()),
+    cmd: (id, arg) => page.evaluate(([i, a]) => { window.__app.run(i, a) }, [id, arg]),
+    load: async (md) => { await page.evaluate((m) => { window.__app.editor.load(m); window.__app.editor.focus() }, md); await page.waitForTimeout(30) },
+    type: (s) => page.keyboard.type(s),
+    press: async (...keys) => { for (const k of keys) await page.keyboard.press(k) },
+    /** Puts the caret at the first occurrence of `needle`, plus an offset into it. */
+    caret: (needle, offset = 0) => page.evaluate(([s, o]) => {
+      const { view } = window.__app.editor
+      let at = -1
+      view.state.doc.descendants((n, p) => { if (at < 0 && n.isTextblock) { const i = n.textContent.indexOf(s); if (i >= 0) at = p + 1 + i + o } })
+      if (at < 0) throw new Error('caret target not found: ' + s)
+      const T = view.state.selection.constructor
+      window.__app.editor.view.focus()
+      const Sel = Object.getPrototypeOf(T)
+      view.dispatch(view.state.tr.setSelection(Sel.near ? Sel.near(view.state.doc.resolve(at)) : T.near(view.state.doc.resolve(at))))
+      view.focus()
+    }, [needle, offset]),
+    shot: (name) => page.screenshot({ path: join(output, name + '.png') }),
+    /** Answers the next native message boxes with these button indexes. */
+    answer: (...responses) => app.evaluate(({ dialog }, r) => { dialog.showMessageBox = async () => ({ response: r.length > 1 ? r.shift() : r[0], checkboxChecked: false }) }, responses),
+    saveTo: (path) => app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }) }, path),
+    close: async () => {
+      // Skip the unsaved-changes prompt: end the process this harness started.
+      const gone = new Promise((r) => child.once('exit', r))
+      app.evaluate(({ app: a }) => a.exit(0)).catch(() => {})
+      await Promise.race([gone, new Promise((r) => setTimeout(r, 2000))])
+      child.kill()
+      // Windows may still hold a file of the ended process; what is left lies in the temp folder.
+      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* see above */ }
+    }
+  }
+  return t
+}
+
+/** Runs named steps in one app instance; each reports separately. */
+export async function suite(name, options, steps) {
+  const t = await start(options)
+  let failed = 0
+  for (const [label, fn] of Object.entries(steps)) {
+    try {
+      await fn(t)
+      assert.deepEqual(t.errors.splice(0), [], 'renderer errors')
+      console.log(`  ok    ${name} › ${label}`)
+    } catch (e) {
+      failed++
+      t.errors.length = 0
+      await t.shot(`FAIL-${name}-${label.replace(/\W+/g, '_')}`).catch(() => {})
+      console.log(`  FAIL  ${name} › ${label}\n        ${String(e.message ?? e).split('\n').slice(0, 40).join('\n        ')}`)
+    }
+  }
+  await t.close()
+  process.exitCode = failed ? 1 : 0
+}
+export { assert }

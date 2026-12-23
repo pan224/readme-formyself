@@ -1,0 +1,191 @@
+/** Copy, cut and paste. Plain text is Markdown, HTML is rendered output, and a private type keeps structure. */
+import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
+import { Plugin, type EditorState } from 'prosemirror-state'
+import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables'
+import type { EditorView } from 'prosemirror-view'
+import TurndownService from 'turndown'
+import { gfm } from '@joplin/turndown-plugin-gfm'
+import { inlineText, parseInline, type InlineOptions } from './inline'
+import { parseMarkdown } from './parse'
+import { Serializer, type SerializeOptions } from './serialize'
+import { hasInline, n, schema } from './schema'
+import { changeCells, selectLine } from './commands'
+import type { Settings } from '../../shared/types'
+
+const MIME = 'application/x-mojian-slice'
+
+export interface ClipboardContext {
+  settings(): Settings
+  inline(): InlineOptions
+  serialize(): SerializeOptions
+  toHtml(doc: PMNode): string
+  pasteImages(files: File[], pos?: number): void
+}
+
+let turndown: TurndownService | null = null
+export function htmlToMarkdown(html: string): string {
+  if (!turndown) {
+    turndown = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced', emDelimiter: '*', hr: '---', br: '' })
+    turndown.use(gfm)
+    turndown.remove(['style', 'script', 'title', 'meta', 'noscript'])
+    for (const tag of ['sup', 'sub', 'kbd'] as const) turndown.addRule(tag, { filter: [tag], replacement: (c) => (c ? `<${tag}>${c}</${tag}>` : '') })
+    // Google Docs wraps all it copies in a <b> that is not bold.
+    turndown.addRule('not-bold', { filter: (el) => /^(?:B|STRONG)$/.test(el.nodeName) && /^(?:normal|[1-4]00)$/.test((el as HTMLElement).style.fontWeight), replacement: (c) => c })
+    turndown.addRule('underline', { filter: ['u'], replacement: (c) => (c ? `<u>${c}</u>` : '') })
+    turndown.addRule('mark', { filter: ['mark'], replacement: (c) => (c ? `==${c}==` : '') })
+    // KaTeX and Wikipedia-style math carry their TeX source in an annotation.
+    turndown.addRule('math', {
+      filter: (el) => el.classList?.contains('katex') || el.nodeName === 'MATH',
+      replacement: (_c, el) => {
+        const tex = (el as HTMLElement).querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
+        return tex ? `$${tex}$` : (el.textContent ?? '')
+      }
+    })
+    turndown.addRule('pre', {
+      filter: (el) => el.nodeName === 'PRE',
+      replacement: (_c, el) => {
+        const code = (el as HTMLElement).querySelector('code')
+        const lang = /(?:language|lang|highlight-source)-([\w+#-]+)/.exec(`${el.className} ${code?.className ?? ''} ${(el.parentNode as HTMLElement)?.className ?? ''}`)?.[1] ?? (el as HTMLElement).getAttribute('lang') ?? ''
+        const text = preText(el as HTMLElement).replace(/\n$/, '')
+        const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)))
+        return `\n\n${fence}${lang}\n${text}\n${fence}\n\n`
+      }
+    })
+  }
+  return turndown.turndown(html).replace(/\u00a0/g, ' ')
+}
+
+/** Text of a <pre>, where lines may be separated by <br> or be elements of their own. */
+function preText(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement
+  for (const x of copy.querySelectorAll('br')) x.replaceWith('\n')
+  for (const x of copy.querySelectorAll('div, p, li, tr')) if (!/\n$/.test(x.textContent ?? '') && !/^\n/.test(x.nextSibling?.textContent ?? '')) x.append('\n')
+  return copy.textContent ?? ''
+}
+
+/** The selection as a standalone document, or null when it lies within one textblock. */
+function selectionDoc(state: EditorState): PMNode | null {
+  const { selection } = state
+  if (selection instanceof CellSelection) {
+    const content = selection.content().content
+    return content.firstChild?.type === n.table ? schema.node('doc', null, content) : schema.node('doc', null, n.table.create(null, content))
+  }
+  if (selection.$from.sameParent(selection.$to) && selection.$from.parent.isTextblock) return null
+  const { content } = selection.content()
+  const kids = content.content.map((c) => (c.isBlock ? c : n.paragraph.create(null, c)))
+  try {
+    const doc = schema.node('doc', null, kids)
+    doc.check()
+    return doc
+  } catch { return null }
+}
+
+export function selectionMarkdown(state: EditorState, opts: SerializeOptions): string {
+  const doc = selectionDoc(state)
+  return doc ? new Serializer(opts).blocks(doc) : state.doc.textBetween(state.selection.from, state.selection.to, '\n\n')
+}
+
+/** Text between two positions with Markdown markers removed, one line per textblock. */
+export function plainText(doc: PMNode, from: number, to: number, opts: InlineOptions): string {
+  const out: string[] = []
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true
+    const text = node.textContent.slice(Math.max(0, from - pos - 1), Math.min(node.content.size, to - pos - 1))
+    out.push(hasInline(node) ? inlineText(text, parseInline(text, opts)) : text)
+    return false
+  })
+  return out.join('\n')
+}
+export const selectionPlain = (state: EditorState, opts: InlineOptions): string => plainText(state.doc, state.selection.from, state.selection.to, opts)
+
+/** Puts copied cells into the table the caret or cell selection is in. False when either is missing. */
+function pasteCells(view: EditorView, slice: Slice): boolean {
+  return isInTable(view.state) && changeCells(view, () => handlePaste(view, null as unknown as ClipboardEvent, slice))
+}
+
+/** What the private clipboard type holds. */
+interface Own { slice: unknown; markdown: string }
+
+export function pasteMarkdown(view: EditorView, markdown: string): void {
+  const text = markdown.replace(/\r\n?/g, '\n')
+  const { state } = view
+  const { $from } = state.selection
+  const inCell = $from.parent.type === n.cell_text
+  if (inCell) {
+    const { doc } = parseMarkdown(text.trim())
+    if (doc.childCount === 1 && doc.child(0).type === n.table && pasteCells(view, new Slice(Fragment.from(doc.child(0)), 0, 0))) return
+  }
+  if (inCell || $from.parent.type === n.heading) {
+    view.dispatch(state.tr.insertText(text.trim().replace(/\n+/g, inCell ? '<br/>' : ' ')).scrollIntoView())
+    return
+  }
+  const { doc } = parseMarkdown(text.replace(/^\n+|\n+$/g, ''))
+  const first = doc.firstChild!
+  if (doc.childCount === 1 && first.type === n.paragraph) {
+    view.dispatch(state.tr.insertText(text.replace(/^\n+|\n+$/g, '')).scrollIntoView())
+    return
+  }
+  const kids = doc.children.map((c) => (c.type === n.front_matter ? n.fence.create({ lang: 'yaml' }, c.content) : c))
+  const open = (node: PMNode | undefined) => (node?.type === n.paragraph ? 1 : 0)
+  const empty = !$from.parent.content.size
+  view.dispatch(state.tr.replaceSelection(new Slice(schema.node('doc', null, kids).content, empty ? 0 : open(kids[0]), empty ? 0 : open(kids.at(-1)))).scrollIntoView())
+}
+
+export function clipboard(ctx: ClipboardContext): Plugin {
+  const copy = (view: EditorView, e: ClipboardEvent, cut: boolean): boolean => {
+    const data = e.clipboardData
+    if (!data || inSource(view, e)) return false
+    if (view.state.selection.empty) {
+      if (!ctx.settings().copyWholeLine) return false
+      selectLine(view.state, view.dispatch)
+      if (view.state.selection.empty) return false
+    }
+    e.preventDefault()
+    const { state } = view
+    const markdown = selectionMarkdown(state, ctx.serialize())
+    const doc = selectionDoc(state)
+    const html = doc ? ctx.toHtml(doc) : ctx.toHtml(schema.node('doc', null, n.paragraph.create(null, markdown ? schema.text(markdown) : null))).replace(/^<p>|<\/p>\s*$/g, '')
+    data.setData('text/plain', ctx.settings().copyMarkdownAsPlainText ? markdown : selectionPlain(state, ctx.inline()))
+    data.setData('text/html', html)
+    // Part of one block is copied as text, without the list item, quote or heading around it.
+    const slice = doc ? state.selection.content() : state.doc.slice(state.selection.from, state.selection.to)
+    data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown } satisfies Own))
+    if (cut) view.dispatch(state.tr.deleteSelection().scrollIntoView())
+    return true
+  }
+
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        copy: (view, e) => copy(view, e, false),
+        cut: (view, e) => copy(view, e, true),
+        paste(view, e) {
+          const data = e.clipboardData
+          if (!data || inSource(view, e)) return false
+          e.preventDefault()
+          const text = data.getData('text/plain')
+          const files = [...data.files].filter((f) => f.type.startsWith('image/'))
+          const html = data.getData('text/html')
+          // Office apps put a bitmap next to the text; only treat it as an image when there is no text.
+          if (files.length && !text.trim()) { ctx.pasteImages(files); return true }
+          const own = data.getData(MIME)
+          if (own) {
+            const { slice: json, markdown } = JSON.parse(own) as Own
+            const slice = Slice.fromJSON(schema, json)
+            if (pasteCells(view, slice)) return true
+            if (inTableCell(view)) pasteMarkdown(view, markdown)
+            else view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+            return true
+          }
+          // Editors such as VS Code offer HTML that is only syntax colouring; prefer their text.
+          const useHtml = html && !/data-vscode|vscode-|monaco|cm-line/i.test(html) && /<(?:h\d|p|ul|ol|table|pre|a|strong|b|em|i|img|blockquote|code)\b/i.test(html)
+          pasteMarkdown(view, useHtml ? htmlToMarkdown(html) || text : text)
+          return true
+        }
+      }
+    }
+  })
+}
+
+const inTableCell = (view: EditorView) => view.state.selection.$from.parent.type === n.cell_text
+const inSource = (view: EditorView, e: Event) => !!(e.target as HTMLElement).closest?.('.cm-editor') && view.dom.contains(e.target as Node)

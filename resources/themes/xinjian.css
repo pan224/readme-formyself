@@ -1,0 +1,19 @@
+/* @theme 信笺 | Ruled Letter
+   Red-ruled letter paper under blue-black ink. The rules belong to the text: one under every line, whatever the size. */
+:root {
+  --rule: #f0b9b1;
+  --bg-color: #fffefc; --text-color: #1c3160; --side-bar-bg-color: #f8f3f0; --control-text-color: #756b6c; --control-text-hover-color: #1c3160;
+  --active-file-bg-color: #f1e2de; --active-file-text-color: #1c3160; --active-file-border-color: #c03a2e; --window-border: 1px solid #ecdfda;
+  --primary-color: #bb382c; --select-text-bg-color: #cbd8f1; --md-char-color: #a08f96; --meta-content-color: #6a6f86;
+  --code-bg-color: #f5f5f8; --code-border-color: #e2e3ec; --table-border-color: #e9b4ac; --table-head-bg-color: #fdf3f0; --mark-bg-color: #ffe88f;
+  --heading-font: Constantia, var(--song);
+}
+#write { max-width: 720px; font-variant-numeric: lining-nums; padding-top: 52px; font-family: Constantia, FangSong, STFangsong, serif; font-size: 1.14em; line-height: 2.1; }
+#write p { background: linear-gradient(to bottom, transparent calc(1lh - 1px), var(--rule) 0) 0 0 / 100% 1lh; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #bb382c; font-weight: 700; }
+#write h1 { font-size: 1.9em; text-align: center; letter-spacing: .16em; padding-bottom: .4em; border-bottom: 4px double #c03a2e; margin-bottom: 1em; }
+#write h2 { font-size: 1.35em; } #write h3 { font-size: 1.15em; }
+#write em { font-synthesis-style: none; font-family: Constantia, var(--kai); }
+#write blockquote { border: 0; padding-left: 2em; color: inherit; }
+#write blockquote.md-alert { padding: 2px 16px; border-left: 4px solid var(--alert-color); }
+#write .md-alert p, #write td p, #write .md-toc p, #write .md-def-content p { background: none; }

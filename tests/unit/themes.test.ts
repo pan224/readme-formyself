@@ -1,0 +1,42 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const dir = 'resources/themes/'
+const vars = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
+const base = vars(readFileSync('src/renderer/styles/content.css', 'utf8'))
+
+const rgb = (hex: string) => (hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : hex.slice(1).match(/../g)!).map((h) => parseInt(h, 16) / 255)
+const luminance = (hex: string) => {
+  const [r, g, b] = rgb(hex).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+describe('built-in themes', () => {
+  for (const file of readdirSync(dir)) {
+    it(`${file} is named and readable`, () => {
+      const css = readFileSync(dir + file, 'utf8')
+      expect(css).toMatch(/^\/\* @theme .+ \| .+/)
+      const v = { ...base, ...vars(css) }
+      const at = (fg: string, bg: string, min: number) => {
+        const got = contrast(v[fg], v[bg])
+        expect(got, `${fg} ${v[fg]} on ${bg} ${v[bg]} = ${got.toFixed(2)}`).toBeGreaterThanOrEqual(min)
+      }
+      at('--text-color', '--bg-color', 7)
+      at('--text-color', '--code-bg-color', 7)
+      at('--text-color', '--mark-bg-color', 4.5)
+      at('--text-color', '--select-text-bg-color', 4.5)
+      at('--primary-color', '--bg-color', 4.5)
+      at('--on-primary-color', '--primary-color', 4.5)
+      at('--meta-content-color', '--bg-color', 4.5)
+      at('--control-text-color', '--side-bar-bg-color', 4.5)
+      at('--control-text-color', '--bg-color', 4.5)
+      at('--active-file-text-color', '--active-file-bg-color', 7)
+      at('--md-char-color', '--bg-color', 2.9)
+      for (const k of Object.keys(base).filter((x) => x.startsWith('--syn-'))) at(k, '--code-bg-color', k === '--syn-comment' ? 3.5 : 4)
+    })
+  }
+})

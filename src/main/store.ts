@@ -1,0 +1,84 @@
+import { app, nativeTheme } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Settings } from '../shared/types'
+import { defaultSettings, sanitizeSettings } from '../shared/settings'
+import { setLocale } from '../shared/i18n'
+import { defaultKeys } from '../shared/keys'
+
+export interface AppState {
+  recentFiles: string[]
+  recentFolders: string[]
+  closedFiles: string[]
+  lastFile: string | null
+  lastFolder: string | null
+  /** Other computers whose images may be loaded, because the user inserted one from there. */
+  trustedServers: string[]
+  bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
+}
+
+export const userDir = (...p: string[]) => join(app.getPath('userData'), ...p)
+
+function readJson(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+}
+
+export let settings: Settings = { ...defaultSettings }
+export let state: AppState = {
+  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, trustedServers: [], bounds: { width: 1000, height: 720 }
+}
+let keyOverrides: Record<string, string> = {}
+/** Shortcuts in effect. A key the user gave to one command is taken from the command that had it. */
+export function shortcuts(): Record<string, string> {
+  const taken = new Set(Object.values(keyOverrides).map((k) => String(k).toLowerCase()))
+  const kept = Object.entries(defaultKeys).filter(([id, k]) => !(id in keyOverrides) && !taken.has(k.toLowerCase()))
+  return { ...Object.fromEntries(kept), ...keyOverrides }
+}
+
+export const locale = (): 'zh' | 'en' =>
+  settings.language === 'auto' ? (app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en') : settings.language
+
+export function loadStore(): void {
+  mkdirSync(userDir('themes'), { recursive: true })
+  settings = sanitizeSettings(readJson(userDir('settings.json')))
+  const raw = readJson(userDir('state.json'))
+  if (raw && typeof raw === 'object') state = { ...state, ...raw }
+  const conf = readJson(userDir('conf.user.json')) as { keyBinding?: Record<string, string> } | null
+  if (conf?.keyBinding && typeof conf.keyBinding === 'object') keyOverrides = conf.keyBinding
+  setLocale(locale())
+}
+
+export function patchSettings(patch: Partial<Settings>): Settings {
+  settings = sanitizeSettings({ ...settings, ...patch })
+  setLocale(locale())
+  writeFileSync(userDir('settings.json'), JSON.stringify(settings, null, 2))
+  return settings
+}
+
+export function saveState(patch: Partial<AppState> = {}): void {
+  Object.assign(state, patch)
+  writeFileSync(userDir('state.json'), JSON.stringify(state, null, 2))
+}
+
+const bump = (list: string[], item: string, max = 20) => [item, ...list.filter((x) => x.toLowerCase() !== item.toLowerCase())].slice(0, max)
+
+export function rememberFile(path: string): void {
+  saveState({ recentFiles: bump(state.recentFiles, path), lastFile: path })
+  if (!process.env.MOJIAN_E2E) app.addRecentDocument(path)
+}
+export function rememberFolder(path: string): void {
+  saveState({ recentFolders: bump(state.recentFolders, path, 10), lastFolder: path })
+}
+export function rememberClosed(path: string): void {
+  saveState({ closedFiles: bump(state.closedFiles, path) })
+}
+
+export const isDark = () => nativeTheme.shouldUseDarkColors
+export const activeTheme = () => (settings.separateDarkTheme && isDark() ? settings.darkTheme : settings.theme)
+
+/** Creates conf.user.json with a commented-by-example body the first time it is opened. */
+export function ensureConfFile(): string {
+  const path = userDir('conf.user.json')
+  if (!existsSync(path)) writeFileSync(path, JSON.stringify({ keyBinding: { highlight: 'Ctrl+Shift+H' } }, null, 2))
+  return path
+}

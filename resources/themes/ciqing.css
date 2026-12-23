@@ -1,0 +1,22 @@
+/* @theme 磁青 | Indigo and Gold
+   Indigo-dyed sutra paper written in gold: headings and rules are the gold, body text stays pale and quiet. */
+:root {
+  color-scheme: dark;
+  --bg-color: #182a47; --text-color: #d5d4ca; --side-bar-bg-color: #13223b; --control-text-color: #97a5ba; --control-text-hover-color: #f1ead6;
+  --active-file-bg-color: #263f66; --active-file-text-color: #f1ead6; --active-file-border-color: #d9b868; --item-hover-bg-color: rgba(255, 255, 255, .06); --window-border: 1px solid #0f1c31;
+  --primary-color: #dcbc6e; --on-primary-color: #182a47; --select-text-bg-color: #3d5a8c; --md-char-color: #7489a8; --meta-content-color: #a3b0c4;
+  --code-bg-color: #13223b; --code-border-color: #2b4268; --table-border-color: #3c5479; --table-head-bg-color: #20365a; --mark-bg-color: #66551c;
+  --syn-keyword: #c9a7ee; --syn-atom: #e8b27c; --syn-def: #8fc0f7; --syn-builtin: #7fd0e2; --syn-type: #e6cd84; --syn-property: #86d1c6;
+  --syn-string: #a9d393; --syn-link: #ec9f7e; --syn-comment: #8497b3; --syn-meta: #a3b0c4; --syn-tag: #f29a9c; --syn-header: #dcbc6e;
+  --heading-font: Cambria, var(--song);
+}
+#write { max-width: 780px; padding-top: 48px; font-family: Cambria, var(--song); font-size: 1.05em; line-height: 1.95; caret-color: #dcbc6e; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #e6cb87; font-weight: 700; }
+#write h1 { font-size: 2em; text-align: center; padding: .45em 0; border: double #a88d4d; border-width: 3px 0; letter-spacing: .08em; margin-bottom: 1.1em; }
+#write h2 { font-size: 1.5em; } #write h3 { font-size: 1.22em; }
+#write em { font-synthesis-style: none; font-family: Cambria, var(--kai); color: #ece6d2; }
+#write strong { color: #f1ead6; }
+#write blockquote { border-left: 3px double #a88d4d; color: #b9c2d0; }
+#write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
+#write hr { height: 1px; background: #a88d4d; }
+#write .md-alert { --alert-color: #6aaef5; } #write .md-alert-tip { --alert-color: #63c47c; } #write .md-alert-important { --alert-color: #bb9bf7; } #write .md-alert-warning { --alert-color: #dfb04a; } #write .md-alert-caution { --alert-color: #f3837d; }

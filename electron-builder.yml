@@ -1,0 +1,26 @@
+appId: app.mojian.editor
+productName: Mojian
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: resources/themes
+    to: themes
+asar: true
+win:
+  icon: build/icon.png
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 墨笺 Mojian
+fileAssociations:
+  - ext: [md, markdown, mdown, mkd]
+    name: Markdown Document
+    role: Editor
+electronLanguages: [en-US, zh-CN]
+publish: null

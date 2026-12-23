@@ -1,0 +1,549 @@
+/** Editing commands. Each takes `(state, dispatch, view)` like any ProseMirror command. */
+import { lift, wrapIn } from 'prosemirror-commands'
+import { Fragment, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model'
+import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list'
+import { AllSelection, NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
+import {
+  addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, deleteTable, isInTable,
+  moveTableColumn, moveTableRow, selectedRect, TableMap
+} from 'prosemirror-tables'
+import { inlineText, nodesAt, type InlineNode, type InlineType } from './inline'
+import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
+import { treeAt, type LiveContext } from './live'
+import { Serializer } from './serialize'
+
+type Match = (x: InlineNode) => boolean
+
+export function ancestor($pos: ResolvedPos, test: (node: PMNode) => boolean): { node: PMNode; pos: number; depth: number } | null {
+  for (let d = $pos.depth; d > 0; d--) if (test($pos.node(d))) return { node: $pos.node(d), pos: $pos.before(d), depth: d }
+  return null
+}
+const isList = (node: PMNode) => node.type === n.bullet_list || node.type === n.ordered_list
+
+/** The selection's textblock with offsets relative to its text, when it can hold inline Markdown. */
+export function inlineContext(state: EditorState, ctx: LiveContext) {
+  const { $from, $to } = state.selection
+  if (!$from.sameParent($to) || !hasInline($from.parent)) return null
+  const start = $from.start()
+  return { node: $from.parent, text: $from.parent.textContent, start, from: $from.parentOffset, to: $to.parentOffset, tree: treeAt(state, $from.parent, ctx) }
+}
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+export function wordAt(text: string, pos: number): { from: number; to: number } | null {
+  for (const s of segmenter.segment(text)) {
+    const end = s.index + s.segment.length
+    if (s.isWordLike && s.index <= pos && pos <= end && !(pos === end && end < text.length && segmenter.segment(text).containing(end)?.isWordLike)) return { from: s.index, to: end }
+  }
+  return null
+}
+
+/** Wraps or unwraps inline markup, covering every textblock the selection touches. */
+export function toggleWrap(ctx: LiveContext, open: string, close: string, match: Match): Command {
+  return (state, dispatch) => {
+    const { selection } = state
+    const at = inlineContext(state, ctx)
+    if (at) {
+      const hit = nodesAt(at.tree, at.from, at.to).find(match)
+      const tr = state.tr
+      const { start, text } = at
+      if (hit) {
+        tr.delete(start + hit.closeStart, start + hit.to).delete(start + hit.from, start + hit.openEnd)
+      } else {
+        let { from, to } = at
+        const caret = from === to
+        const word = caret && wordAt(text, from)
+        if (word && word.from < from && from < word.to) ({ from, to } = word)
+        while (from < to && /\s/.test(text[from])) from++
+        while (to > from && /\s/.test(text[to - 1])) to--
+        tr.insertText(close, start + to).insertText(open, start + from)
+        const shift = start + open.length
+        tr.setSelection(caret ? TextSelection.create(tr.doc, shift + Math.max(from, Math.min(at.from, to))) : TextSelection.create(tr.doc, shift + from, shift + to))
+      }
+      dispatch?.(tr.scrollIntoView())
+      return true
+    }
+    const ranges: { from: number; to: number }[] = []
+    selection.ranges.forEach(({ $from, $to }) => state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (hasInline(node) && node.content.size) {
+        const from = Math.max($from.pos, pos + 1)
+        const to = Math.min($to.pos, pos + 1 + node.content.size)
+        if (to > from) ranges.push({ from, to })
+      }
+      return !node.isTextblock
+    }))
+    if (!ranges.length) return false
+    if (dispatch) {
+      const tr = state.tr
+      const wrapped = ranges.every((r) => { const s = state.doc.textBetween(r.from, r.to); return s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close) })
+      for (const r of ranges.reverse()) {
+        if (wrapped) tr.delete(r.to - close.length, r.to).delete(r.from, r.from + open.length)
+        else tr.insertText(close, r.to).insertText(open, r.from)
+      }
+      dispatch(tr)
+    }
+    return true
+  }
+}
+
+/** Removes inline markup in the selection, or the span around the caret. */
+export function clearFormat(ctx: LiveContext): Command {
+  return (state, dispatch) => {
+    const at = inlineContext(state, ctx)
+    if (!at) return false
+    let { from, to } = at
+    const outer = nodesAt(at.tree, from, to).at(-1)
+    if (outer) { from = outer.from; to = outer.to }
+    const inside = at.tree.filter((x) => x.from >= from && x.to <= to)
+    const plain = inlineText(at.text, inside, from, to, true)
+    if (plain === at.text.slice(from, to)) return false
+    const tr = state.tr.insertText(plain, at.start + from, at.start + to)
+    dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at.start + from, at.start + from + plain.length)))
+    return true
+  }
+}
+
+const currentBlock = (state: EditorState) => state.selection.$from.parent
+
+/** Like `setBlockType`, but leaves code, formulas and front matter alone: as a heading they would lose their lines. */
+const setTextType = (type: NodeType, attrs: Record<string, unknown> | null = null): Command => (state, dispatch) => {
+  const tr = state.tr
+  for (const { $from, $to } of state.selection.ranges) {
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (!node.isTextblock) return true
+      const $pos = state.doc.resolve(pos)
+      if (hasInline(node) && (node.type !== type || attrs && node.attrs.level !== attrs.level) && $pos.parent.canReplaceWith($pos.index(), $pos.index() + 1, type)) tr.setNodeMarkup(pos, type, attrs)
+      return false
+    })
+  }
+  if (!tr.docChanged) return false
+  dispatch?.(tr.scrollIntoView())
+  return true
+}
+
+export const setHeading = (level: number): Command => (state, dispatch, view) => {
+  const node = currentBlock(state)
+  return node.type === n.heading && node.attrs.level === level
+    ? setTextType(n.paragraph)(state, dispatch, view)
+    : setTextType(n.heading, { level })(state, dispatch, view)
+}
+/** `delta` -1 promotes (H2 -> H1), +1 demotes; a paragraph sits below H6. */
+export const shiftHeading = (delta: -1 | 1): Command => (state, dispatch, view) => {
+  const node = currentBlock(state)
+  const level = (node.type === n.heading ? node.attrs.level : node.type === n.paragraph ? 7 : NaN) + delta
+  if (!(level >= 1)) return false
+  return level > 6 ? node.type === n.heading && setTextType(n.paragraph)(state, dispatch, view) : setTextType(n.heading, { level })(state, dispatch, view)
+}
+/** Turns headings and source blocks back into paragraphs. */
+export const toParagraph: Command = (state, dispatch, view) => {
+  const node = currentBlock(state)
+  if (isSourceBlock(node) && node.type !== n.front_matter) {
+    const { $from } = state.selection
+    const paras = node.textContent.split('\n').map((l) => n.paragraph.create(null, textNodes(l)))
+    const tr = state.tr.replaceWith($from.before(), $from.after(), paras)
+    dispatch?.(tr.setSelection(TextSelection.near(tr.doc.resolve($from.before() + 1))))
+    return true
+  }
+  return setTextType(n.paragraph)(state, dispatch, view)
+}
+
+export const toggleQuote: Command = (state, dispatch, view) => {
+  const q = ancestor(state.selection.$from, (x) => x.type === n.blockquote)
+  return q ? lift(state, dispatch) : wrapIn(n.blockquote)(state, dispatch, view)
+}
+export const setAlert = (kind: string): Command => (state, dispatch, view) => {
+  const q = ancestor(state.selection.$from, (x) => x.type === n.blockquote)
+  if (!q) return wrapIn(n.blockquote, { alert: kind })(state, dispatch, view)
+  dispatch?.(state.tr.setNodeMarkup(q.pos, null, { alert: q.node.attrs.alert === kind ? null : kind }))
+  return true
+}
+
+export function toggleList(type: NodeType, task = false): Command {
+  return (state, dispatch, view) => {
+    const list = ancestor(state.selection.$from, isList)
+    if (!list) {
+      return wrapInList(type)(state, dispatch && ((tr: Transaction) => {
+        if (task) {
+          tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
+            if (node.type === n.list_item && node.attrs.checked === null) tr.setNodeMarkup(pos, null, { checked: false })
+          })
+        }
+        dispatch(tr)
+      }), view)
+    }
+    const isTask = list.node.child(0).attrs.checked !== null
+    if (list.node.type === type && isTask === task) return liftListItem(n.list_item)(state, dispatch)
+    if (dispatch) {
+      const tr = state.tr.setNodeMarkup(list.pos, type, { tight: list.node.attrs.tight })
+      list.node.forEach((item, offset) => {
+        const checked = task ? item.attrs.checked ?? false : null
+        if (item.attrs.checked !== checked) tr.setNodeMarkup(list.pos + 1 + offset, null, { checked })
+      })
+      dispatch(tr)
+    }
+    return true
+  }
+}
+
+export const setTask = (value: boolean | 'toggle'): Command => (state, dispatch) => {
+  const tr = state.tr
+  const seen = new Set<number>()
+  const li = ancestor(state.selection.$from, (x) => x.type === n.list_item)
+  if (li && li.node.attrs.checked !== null) seen.add(li.pos)
+  if (!state.selection.empty) state.doc.nodesBetween(state.selection.from, state.selection.to, (x, pos) => { if (x.type === n.list_item && x.attrs.checked !== null) seen.add(pos) })
+  if (!seen.size) return false
+  for (const pos of seen) tr.setNodeMarkup(pos, null, { checked: value === 'toggle' ? !state.doc.nodeAt(pos)!.attrs.checked : value })
+  dispatch?.(tr)
+  return true
+}
+
+export const indentList = (state: EditorState, dispatch?: (tr: Transaction) => void) => sinkListItem(n.list_item)(state, dispatch)
+export const outdentList = (state: EditorState, dispatch?: (tr: Transaction) => void) => liftListItem(n.list_item)(state, dispatch)
+
+/** Inserts a block at the caret: replaces an empty paragraph, otherwise goes after the current block. */
+export function insertBlock(node: PMNode, caret: 'inside' | 'after' = 'inside'): Command {
+  return (state, dispatch) => {
+    const { $from, $to } = state.selection
+    const cell = ancestor($from, (x) => x.type === n.table)
+    let from: number
+    let to: number
+    if (cell) from = to = cell.pos + cell.node.nodeSize
+    else if ($from.depth && $from.parent.type === n.paragraph && !$from.parent.content.size) { from = $from.before(); to = $from.after() }
+    else from = to = $to.depth ? $to.after() : $to.pos
+    if (!dispatch) return true
+    const tr = state.tr.replaceWith(from, to, node)
+    const end = from + node.nodeSize
+    if (caret === 'after') {
+      if (!tr.doc.resolve(end).nodeAfter) tr.insert(end, n.paragraph.create())
+      tr.setSelection(Selection.near(tr.doc.resolve(end + 1), 1))
+    } else tr.setSelection(Selection.near(tr.doc.resolve(from + 1), 1))
+    dispatch(tr.scrollIntoView())
+    return true
+  }
+}
+
+const serializer = new Serializer()
+/** Converts the selected paragraphs into one source block, or inserts an empty one. */
+export const insertSource = (type: NodeType, attrs: Record<string, unknown> | null = null): Command => (state, dispatch, view) => {
+  const { $from, $to, empty } = state.selection
+  if (isSourceBlock($from.parent)) return $from.parent.type === type ? toParagraph(state, dispatch, view) : false
+  if (empty || ancestor($from, (x) => x.type === n.table)) return insertBlock(type.create(attrs))(state, dispatch, view)
+  const range = $from.blockRange($to)
+  if (!range) return false
+  const lines: string[] = []
+  for (let i = range.startIndex; i < range.endIndex; i++) {
+    const child = range.parent.child(i)
+    lines.push(child.type === n.paragraph || isSourceBlock(child) ? child.textContent : serializer.block(child))
+  }
+  const tr = state.tr.replaceWith(range.start, range.end, type.create(attrs, textNodes(lines.join('\n'))))
+  dispatch?.(tr.setSelection(TextSelection.near(tr.doc.resolve(range.start + 1))).scrollIntoView())
+  return true
+}
+
+export function makeTable(rows: number, cols: number, header: string[] = []): PMNode {
+  const cell = (type: NodeType, text = '') => type.create(null, n.cell_text.create(null, textNodes(text)))
+  return n.table.create(null, Array.from({ length: rows }, (_, r) =>
+    n.table_row.create(null, Array.from({ length: cols }, (_c, c) => (r === 0 ? cell(n.table_header, header[c]) : cell(n.table_cell))))))
+}
+
+export const insertFrontMatter: Command = (state, dispatch) => {
+  const first = state.doc.firstChild!
+  const tr = state.tr
+  if (first.type !== n.front_matter) tr.insert(0, n.front_matter.create())
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, 1)).scrollIntoView())
+  return true
+}
+
+export const insertFootnote: Command = (state, dispatch) => {
+  const { $from } = state.selection
+  if (!hasInline($from.parent)) return false
+  const used = new Set<string>()
+  state.doc.descendants((x) => { if (x.type === n.footnote_def) used.add(x.attrs.label) })
+  let id = 1
+  while (used.has(String(id)) || state.doc.textContent.includes(`[^${id}]`)) id++
+  const tr = state.tr.insertText(`[^${id}]`, state.selection.to)
+  const end = tr.doc.content.size
+  tr.insert(end, n.footnote_def.create({ label: String(id) }, n.paragraph.create()))
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, end + 2)).scrollIntoView())
+  return true
+}
+
+export const insertParagraph = (side: -1 | 1): Command => (state, dispatch) => {
+  const { $from } = state.selection
+  if (!$from.depth) return false
+  const t = ancestor($from, (x) => x.type === n.table)
+  const pos = t ? (side < 0 ? t.pos : t.pos + t.node.nodeSize) : side < 0 ? $from.before() : $from.after()
+  if (side < 0 && $from.parent.type === n.front_matter) return false
+  const tr = state.tr.insert(pos, n.paragraph.create())
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView())
+  return true
+}
+
+/** Moves the current table row, list item, or block past its neighbour. */
+export const moveBlock = (dir: -1 | 1): Command => (state, dispatch, view) => {
+  if (isInTable(state)) {
+    const { top, map } = selectedRect(state)
+    const to = top + dir
+    return to >= 0 && to < map.height && fixHeader(moveTableRow({ from: top, to, select: false }))(state, dispatch, view)
+  }
+  const { $from, $to } = state.selection
+  // The blocks to move are children `first` to `last` of the node at depth `at`.
+  let at: number
+  let last: number
+  if (state.selection instanceof NodeSelection || !$from.sameParent($to)) {
+    at = $from.sharedDepth($to.pos)
+    last = state.selection instanceof NodeSelection ? $from.index(at) : $to.index(at)
+    // From the first line of a list item on, the whole item moves.
+    while (at && $from.node(at).type === n.list_item && $from.index(at) === 0) { at--; last = $from.index(at) }
+  } else {
+    if (!$from.depth) return false
+    const item = ancestor($from, (x) => x.type === n.list_item)
+    at = (item && $from.node(item.depth).child(0) === $from.node(Math.min(item.depth + 1, $from.depth)) ? item.depth : $from.depth) - 1
+    last = $from.index(at)
+  }
+  const parent = $from.node(at)
+  const first = $from.index(at)
+  const other = dir < 0 ? first - 1 : last + 1
+  if (other < 0 || other >= parent.childCount || parent.child(other).type === n.front_matter || parent.child(first).type === n.front_matter) return false
+  const nodes = parent.children.slice(first, last + 1)
+  const size = nodes.reduce((sum, x) => sum + x.nodeSize, 0)
+  const neighbour = parent.child(other)
+  const start = $from.posAtIndex(first, at)
+  const from = dir < 0 ? start - neighbour.nodeSize : start
+  const tr = state.tr.replaceWith(from, from + size + neighbour.nodeSize, Fragment.from(dir < 0 ? [...nodes, neighbour] : [neighbour, ...nodes]))
+  const shift = dir * neighbour.nodeSize
+  const { anchor, head } = state.selection
+  dispatch?.(tr.setSelection(state.selection instanceof NodeSelection ? NodeSelection.create(tr.doc, state.selection.from + shift) : TextSelection.create(tr.doc, anchor + shift, head + shift)).scrollIntoView())
+  return true
+}
+
+/** Markdown tables have exactly one header row, and one alignment per column (`aligns`); restore that after rows are added, moved or removed. */
+function normalizeHeader(tr: Transaction, tablePos: number, aligns: (string | null)[]): Transaction {
+  const table = tr.doc.nodeAt(tablePos)
+  if (table?.type !== n.table) return tr
+  table.forEach((row, rowOffset, r) => row.forEach((cell, cellOffset, c) => {
+    const want = r === 0 ? n.table_header : n.table_cell
+    const align = aligns[c] ?? null
+    if (cell.type !== want || cell.attrs.align !== align) tr.setNodeMarkup(tablePos + 2 + rowOffset + cellOffset, want, { ...cell.attrs, align })
+  }))
+  return tr
+}
+const fixHeader = (cmd: Command): Command => (state, dispatch, view) => {
+  const t = ancestor(state.selection.$from, (x) => x.type === n.table)
+  return cmd(state, dispatch && t ? (tr) => dispatch(normalizeHeader(tr, tr.mapping.map(t.pos, -1), columnAligns(t.node))) : dispatch, view)
+}
+const columnAligns = (table: PMNode): (string | null)[] => table.child(0).children.map((c) => c.attrs.align)
+/** Runs `change`, which puts cells from elsewhere into the table around the caret, and keeps that table's header and alignment. */
+export function changeCells(view: EditorView, change: () => boolean): boolean {
+  const before = ancestor(view.state.selection.$from, (x) => x.type === n.table)
+  if (!before || !change()) return false
+  const table = view.state.doc.nodeAt(before.pos)
+  if (table?.type !== n.table) return true
+  // Columns that were not there before keep the alignment they came with.
+  const tr = normalizeHeader(view.state.tr, before.pos, columnAligns(table).map((own, i) => (i < before.node.child(0).childCount ? columnAligns(before.node)[i] : own)))
+  if (tr.docChanged) view.dispatch(tr)
+  return true
+}
+
+export const table = {
+  rowAbove: fixHeader(addRowBefore),
+  rowBelow: fixHeader(addRowAfter),
+  colBefore: withColumnAlign(addColumnBefore),
+  colAfter: withColumnAlign(addColumnAfter),
+  deleteRow: fixHeader(((state, dispatch) => {
+    if (!isInTable(state)) return false
+    // Removing every row would leave an invalid table, so drop the table instead.
+    const { map, top, bottom } = selectedRect(state)
+    return bottom - top >= map.height || map.height === 1 ? deleteTable(state, dispatch) : deleteRow(state, dispatch)
+  }) as Command),
+  deleteCol: ((state, dispatch) => {
+    if (!isInTable(state)) return false
+    const { map, left, right } = selectedRect(state)
+    return right - left >= map.width ? deleteTable(state, dispatch) : deleteColumn(state, dispatch)
+  }) as Command,
+  delete: ((state, dispatch) => deleteTable(state, dispatch)) as Command,
+  moveCol: (dir: -1 | 1): Command => (state, dispatch, view) => {
+    if (!isInTable(state)) return false
+    const { left, map } = selectedRect(state)
+    return left + dir >= 0 && left + dir < map.width && moveTableColumn({ from: left, to: left + dir, select: false })(state, dispatch, view)
+  },
+  moveRow: (from: number, to: number, pos: number): Command => (state, dispatch, view) =>
+    fixHeader(moveTableRow({ from, to, pos }))(state, dispatch, view),
+  align: (value: 'left' | 'center' | 'right'): Command => (state, dispatch) => {
+    if (!isInTable(state)) return false
+    const { map, table: node, tableStart, left, right } = selectedRect(state)
+    const tr = state.tr
+    const current = node.nodeAt(map.map[left])!.attrs.align
+    for (let r = 0; r < map.height; r++) {
+      for (let c = left; c < right; c++) {
+        const pos = map.map[r * map.width + c]
+        tr.setNodeMarkup(tableStart + pos, null, { ...node.nodeAt(pos)!.attrs, align: current === value ? null : value })
+      }
+    }
+    dispatch?.(tr)
+    return true
+  },
+  /** Grows or shrinks to the given size, keeping existing cells. */
+  resize: (rows: number, cols: number): Command => (state, dispatch) => {
+    const t = ancestor(state.selection.$from, (x) => x.type === n.table)
+    if (!t) return false
+    const fresh = makeTable(rows, cols)
+    const kept = n.table.create(null, fresh.children.map((row, r) => n.table_row.create(null, row.children.map((cell, c) => {
+      const old = r < t.node.childCount && c < t.node.child(r).childCount ? t.node.child(r).child(c) : null
+      const align = c < t.node.child(0).childCount ? t.node.child(0).child(c).attrs.align : null
+      return old ?? cell.type.create({ ...cell.attrs, align }, cell.content)
+    }))))
+    const tr = state.tr.replaceWith(t.pos, t.pos + t.node.nodeSize, kept)
+    dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve(t.pos + 1), 1)))
+    return true
+  }
+}
+
+/** New columns must not inherit a neighbour's alignment half-way: keep whole columns consistent. */
+function withColumnAlign(cmd: Command): Command {
+  return (state, dispatch, view) => cmd(state, dispatch && ((tr) => {
+    const t = ancestor(tr.selection.$from, (x) => x.type === n.table)
+    if (t) {
+      const map = TableMap.get(t.node)
+      for (let c = 0; c < map.width; c++) {
+        const align = t.node.nodeAt(map.map[c])!.attrs.align
+        for (let r = 1; r < map.height; r++) {
+          const pos = map.map[r * map.width + c]
+          const cell = t.node.nodeAt(pos)!
+          if (cell.attrs.align !== align) tr.setNodeMarkup(t.pos + 1 + pos, null, { ...cell.attrs, align })
+        }
+      }
+    }
+    dispatch(tr)
+  }), view)
+}
+
+/** Enter in a table: next row, or leave the table from the last one. */
+export const tableEnter: Command = (state, dispatch) => {
+  if (!isInTable(state) || state.selection instanceof CellSelection) return false
+  const { map, table: node, tableStart, top, left } = selectedRect(state)
+  const tr = state.tr
+  if (top + 1 < map.height) {
+    tr.setSelection(Selection.near(tr.doc.resolve(tableStart + map.map[(top + 1) * map.width + left] + 1), 1))
+  } else {
+    const end = tableStart - 1 + node.nodeSize
+    if (tr.doc.resolve(end).nodeAfter?.type !== n.paragraph) tr.insert(end, n.paragraph.create())
+    tr.setSelection(TextSelection.create(tr.doc, end + 1))
+  }
+  dispatch?.(tr.scrollIntoView())
+  return true
+}
+
+const selectRange = (from: number, to: number): Command => (state, dispatch) => { dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, from, to))); return true }
+
+/** With a single textblock, a text selection lets typing `*` and friends wrap it. */
+export const selectAll: Command = (state, dispatch) => {
+  const only = state.doc.childCount === 1 && hasInline(state.doc.firstChild!)
+  dispatch?.(state.tr.setSelection(only ? TextSelection.create(state.doc, 1, 1 + state.doc.firstChild!.content.size) : new AllSelection(state.doc)))
+  return true
+}
+export const selectLine: Command = (state, dispatch, view) => {
+  const { $from, $to } = state.selection
+  if (isInTable(state)) {
+    const { map, tableStart, top } = selectedRect(state)
+    const a = state.doc.resolve(tableStart + map.map[top * map.width])
+    const b = state.doc.resolve(tableStart + map.map[top * map.width + map.width - 1])
+    dispatch?.(state.tr.setSelection(new CellSelection(a, b)))
+    return true
+  }
+  if (!$from.sameParent($to) || !$from.parent.isTextblock) return false
+  const text = $from.parent.textContent
+  const from = text.lastIndexOf('\n', $from.parentOffset - 1) + 1
+  const end = text.indexOf('\n', $to.parentOffset)
+  return selectRange($from.start() + from, $from.start() + (end < 0 ? text.length : end))(state, dispatch, view)
+}
+export const selectWord: Command = (state, dispatch, view) => {
+  const { $from } = state.selection
+  if (!$from.parent.isTextblock) return false
+  const w = wordAt($from.parent.textContent, $from.parentOffset)
+  return !!w && selectRange($from.start() + w.from, $from.start() + w.to)(state, dispatch, view)
+}
+export const selectScope = (ctx: LiveContext): Command => (state, dispatch, view) => {
+  const at = inlineContext(state, ctx)
+  const path = at ? nodesAt(at.tree, at.from, at.to) : []
+  // Repeating the command widens the selection one level at a time.
+  const next = path.find((x) => x.from < at!.from || x.to > at!.to)
+  if (next) {
+    const inner = next.openEnd < at!.from || next.closeStart > at!.to
+    return selectRange(at!.start + (inner ? next.openEnd : next.from), at!.start + (inner ? next.closeStart : next.to))(state, dispatch, view)
+  }
+  const { $from } = state.selection
+  return $from.parent.isTextblock && selectRange($from.start(), $from.end())(state, dispatch, view)
+}
+/** Runs a selecting command, then deletes what it selected. */
+export const deleteAfter = (select: Command): Command => (state, dispatch, view) => {
+  let picked: Transaction | null = null
+  if (!select(state, (tr) => { picked = tr }, view) || !picked) return false
+  dispatch?.((picked as Transaction).deleteSelection())
+  return true
+}
+export const deleteBlock: Command = (state, dispatch) => {
+  const { $from } = state.selection
+  if (!$from.depth) return false
+  const item = ancestor($from, (x) => x.type === n.list_item || x.type === n.table)
+  const depth = item && (item.node.type === n.table || item.node.childCount === 1) ? item.depth : $from.depth
+  const parent = $from.node(depth - 1)
+  const tr = state.tr
+  if (parent.childCount === 1 && depth > 1) tr.delete($from.before(depth - 1), $from.after(depth - 1))
+  else if (parent.childCount === 1) tr.replaceWith(0, state.doc.content.size, n.paragraph.create())
+  else tr.delete($from.before(depth), $from.after(depth))
+  if (!tr.doc.childCount) tr.insert(0, n.paragraph.create())
+  dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.mapping.map($from.before(depth)), tr.doc.content.size)))).scrollIntoView())
+  return true
+}
+
+const CLOSABLE = new Set<InlineType>(['strong', 'em', 'del', 'mark', 'sub', 'sup', 'code', 'html'])
+
+/** Enter inside `**bo|ld**` closes the span on this line and reopens it on the next. */
+export const splitInline = (ctx: LiveContext): Command => (state, dispatch) => {
+  const at = inlineContext(state, ctx)
+  if (!at || at.from !== at.to || at.node.type === n.cell_text || !dispatch) return false
+  let pos = at.from
+  const path = nodesAt(at.tree, pos).filter((x) => CLOSABLE.has(x.type) && x.from < pos && pos < x.to)
+  if (!path.length) return false
+  const outer = path.at(-1)!
+  if (path.some((x) => pos >= x.closeStart)) pos = outer.to
+  else if (path.some((x) => pos <= x.openEnd)) pos = outer.from
+  const tr = state.tr
+  if (pos > outer.from && pos < outer.to) {
+    const closers = path.map((x) => at.text.slice(x.closeStart, x.to)).join('')
+    const openers = [...path].reverse().map((x) => at.text.slice(x.from, x.openEnd)).join('')
+    tr.insertText(closers + openers, at.start + pos)
+    pos += closers.length
+    tr.split(at.start + pos)
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, at.start + pos + 2 + openers.length)).scrollIntoView())
+    return true
+  }
+  // At a span's edge: step outside the markers, then let the normal Enter handling run.
+  dispatch(tr.setSelection(TextSelection.create(tr.doc, at.start + pos)))
+  return false
+}
+
+/** Rewrites the image span at the caret (or at `pos`) through `fn`. */
+export function editImage(ctx: LiveContext, fn: (src: { href: string; alt: string; title: string; html: boolean; raw: string }) => string | null, pos?: number): Command {
+  return (state, dispatch) => {
+    const $p = pos === undefined ? state.selection.$from : state.doc.resolve(pos)
+    if (!hasInline($p.parent)) return false
+    const text = $p.parent.textContent
+    const hit = nodesAt(treeAt(state, $p.parent, ctx), $p.parentOffset).find((x) => x.type === 'image' || (x.type === 'htmltag' && x.value === 'img'))
+    if (!hit) return false
+    const raw = text.slice(hit.from, hit.to)
+    const attr = (k: string) => new RegExp(`\\b${k}\\s*=\\s*["']([^"']*)["']`, 'i').exec(raw)?.[1] ?? ''
+    const html = hit.type === 'htmltag'
+    const next = fn({ html, raw, href: html ? attr('src') : hit.href!, alt: html ? attr('alt') : text.slice(hit.openEnd, hit.closeStart), title: html ? attr('title') : hit.title! })
+    if (next === null || next === raw) return next !== null
+    if (dispatch) {
+      const from = $p.start() + hit.from
+      const tr = state.tr
+      if (next) tr.replaceWith(from, $p.start() + hit.to, schema.text(next))
+      else tr.delete(from, $p.start() + hit.to)
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, from + next.length)))
+    }
+    return true
+  }
+}

@@ -1,0 +1,24 @@
+/* @theme 碑拓 | Stone Rubbing
+   Ink rubbed over a carved stone: white strokes on black, clerical-script titles, and the grain of the rock. */
+:root {
+  color-scheme: dark;
+  --bg-color: #211f1e; --text-color: #d4d0c8; --side-bar-bg-color: #191817; --control-text-color: #a09b92; --control-text-hover-color: #f6f3ec;
+  --active-file-bg-color: #3a3734; --active-file-text-color: #f6f3ec; --active-file-border-color: #d4d0c8; --item-hover-bg-color: rgba(255, 255, 255, .06); --window-border: 1px solid #141312;
+  --primary-color: #e4dfd4; --on-primary-color: #211f1e; --select-text-bg-color: #57524c; --md-char-color: #858078; --meta-content-color: #a8a39a;
+  --code-bg-color: #191817; --code-border-color: #393633; --table-border-color: #4a4642; --table-head-bg-color: #2c2a28; --mark-bg-color: #5e5847;
+  --syn-keyword: #e6e1d6; --syn-atom: #c9b48c; --syn-def: #b9c4cc; --syn-builtin: #a9bcc0; --syn-type: #d1c29b; --syn-property: #b3c0ae;
+  --syn-string: #a8b894; --syn-link: #cda58a; --syn-comment: #858078; --syn-meta: #a8a39a; --syn-tag: #cf9a90; --syn-header: #f6f3ec;
+  --heading-font: Constantia, LiSu, STLiti, var(--kai);
+}
+#content, body.typora-export { background: local url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 -.17'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23n)' opacity='.3'/%3E%3C/svg%3E"); }
+body.typora-export { background-color: var(--bg-color); }
+#write { max-width: 760px; font-variant-numeric: lining-nums; padding-top: 48px; font-family: Constantia, var(--song); font-size: 1.05em; line-height: 1.95; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #f6f3ec; font-weight: 400; }
+#write h1 { font-size: 2.7em; text-align: center; letter-spacing: .1em; }
+#write h2 { font-size: 1.85em; } #write h3 { font-size: 1.45em; } #write h4 { font-size: 1.25em; }
+#write em { font-synthesis-style: none; font-family: Constantia, var(--kai); }
+#write strong { color: #f6f3ec; }
+#write a { text-decoration: underline; text-underline-offset: .25em; }
+#write blockquote { border-left: 1px solid #858078; color: #b8b3a9; }
+#write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
+#write .md-alert { --alert-color: #6aaef5; } #write .md-alert-tip { --alert-color: #63c47c; } #write .md-alert-important { --alert-color: #bb9bf7; } #write .md-alert-warning { --alert-color: #dfb04a; } #write .md-alert-caution { --alert-color: #f3837d; }

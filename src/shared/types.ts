@@ -1,0 +1,249 @@
+/** Types shared by the main process, the preload bridge and both renderer pages. */
+
+export type LineEnding = 'lf' | 'crlf'
+
+export interface Settings {
+  language: 'auto' | 'zh' | 'en'
+  // General
+  onLaunch: 'new' | 'lastFile' | 'lastFolder'
+  autoSave: boolean
+  // Appearance
+  theme: string
+  darkTheme: string
+  separateDarkTheme: boolean
+  /** `unified` draws the title bar and menus in the theme's colours; `classic` uses the ones of Windows. */
+  windowStyle: 'unified' | 'classic'
+  fontSize: number
+  zoom: number
+  showStatusBar: boolean
+  sidebarVisible: boolean
+  sidebarMode: 'files' | 'outline'
+  fileView: 'tree' | 'list'
+  fileSort: 'name' | 'natural' | 'modified' | 'created'
+  fileSortDesc: boolean
+  groupByFolder: boolean
+  collapsibleOutline: boolean
+  readingSpeed: number
+  // Editor
+  indentSize: 2 | 4 | 8
+  autoPairBrackets: boolean
+  autoPairMarkdown: boolean
+  spellcheck: boolean
+  spellLanguage: string
+  copyMarkdownAsPlainText: boolean
+  copyWholeLine: boolean
+  defaultLineEnding: LineEnding
+  typewriterAlwaysCenter: boolean
+  // Image
+  imageInsertAction: 'none' | 'copyToFolder' | 'copyToAssets' | 'copyToNamedAssets' | 'upload'
+  imageFolder: string
+  imageActionForLocal: boolean
+  imageActionForRemote: boolean
+  imagePreferRelative: boolean
+  imageDotSlash: boolean
+  imageEscapeUrl: boolean
+  imageUploadCommand: string
+  // Markdown
+  inlineMath: boolean
+  subscript: boolean
+  superscript: boolean
+  highlight: boolean
+  diagrams: boolean
+  alerts: boolean
+  emojiAutocomplete: boolean
+  headingStyle: 'atx' | 'setext'
+  bulletMarker: '-' | '*' | '+'
+  orderedDelimiter: '.' | ')'
+  codeLineNumbers: boolean
+  codeWrap: boolean
+  // Export
+  pandocPath: string
+  pdfPageSize: 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal'
+  pdfMargin: number
+  pdfHeaderFooter: boolean
+  exportTheme: string
+  imageExportWidth: number
+}
+
+export interface DocFile {
+  path: string
+  content: string
+  encoding: string
+  bom: boolean
+  lineEnding: LineEnding
+  mtime: number
+}
+
+export interface FileEntry {
+  name: string
+  path: string
+  isDir: boolean
+  mtime: number
+  ctime: number
+  children?: FileEntry[]
+}
+
+export interface FileSummary {
+  path: string
+  name: string
+  dir: string
+  mtime: number
+  ctime: number
+  excerpt: string
+}
+
+export interface SearchHit {
+  path: string
+  line: number
+  text: string
+  start: number
+  end: number
+}
+
+export interface SearchOptions {
+  query: string
+  caseSensitive: boolean
+  wholeWord: boolean
+  regexp: boolean
+}
+
+export interface ThemeInfo {
+  id: string
+  label: string
+  builtin: boolean
+  dark: boolean
+  /** The theme's CSS variables that colour the interface around the text, for swatches and the preferences window. */
+  vars: Record<string, string>
+  /** Colour of its main heading, when the theme sets one. */
+  heading: string | null
+}
+
+/** One entry of the application menu, for the menu bar drawn by the page. */
+export interface MenuNode {
+  label: string
+  /** Letter that opens it together with Alt. */
+  mnemonic: string
+  key: string
+  type: 'normal' | 'separator' | 'submenu' | 'checkbox' | 'radio'
+  enabled: boolean
+  checked: boolean
+  items: MenuNode[]
+}
+
+export interface Draft {
+  id: string
+  path: string | null
+  content: string
+  time: number
+}
+
+export interface InitialState {
+  settings: Settings
+  locale: 'zh' | 'en'
+  file: DocFile | null
+  folder: string | null
+  draft: Draft | null
+  theme: string
+  keys: Record<string, string>
+  /** The page draws the title bar and menu bar itself. */
+  ownTitleBar: boolean
+}
+
+export type ExportFormat =
+  | 'pdf' | 'html' | 'html-plain' | 'image'
+  | 'docx' | 'odt' | 'rtf' | 'epub' | 'latex' | 'mediawiki' | 'rst' | 'textile' | 'opml'
+
+export interface ExportRequest {
+  format: ExportFormat
+  title: string
+  html: string
+  markdown: string
+  sourcePath: string | null
+}
+
+export interface MenuState {
+  sourceMode: boolean
+  focusMode: boolean
+  typewriterMode: boolean
+  sidebarVisible: boolean
+  sidebarMode: Settings['sidebarMode']
+  fileView: Settings['fileView']
+  showStatusBar: boolean
+  lineEnding: LineEnding
+}
+
+export type SaveResult =
+  | { ok: true; file: DocFile }
+  | { ok: false; reason: 'cancelled' | 'conflict' | 'error'; message?: string }
+
+/** The API the preload script exposes as `window.mojian`. */
+export interface Bridge {
+  init(): Promise<InitialState>
+  onCommand(cb: (id: string, arg?: unknown) => void): void
+  onSettings(cb: (s: Settings, theme: string) => void): void
+  /** A file to show in this window, sent when another part of the app opens one here. */
+  onLoadFile(cb: (f: DocFile) => void): void
+  /** The open file changed on disk; null when it was deleted. */
+  onFileChanged(cb: (f: DocFile | null) => void): void
+  onFolderChanged(cb: () => void): void
+  setSettings(patch: Partial<Settings>): Promise<Settings>
+  /** Runs a command implemented by the main process (windows, dialogs, zoom...). */
+  mainCommand(id: string, arg?: unknown): void
+  setMenuState(s: MenuState): void
+  onFullscreen(cb: (on: boolean) => void): void
+  /** The current application menu, top level first. */
+  menu(): Promise<MenuNode[]>
+  /** Chooses an entry of the menu last returned by `menu()`, by its index on each level. */
+  menuClick(path: number[]): void
+  /** Reports the colours of the loaded theme so window buttons and native menus can match. */
+  setFrame(f: { dark: boolean; color: string; symbol: string }): void
+  setDocState(s: { dirty: boolean; title: string }): void
+
+  openFile(path: string, encoding?: string): Promise<DocFile | null>
+  openPath(path: string, newWindow: boolean): void
+  save(req: { path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string }): Promise<SaveResult>
+  confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
+  /** Resolves with the index of the chosen button. Escape chooses `cancelId`, by default the last one. */
+  confirm(message: string, detail: string, buttons: string[], defaultId?: number, cancelId?: number): Promise<number>
+  /** This window no longer shows the file it had open. */
+  detachFile(): void
+  closeWindow(force: boolean): void
+  saveDraft(d: Draft): void
+  removeDraft(id: string): void
+
+  readFolder(path: string): Promise<FileEntry[]>
+  listFiles(path: string): Promise<FileSummary[]>
+  searchFolder(path: string, o: SearchOptions): Promise<SearchHit[]>
+  chooseFolder(): Promise<string | null>
+  watchFolder(path: string | null): void
+  fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
+  reveal(path: string): void
+  openExternal(url: string, base: string | null): Promise<void>
+  recent(): Promise<{ files: string[]; folders: string[] }>
+
+  themes(): Promise<ThemeInfo[]>
+  themeCss(id: string): Promise<string>
+
+  pickImages(): Promise<string[]>
+  importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean }): Promise<{ ok: boolean; src?: string; message?: string }>
+  imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
+  pathForFile(f: File): string
+
+  exportDoc(r: ExportRequest): Promise<{ ok: boolean; path?: string; message?: string }>
+  print(html: string): void
+  importDoc(): Promise<{ name: string; markdown: string } | null>
+  popupMenu(items: PopupItem[]): Promise<string | null>
+  writeClipboard(d: { text?: string; html?: string }): void
+  readClipboardText(): Promise<string>
+}
+
+export interface PopupItem {
+  id?: string
+  label?: string
+  accelerator?: string
+  enabled?: boolean
+  checked?: boolean
+  separator?: boolean
+  role?: 'cut' | 'copy' | 'paste' | 'selectAll'
+  submenu?: PopupItem[]
+}

@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+import { inlineText, nodesAt, parseInline, type InlineNode, type InlineOptions } from '../../src/renderer/editor/inline'
+
+const opts: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map([['ref', { href: 'http://r', title: '' }]]) }
+const show = (text: string, nodes: InlineNode[] = parseInline(text, opts)): string =>
+  nodes.map((x) => `${x.type}(${x.children.length ? show(text, x.children) + '|' : ''}${text.slice(x.openEnd, x.closeStart)})`).join(' ')
+
+describe('inline parser', () => {
+  it.each([
+    ['**b** *i* ***bi***', 'strong(b) em(i) em(strong(bi)|**bi**)'],
+    ['**你好。**世界', 'strong(你好。)'],
+    ['中文**“引号”**中文', 'strong(“引号”)'],
+    ['snake_case_name', ''],
+    ['a * b * c', ''],
+    ['*foo**bar*', 'em(foo**bar)'],
+    ['**a *b* c**', 'strong(em(b)|a *b* c)'],
+    ['~~del~~ H~2~O x^2^ ==hi==', 'del(del) sub(2) sup(2) mark(hi)'],
+    ['`a` ``b`c`` `` ` ``', 'code(a) code(b`c) code(`)'],
+    ['`**no**`', 'code(**no**)'],
+    ['$x^2$ costs $5 and $6', 'math(x^2)'],
+    ['\\*no\\*', 'escape(*) escape(*)'],
+    ['[a](http://x "t") ![i](p.png)', 'link(a) image(i)'],
+    ['[a [b](c)](d)', 'link(b)'],
+    ['[**b**](x)', 'link(strong(b)|**b**)'],
+    ['[ref] [x][ref] [nope]', 'link(ref) link(x)'],
+    ['![a](my pic.png)', 'image(a)'],
+    ['<http://a.b> http://c.d/e. www.x.y，中文', 'autolink(http://a.b) url(http://c.d/e) url(www.x.y)'],
+    ['me@x.com', 'url(me@x.com)'],
+    [':smile: :nope_x: 10:30:20', 'emoji(smile)'],
+    ['<u>a **b**</u> <br> c', 'html(strong(b)|a **b**) htmltag()'],
+    ['a[^1] b', 'footnote(1)'],
+    ['&copy; &nope;', 'entity(&copy;)'],
+    ['a  \nb\\\nc', 'break() break()'],
+    ['x <!-- c --> y', 'comment(<!-- c -->)'],
+    ['Foo::constructor::bar', ''],
+    ['他说**“你好”，**然后走了', 'strong(“你好”，)'],
+    ['见**《书名》**一书和*（注）*中', 'strong(《书名》) em(（注）)'],
+    ['“http://a.b/c”……http://d.e…', 'url(http://a.b/c) url(http://d.e)'],
+    ['**http://a.b/c**', 'strong(url(http://a.b/c)|http://a.b/c)']
+  ])('%s', (text, expected) => { expect(show(text)).toBe(expected) })
+
+  it('resolves link targets', () => {
+    const [l] = parseInline('[a](<b c> \'t\')', opts)
+    expect([l.href, l.title]).toEqual(['b c', 't'])
+    expect(parseInline('[a](x_(1).md)', opts)[0].href).toBe('x_(1).md')
+  })
+  it('extracts plain text', () => {
+    const t = '**b** [l](u) `c` :smile: \\* &amp;'
+    expect(inlineText(t, parseInline(t, opts))).toBe('b l c 😄 * &')
+  })
+  it('finds nodes around a caret', () => {
+    const t = 'x **a *b* c**'
+    expect(nodesAt(parseInline(t, opts), 7).map((x) => x.type)).toEqual(['em', 'strong'])
+    expect(nodesAt(parseInline(t, opts), 0)).toEqual([])
+  })
+  it('stays fast on pathological input', () => {
+    const t0 = performance.now()
+    parseInline('*a '.repeat(3000), opts)
+    parseInline('['.repeat(3000), opts)
+    parseInline('`'.repeat(3000) + 'x', opts)
+    parseInline('**a_b'.repeat(1500), opts)
+    expect(performance.now() - t0).toBeLessThan(2000)
+  })
+})

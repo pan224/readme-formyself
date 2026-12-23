@@ -1,0 +1,37 @@
+/** Path helpers for the sandboxed renderer (no Node `path`). Windows paths, either slash. */
+
+export const dirname = (p: string): string => p.replace(/[\\/][^\\/]*$/, '')
+export const basename = (p: string): string => p.replace(/^.*[\\/]/, '')
+export const stem = (p: string): string => basename(p).replace(/\.[^.]+$/, '')
+export const joinPath = (dir: string, name: string): string => dir.replace(/[\\/]$/, '') + '\\' + name
+export const isInside = (path: string, dir: string): boolean => path.toLowerCase().startsWith(dir.toLowerCase().replace(/[\\/]$/, '') + '\\')
+
+const IS_ABS = /^(?:[a-z]:[\\/]|\\\\)/i
+
+function resolvePath(dir: string, rel: string): string {
+  const unc = /^[\\/]{2}/.test(dir)
+  const parts = IS_ABS.test(rel) ? [] : dir.split(/[\\/]/).filter(Boolean)
+  for (const p of rel.split(/[\\/]/)) {
+    if (p === '..') { if (parts.length > 1) parts.pop() } else if (p && p !== '.') parts.push(p)
+  }
+  return (unc || rel.startsWith('\\\\') ? '\\\\' : '') + parts.join('\\')
+}
+
+export interface PathContext { docPath: string | null; rootUrl: string | null }
+
+/** Turns an image/video `src` into a URL this window can load. */
+export function resolveSrc(src: string, ctx: PathContext): string {
+  let s = src.trim()
+  if (ctx.rootUrl && s.startsWith('/') && !s.startsWith('//')) s = ctx.rootUrl.replace(/[\\/]$/, '') + s
+  if (s.startsWith('//')) return 'https:' + s
+  if (/^file:\/\/(?![a-z]:)[^/]/i.test(s)) s = '\\\\' + s.slice(7)
+  else if (/^file:\/\//i.test(s)) s = s.replace(/^file:\/\/\/?/i, '')
+  else if (/^[a-z][a-z0-9+.-]+:/i.test(s)) return s
+  s = s.replace(/[?#].*$/, '')
+  try { s = decodeURIComponent(s) } catch { /* literal percent sign */ }
+  if (!IS_ABS.test(s)) {
+    if (!ctx.docPath) return src
+    s = resolvePath(dirname(ctx.docPath), s)
+  }
+  return 'mojian://file/' + encodeURIComponent(s.replace(/\//g, '\\'))
+}

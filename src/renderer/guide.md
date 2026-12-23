@@ -1,0 +1,75 @@
+# 墨笺快速上手 Quick Start
+
+[toc]
+
+## 边写边看
+
+输入 Markdown，它会立刻变成排版后的样子。把光标移进 **加粗**、*斜体*、~~删除线~~、`代码` 或 [链接](https://commonmark.org)，就能看到并修改它的源码。
+
+Type Markdown and it renders in place. Move the caret into a styled span to edit its source. Press `Ctrl+/` for source mode.
+
+## 块元素
+
+输入 `# ` 开始标题，`- ` 开始列表，`> ` 开始引用。
+
+- 无序列表
+  - 按 Tab 缩进，Shift+Tab 减少缩进
+- 另一项
+
+1. 有序列表
+2. 自动编号
+
+- [x] 已完成的任务
+- [ ] 点击方框切换状态
+
+> 引用可以嵌套。
+>
+> > 第二层。
+
+> [!TIP]
+> 按 `F8` 进入专注模式，按 `F9` 进入打字机模式。
+
+## 代码
+
+输入 ` ```js ` 后按 Enter。
+
+```js
+function greet(name) {
+  return `你好，${name}!` // comment
+}
+```
+
+## 表格
+
+输入 `| 名称 | 数量 |` 后按 Enter，或按 `Ctrl+T`。用 Tab 移动到下一格，`Ctrl+Enter` 在下方插入行，拖动边缘的手柄可移动行列。
+
+| 功能     | 快捷键       | 说明       |
+| :------- | :----------: | ---------: |
+| 侧边栏   | Ctrl+Shift+L | 文件与大纲 |
+| 快速打开 | Ctrl+P       | 模糊搜索   |
+| 查找     | Ctrl+F       | 支持正则   |
+
+## 公式与图表
+
+行内公式 $e^{i\pi} + 1 = 0$，公式块输入 `$$` 后按 Enter：
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+```mermaid
+graph LR
+  A[写作] --> B{满意?}
+  B -->|是| C[导出]
+  B -->|否| A
+```
+
+## 其他
+
+脚注[^1]、表情 :sparkles:、高亮 ==重点==、键盘 <kbd>Ctrl</kbd>，以及 HTML <u>下划线</u>。
+
+***
+
+更多选项见 **文件 → 偏好设置**。
+
+[^1]: 把鼠标移到脚注标记上可以预览。

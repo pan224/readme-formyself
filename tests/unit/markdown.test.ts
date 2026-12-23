@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest'
+import { parseMarkdown } from '../../src/renderer/editor/parse'
+import { Serializer, serializeMarkdown } from '../../src/renderer/editor/serialize'
+import { emptyOrigin } from '../../src/renderer/editor/origin'
+import { n, schema } from '../../src/renderer/editor/schema'
+import type { Node as PMNode } from 'prosemirror-model'
+
+const SAMPLE = `---
+title: Demo
+tags: [a, b]
+---
+
+# Heading *one*
+Directly after heading.
+
+Setext
+======
+
+　　全角缩进的段落，**加粗。**后面
+soft break  
+hard break\\
+end
+
+* star item
+* second
+    * nested four
+    * nested
+
+1. one
+2. two
+
+   para in item
+
+- [ ] todo
+- [x] done
+  - [ ] child
+
+> quote
+> > nested
+> - list in quote
+
+> [!WARNING]
+> Careful.
+
+\`\`\`js {1,2}
+const a = \`x\`
+\`\`\`
+
+~~~
+tilde
+~~~
+
+$$
+\\frac{a}{b}
+$$
+
+| a | b |
+|---|:-:|
+| 1 \\| x | \`c\` |
+
+
+Two blank lines above.
+
+
+
+Three blank lines above.
+
+<div align="center">
+  <b>hi</b>
+</div>
+
+<img src="a.png" style="zoom:50%;" />
+
+[ref]: https://example.com "Title"
+[ref2]: <b c>
+
+[^1]: A note.
+
+    Second paragraph.
+
+[TOC]
+
+***
+Last line
+`
+
+const reparse = (doc: PMNode) => parseMarkdown(new Serializer().blocks(doc) + '\n').doc
+
+describe('round trip', () => {
+  it('writes an unedited document back byte for byte', () => {
+    for (const text of [SAMPLE, '', '\n', '\n\nx', 'a\n\n\n\n\n\nb', '# only', '---\na: 1\n---\n', '- a\n\n\n- b\n\n\ntext\n\n', '    code\n\ntext']) {
+      const { doc, origin } = parseMarkdown(text)
+      expect(serializeMarkdown(doc, origin).text || text).toBe(text)
+      expect(() => doc.check()).not.toThrow()
+    }
+  })
+
+  it('only changes the block that was edited', () => {
+    const { doc, origin } = parseMarkdown(SAMPLE)
+    const kids: PMNode[] = []
+    doc.forEach((c) => { kids.push(c.type === n.heading && c.textContent.startsWith('Heading') ? n.heading.create(c.attrs, schema.text('Changed')) : c) })
+    const { text } = serializeMarkdown(schema.node('doc', null, kids), origin)
+    expect(text).toBe(SAMPLE.replace('# Heading *one*', '# Changed'))
+    const kids2 = kids.map((c) => c.textContent.startsWith('Directly') ? n.paragraph.create(null, schema.text('Edited.')) : c)
+    expect(serializeMarkdown(schema.node('doc', null, kids2), origin).text)
+      .toBe(SAMPLE.replace('# Heading *one*', '# Changed').replace('Directly after heading.', 'Edited.'))
+  })
+
+  it('is stable when every block is re-serialized', () => {
+    const { doc } = parseMarkdown(SAMPLE)
+    const once = reparse(doc)
+    expect(once.toJSON()).toEqual(doc.toJSON())
+  })
+
+  it('keeps paragraphs apart when typing goes on after a save', () => {
+    const { doc, origin } = parseMarkdown('one\n')
+    const p = (s: string) => n.paragraph.create(null, s ? schema.text(s) : null)
+    const saved = serializeMarkdown(schema.node('doc', null, [doc.child(0), p('')]), origin)
+    expect(saved.text).toBe('one\n')
+    expect(serializeMarkdown(schema.node('doc', null, [doc.child(0), p('two')]), saved.origin).text).toBe('one\n\ntwo\n')
+  })
+
+  it('escapes paragraph openings that would swallow the rest of the file', () => {
+    const p = (s: string) => n.paragraph.create(null, schema.text(s))
+    for (const s of ['````x', '```', '$$ open', '~~~~', 'a\n````', 'a\n$$b']) {
+      const doc = schema.node('doc', null, [p(s), p('rest'), p('b $$')])
+      expect(parseMarkdown(new Serializer().blocks(doc)).doc.children.map((c) => c.type.name), s).toEqual(['paragraph', 'paragraph', 'paragraph'])
+    }
+  })
+
+  it('keeps tight lists tight', () => {
+    for (const md of [
+      '1. step\n   ```sh\n   run\n   ```\n2. next', '- a\n  ```\n  x\n  ```\n  after', '- a\n  - b\n  - c\n- d', '- a\n  > q\n- b',
+      '- a\n  | h   |\n  | --- |\n  | 1   |\n- b', '- a\n  $$\n  x\n  $$\n- b', '- # h\n  text\n- b', '- [ ] # h\n- [x] b', '- [ ]\n  ```\n  x\n  ```\n- [x] b', '- - a\n  - b'
+    ]) expect(new Serializer().blocks(parseMarkdown(md).doc)).toBe(md)
+  })
+
+  it('keeps separators and drops deleted blocks', () => {
+    const { doc, origin } = parseMarkdown('a\n\nb\n\nc\n')
+    const out = serializeMarkdown(schema.node('doc', null, [doc.child(0), doc.child(2)]), origin).text
+    expect(out).toBe('a\n\nc\n')
+  })
+})
+
+describe('parsing', () => {
+  const first = (s: string) => parseMarkdown(s).doc.child(0)
+  it('reads block types', () => {
+    const types: string[] = []
+    parseMarkdown(SAMPLE).doc.forEach((c) => { types.push(c.type.name) })
+    expect(types).toEqual(['front_matter', 'heading', 'paragraph', 'heading', 'paragraph', 'bullet_list', 'ordered_list', 'bullet_list',
+      'blockquote', 'blockquote', 'fence', 'fence', 'math_block', 'table', 'paragraph', 'paragraph', 'paragraph', 'html_block', 'paragraph',
+      'link_def', 'link_def', 'footnote_def', 'toc', 'hr', 'paragraph'])
+  })
+  it('handles tasks, alerts and tables', () => {
+    expect(first('- [x] a').child(0).attrs.checked).toBe(true)
+    expect(first('> [!tip]\n> x').attrs.alert).toBe('tip')
+    expect(first('> [!tip]\n> x').textContent).toBe('x')
+    const t = first('|a|b|\n|:-|-:|\n|x\\|y|2|')
+    expect(t.child(0).child(1).attrs.align).toBe('right')
+    expect(t.child(1).child(0).textContent).toBe('x|y')
+  })
+  it('keeps list tightness', () => {
+    expect(first('- a\n- b').attrs.tight).toBe(true)
+    expect(first('- a\n\n- b').attrs.tight).toBe(false)
+  })
+  it('keeps full-width indentation', () => {
+    expect(first('　　中文').textContent).toBe('　　中文')
+  })
+  it('reads math forms', () => {
+    expect(first('$$ x^2 $$').type).toBe(n.math_block)
+    expect(first('$$\na\n\nb\n$$').textContent).toBe('a\n\nb')
+    expect(first('$$x').type).toBe(n.paragraph)
+  })
+})
+
+describe('serializing edited blocks', () => {
+  const p = (s: string) => n.paragraph.create(null, s ? schema.text(s) : null)
+  const ser = (...nodes: PMNode[]) => serializeMarkdown(schema.node('doc', null, nodes), emptyOrigin()).text
+  it('escapes paragraph text that looks like another block', () => {
+    for (const s of ['# not heading', '- not list', '1. not list', '> not quote', 'a\n---', '```js', '***', '+ x', 'a\n===']) {
+      const back = parseMarkdown(ser(p(s))).doc
+      expect(back.childCount, s).toBe(1)
+      expect(back.child(0).type, s).toBe(n.paragraph)
+    }
+    expect(ser(p('**bold** and *it*'))).toBe('**bold** and *it*\n')
+    expect(ser(p('#tag -x 3.14'))).toBe('#tag -x 3.14\n')
+  })
+  it('separates adjacent lists', () => {
+    const li = (s: string) => n.bullet_list.create(null, n.list_item.create(null, p(s)))
+    expect(parseMarkdown(ser(li('a'), li('b'))).doc.childCount).toBe(2)
+  })
+  it('grows fences around nested fences', () => {
+    const f = n.fence.create({ lang: 'md' }, schema.text('```\nx\n```'))
+    expect(parseMarkdown(ser(f)).doc.child(0).textContent).toBe('```\nx\n```')
+  })
+  it('aligns tables with wide characters', () => {
+    const t = parseMarkdown('|名称|b|\n|-|-|\n|x|y|').doc.child(0)
+    expect(new Serializer().block(t)).toBe('| 名称 | b   |\n| ---- | --- |\n| x    | y   |')
+  })
+})
+
+describe('blocks whose surroundings changed', () => {
+  /** Builds the edited document from the parsed blocks, saves it, and lists the block types read back. */
+  const after = (text: string, edit: (blocks: PMNode[]) => PMNode[]) => {
+    const { doc, origin } = parseMarkdown(text)
+    const next = doc.type.create(null, edit([...doc.children]))
+    const out = serializeMarkdown(next, origin).text
+    return { out, types: parseMarkdown(out).doc.children.map((x) => x.type.name) }
+  }
+  const parse = (text: string) => parseMarkdown(text).doc.child(0)
+
+  it('does not turn a rule into front matter when it comes first', () => {
+    expect(after('intro\n\n---\n\nbody\n\n---\n\nend\n', (b) => b.slice(1))).toEqual({ out: '***\n\nbody\n\n---\n\nend\n', types: ['hr', 'paragraph', 'hr', 'paragraph'] })
+  })
+  it('closes what was open at the end before something follows it', () => {
+    expect(after('```js\ncode', (b) => [...b, parse('next')]).types).toEqual(['fence', 'paragraph'])
+    expect(after('<!-- note', (b) => [...b, parse('next')]).types).toEqual(['html_block', 'paragraph'])
+    expect(after('a\n\n$$\nx', (b) => [...b, parse('$$\ny\n$$')]).types.at(-1)).toBe('math_block')
+  })
+  it('keeps code and lists out of the list above', () => {
+    expect(after('intro\n\n    code\n', (b) => [parse('- item'), b[1]]).types).toEqual(['bullet_list', 'fence'])
+    expect(after('1. a\n2. b\n\npara\n\n1. c\n2. d\n', (b) => [b[0], b[2]]).types).toEqual(['ordered_list', 'ordered_list'])
+  })
+  it('does not reformat a list because the one above it was edited', () => {
+    expect(after('- a\n\n*   b\n*   c\n', (b) => [parse('- z'), b[1]]).out).toBe('- z\n\n*   b\n*   c\n')
+  })
+  it('adds the blank line that an edit made necessary', () => {
+    expect(after('para\n- a\n- b\n', (b) => [b[0], parse('-\n- b')]).types).toEqual(['paragraph', 'bullet_list'])
+    expect(after('<!-- c -->\n# Title\n', (b) => [parse('<div>x</div>'), b[1]]).types).toEqual(['html_block', 'heading'])
+  })
+  it('reads empty front matter as such', () => {
+    expect(parseMarkdown('---\n---\n\na\n\n---\n').doc.children.map((x) => x.type.name)).toEqual(['front_matter', 'paragraph', 'hr'])
+  })
+})

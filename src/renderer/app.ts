@@ -1,0 +1,771 @@
+/** Application shell of one document window: file lifecycle, commands, and UI wiring. */
+import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
+import { EditorSelection } from '@codemirror/state'
+import { redo, undo } from 'prosemirror-history'
+import { EditorState, TextSelection, type Command } from 'prosemirror-state'
+import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, PopupItem, Settings } from '../shared/types'
+import { tr } from '../shared/i18n'
+import * as cmd from './editor/commands'
+import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
+import { Editor } from './editor/editor'
+import { docToHtml, renderInline } from './editor/html'
+import { nodesAt, type InlineNode } from './editor/inline'
+import { refreshTocs } from './editor/nodeviews'
+import { parseMarkdown, setAlertsEnabled } from './editor/parse'
+import { basename, dirname, isInside, stem } from './editor/paths'
+import { isSourceBlock, n, schema } from './editor/schema'
+import reference from './guide.md?raw'
+import { $, ask, debounce, h, icon, toast } from './ui/dom'
+import { buildHtml } from './ui/exporter'
+import { FindBar } from './ui/find'
+import { ImageActions } from './ui/images'
+import { MenuBar, reportFrame } from './ui/menubar'
+import { quickOpen } from './ui/quickopen'
+import { eventKey, keyTable } from './ui/shortcuts'
+import { Sidebar } from './ui/sidebar'
+import { docStats } from './ui/stats'
+import { emojiSuggest } from './ui/suggest'
+import { toggleThemePanel } from './ui/themes'
+
+interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean }
+type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
+const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
+
+export class App {
+  private settings: Settings
+  private file: Omit<DocFile, 'content' | 'path'> & { path: string | null }
+  private editor: Editor
+  private sidebar: Sidebar
+  private find: FindBar
+  private images: ImageActions
+  private keys: Map<string, string>
+  private menuBar: MenuBar | null = null
+  private themeDark = false
+  private themeReady = false
+  private focusMode = false
+  private draftId: string = crypto.randomUUID()
+  private saving: Promise<boolean> | null = null
+  private status = { words: h('button', { className: 'status-item', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')) }
+
+  constructor(init: InitialState) {
+    this.settings = init.settings
+    this.keys = keyTable(init.keys)
+    $('titlebar').hidden = !init.ownTitleBar
+    if (init.ownTitleBar) this.menuBar = new MenuBar($('titlebar'), (e) => this.keys.has(eventKey(e)))
+    this.file = this.blank()
+    if (init.file) this.file = { ...init.file }
+
+    this.editor = new Editor($('content'), $('source'), {
+      settings: () => this.settings,
+      docPath: () => this.file.path,
+      dark: () => this.themeDark,
+      onChange: (doc) => this.onChange(doc),
+      onHeadings: (x) => { this.sidebar?.setHeadings(x) },
+      openLink: (href) => this.openLink(href),
+      pasteImages: (files) => void this.images.insertFiles(files),
+      dropFiles: (files, pos) => this.dropFiles(files, pos),
+      dropText: (e, pos) => this.dropSidebarPath(e, pos),
+      tableMenu: () => void this.tableMenu(),
+      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete)]
+    })
+    this.images = new ImageActions(this.editor, () => this.file.path)
+    this.find = new FindBar($('main'), this.editor)
+    this.sidebar = new Sidebar($('sidebar'), {
+      settings: () => this.settings,
+      setSettings: (p) => this.patch(p),
+      open: (path, o = {}) => void this.openPath(path, o),
+      current: () => this.file.path,
+      jump: (pos) => { if (this.editor.source) this.editor.toggleSource(); this.editor.jumpToPos(pos) },
+      setFolder: (p) => this.sidebar.setFolder(p),
+      moved: (from, to) => {
+        const { path } = this.file
+        if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
+      },
+      focusEditor: () => this.editor.focus()
+    })
+    $('statusbar').append(
+      h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
+      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words)
+    this.status.theme.title = tr('主题与字号', 'Theme and text size')
+    this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
+
+    this.listen()
+    this.applyLayout()
+    this.loadTheme(init.theme)
+    if (init.folder) this.sidebar.setFolder(init.folder)
+    if (init.draft) this.recover(init.draft, init.file)
+    else this.editor.load(init.file?.content ?? '')
+    this.syncState()
+    void this.sidebar.draw()
+    this.editor.focus()
+    // Read by the end-to-end tests.
+    Object.assign(window, { __app: this })
+  }
+
+  private blank() {
+    return { path: null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
+  }
+  /** Leaves the current file: what comes next is a new, unnamed document. */
+  private detach(): void {
+    this.file = this.blank()
+    this.draftId = crypto.randomUUID()
+    window.mojian.detachFile()
+  }
+  get name(): string { return this.file.path ? basename(this.file.path) : tr('未命名', 'Untitled') + '.md' }
+  get dirty(): boolean { return this.editor.dirty }
+
+  // Settings and layout ---------------------------------------------------------------------------
+
+  private patch(p: Partial<Settings>): void {
+    if (Object.entries(p).every(([k, v]) => this.settings[k as keyof Settings] === v)) return
+    // Apply at once; the main process stores it and echoes it to every window.
+    Object.assign(this.settings, p)
+    this.applyLayout()
+    void window.mojian.setSettings(p)
+  }
+
+  private applyLayout(): void {
+    const s = this.settings
+    $('sidebar').hidden = !s.sidebarVisible
+    $('statusbar').hidden = !s.showStatusBar
+    document.body.classList.toggle('has-sidebar', s.sidebarVisible)
+    // The corner buttons keep their size at every zoom level, so the title bar must too.
+    $('titlebar').style.zoom = String(1 / s.zoom)
+    if (this.themeReady) reportFrame(this.themeDark)
+    document.documentElement.style.fontSize = `${s.fontSize}px`
+    setAlertsEnabled(s.alerts)
+    this.pushMenu()
+  }
+
+  private pushMenu(): void {
+    const s = this.settings
+    window.mojian.setMenuState({
+      sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
+      sidebarVisible: s.sidebarVisible, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
+    })
+  }
+
+  private loadTheme(id: string): void {
+    // While one theme is still loading there are two; the last is the one asked for.
+    const old = [...document.querySelectorAll<HTMLLinkElement>('#theme')]
+    if (old.at(-1)?.dataset.id === id) return
+    const link = h('link', { id: 'theme', data: { id } }) as HTMLLinkElement
+    link.rel = 'stylesheet'
+    const ready = () => {
+      if (!link.isConnected) return
+      for (const x of old) x.remove()
+      const c = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255]
+      const dark = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 128
+      document.body.classList.toggle('dark', dark)
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+      this.themeReady = true
+      reportFrame(dark)
+      if (dark !== this.themeDark) { this.themeDark = dark; this.editor.refresh() }
+    }
+    link.onload = ready
+    link.onerror = () => { link.remove(); if (id !== 'github') this.loadTheme('github') }
+    link.href = `mojian://theme/${encodeURIComponent(id)}.css?v=${Date.now()}`
+    document.head.append(link)
+  }
+
+  private listen(): void {
+    const { mojian } = window
+    mojian.onCommand((id, arg) => { if (!this.run(id, arg)) this.passOn(id) })
+    mojian.onSettings((s, theme) => {
+      const before = this.settings
+      this.settings = s
+      this.applyLayout()
+      this.loadTheme(theme)
+      const layoutOnly = new Set(['zoom', 'theme', 'darkTheme', 'sidebarVisible', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
+      const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => s[k] !== before[k])
+      if (changed.includes('alerts')) this.editor.reparse()
+      if (changed.includes('language')) void this.menuBar?.load()
+      if (changed.some((k) => !layoutOnly.has(k))) this.editor.refresh()
+      if (changed.some((k) => /^(file|group|sidebar|collaps)/.test(k))) void this.sidebar.draw()
+      this.countSoon()
+    })
+    mojian.onLoadFile((f) => this.show(f))
+    mojian.onFileChanged((f) => void this.externalChange(f))
+    mojian.onFolderChanged(() => void this.sidebar.refresh())
+    mojian.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
+    // Hides the placeholder while an input method is composing into the empty document.
+    $('content').addEventListener('compositionstart', () => document.body.classList.add('composing'))
+    $('content').addEventListener('compositionend', () => document.body.classList.remove('composing'))
+
+    window.addEventListener('keydown', (e) => this.onKey(e), true)
+    window.addEventListener('blur', () => { if (this.settings.autoSave && this.file.path && this.dirty) void this.save({ quiet: true }) })
+    $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
+    $('source').addEventListener('contextmenu', () => void window.mojian.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
+    // Files dropped outside the text open instead of navigating.
+    document.addEventListener('dragover', (e) => e.preventDefault())
+    document.addEventListener('drop', (e) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      for (const f of e.dataTransfer?.files ?? []) { const p = mojian.pathForFile(f); if (MARKDOWN_FILE.test(p)) mojian.openPath(p, false) }
+    })
+    this.footnoteTips()
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.isComposing) return
+    const id = this.keys.get(eventKey(e))
+    const target = e.target as HTMLElement
+    const inField = target.matches('input,textarea,select') || !!target.closest('dialog')
+    if (e.key === 'Escape' && !id && this.find.isOpen && !inField) { this.find.close(); return }
+    if (!id || (inField && !GLOBAL.has(id))) return
+    if (this.run(id) === false && PASS_THROUGH.has(id)) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  // Document state --------------------------------------------------------------------------------
+
+  private onChange(doc: boolean): void {
+    if (doc) {
+      this.syncState()
+      this.countSoon()
+      this.draftSoon()
+      if (this.settings.autoSave && this.file.path) this.autoSaveSoon()
+      if (this.find?.isOpen) this.recountSoon()
+    } else this.countSoon()
+    this.sidebar?.setActiveHeading(this.editor.currentHeading())
+    this.status.source.classList.toggle('on', !!this.editor?.source)
+  }
+
+  private syncState = debounce(() => {
+    const { dirty } = this
+    window.mojian.setDocState({ dirty, title: `${dirty ? '• ' : ''}${this.name} - Mojian` })
+    this.menuBar?.setTitle(this.name, dirty)
+  }, 30)
+  private countSoon = debounce(() => {
+    if (this.editor.source) { this.status.words.textContent = tr('源代码模式', 'Source mode'); return }
+    const { all, selection } = docStats(this.editor.view.state, this.editor.inlineOptions(), this.settings.readingSpeed)
+    this.status.words.textContent = selection ? tr(`${selection.words} / ${all.words} 词`, `${selection.words} / ${all.words} words`) : tr(`${all.words} 词`, `${all.words} words`)
+  }, 150)
+  private recountSoon = debounce(() => this.find.updateCount(), 200)
+  private autoSaveSoon = debounce(() => { if (this.dirty && this.file.path) void this.save({ quiet: true }) }, 1500)
+  private draftSoon = debounce(() => {
+    if (this.dirty) window.mojian.saveDraft({ id: this.draftId, path: this.file.path, content: this.editor.getText(), time: Date.now() })
+    else window.mojian.removeDraft(this.draftId)
+  }, 2000)
+
+  private dropDraft(): void {
+    this.draftSoon.cancel()
+    window.mojian.removeDraft(this.draftId)
+  }
+
+  private recover(draft: Draft, file: DocFile | null): void {
+    this.draftId = draft.id
+    // A file changed after the draft was kept must not be overwritten unasked: no file has mtime 0, so saving asks.
+    if (file) this.file = { ...file, mtime: file.mtime > draft.time ? 0 : file.mtime }
+    this.editor.load(draft.content)
+    if (file && file.content.replace(/\r\n?/g, '\n') === draft.content) { this.dropDraft(); return }
+    this.editor.markUnsaved()
+    toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
+  }
+
+  private show(f: DocFile, line?: number): void {
+    this.dropDraft()
+    this.autoSaveSoon.cancel()
+    this.draftId = crypto.randomUUID()
+    this.file = { ...f }
+    this.load(f.content)
+    if (!this.sidebar.folder || !isInside(f.path, this.sidebar.folder)) this.sidebar.setFolder(dirname(f.path))
+    else void this.sidebar.draw()
+    this.pushMenu()
+    this.syncState()
+    if (line !== undefined) this.editor.jumpToLine(line)
+    else this.editor.focus()
+  }
+
+  private load(text: string): void {
+    this.editor.load(text)
+    if (this.find.isOpen) this.find.apply()
+  }
+
+  private setPath(path: string): void {
+    this.file.path = path
+    this.syncState()
+    void this.sidebar.draw()
+  }
+
+  /** Resolves to false when the user cancels. */
+  private async settle(): Promise<boolean> {
+    if (!this.dirty) return true
+    // When saving fails, go on to the question: it offers to leave without saving.
+    if (this.settings.autoSave && this.file.path && await this.save()) return true
+    const choice = await window.mojian.confirmDiscard(this.name)
+    if (choice === 'cancel') return false
+    if (choice === 'save') return this.save()
+    this.dropDraft()
+    return true
+  }
+
+  private async openPath(path: string, o: { newWindow?: boolean; line?: number } = {}): Promise<void> {
+    if (path.toLowerCase() === this.file.path?.toLowerCase()) { if (o.line !== undefined) this.editor.jumpToLine(o.line); return }
+    if (o.newWindow) { window.mojian.openPath(path, true); return }
+    if (!await this.settle()) return
+    const f = await window.mojian.openFile(path)
+    if (f) this.show(f, o.line)
+  }
+
+  /** Saves one at a time: a request made during a save waits, then writes what was typed since. */
+  async save(o: SaveOptions = {}): Promise<boolean> {
+    while (this.saving) {
+      await this.saving.catch(() => false)
+      if (!this.dirty && !o.as) return true
+    }
+    this.saving = this.write(o)
+    try { return await this.saving } finally { this.saving = null }
+  }
+
+  private async write(o: SaveOptions): Promise<boolean> {
+    const content = this.editor.getText()
+    const hadPath = !!this.file.path
+    const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
+    const r = await window.mojian.save({
+      path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
+      saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled')
+    })
+    if (r.ok) {
+      this.file = { ...r.file }
+      // Typing may have continued while the file was being written.
+      if (this.editor.getText() === content) { this.editor.markSaved(content); this.dropDraft() }
+      this.syncState()
+      if (!hadPath || o.as) {
+        if (!this.sidebar.folder) this.sidebar.setFolder(dirname(r.file.path))
+        this.editor.refresh()
+        void this.sidebar.refresh()
+      }
+      return true
+    }
+    if (r.reason === 'conflict') {
+      if (o.quiet) return false
+      const pick = await window.mojian.confirm(tr('磁盘上的文件已被其他程序修改。', 'The file was changed by another program.'), this.file.path ?? '', [tr('覆盖', 'Overwrite'), tr('重新加载', 'Reload'), tr('取消', 'Cancel')], 2)
+      if (pick === 0) return this.write({ ...o, force: true })
+      if (pick === 1) { const f = await window.mojian.openFile(this.file.path!); if (f) this.show(f) }
+      return false
+    }
+    if (r.reason === 'error') toast(tr('保存失败：', 'Could not save: ') + r.message)
+    return false
+  }
+
+  private async externalChange(f: DocFile | null): Promise<void> {
+    if (!f) { toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
+    if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) { this.file = { ...f }; return }
+    if (this.dirty) {
+      const pick = await window.mojian.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
+      // Having chosen, the next save may overwrite this version without asking again.
+      if (pick !== 1) { this.file.mtime = f.mtime; return }
+    }
+    this.file = { ...f }
+    this.editor.replaceText(f.content)
+    this.editor.markSaved(f.content.replace(/\r\n?/g, '\n'))
+    this.dropDraft()
+    this.syncState()
+  }
+
+  // Links, drops and tips -------------------------------------------------------------------------
+
+  private openLink(href: string): void {
+    if (href.startsWith('#')) { if (!this.editor.jumpTo(href.slice(1))) toast(tr('找不到标题：', 'Heading not found: ') + href); return }
+    void window.mojian.openExternal(href, this.file.path)
+  }
+
+  private dropFiles(files: File[], pos: number): boolean {
+    const paths = files.map((f) => window.mojian.pathForFile(f)).filter(Boolean)
+    const images = paths.filter((p) => IMAGE_FILE.test(p))
+    const others = paths.filter((p) => !IMAGE_FILE.test(p) && !MARKDOWN_FILE.test(p))
+    if (images.length) void this.images.insertPaths(images, pos)
+    else if (others.length) this.editor.insertAt(others.map((p) => this.linkTo(p)).join(' '), pos)
+    for (const p of paths) if (MARKDOWN_FILE.test(p)) window.mojian.openPath(p, false)
+    return true
+  }
+
+  /** A Markdown link to a file, relative to the document when it is below its folder. */
+  private linkTo(path: string): string {
+    const base = this.file.path ? dirname(this.file.path) : null
+    const rel = base && isInside(path, base) ? path.slice(base.length + 1) : path
+    return `[${stem(path).replace(/[[\]]/g, '\\$&')}](${encodeURI(rel.replace(/\\/g, '/')).replace(/[()#?]/g, encodeURIComponent).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))})`
+  }
+
+  private dropSidebarPath(e: DragEvent, pos: number): boolean {
+    const path = e.dataTransfer?.getData('application/x-mojian-path')
+    if (!path) return false
+    this.editor.insertAt(this.linkTo(path), pos)
+    return true
+  }
+
+  private footnoteTips(): void {
+    const tip = h('div', { className: 'md-tip', hidden: true })
+    document.body.append(tip)
+    $('content').addEventListener('mouseover', (e) => {
+      const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref]')
+      if (!ref) { tip.hidden = true; return }
+      let html = ''
+      this.editor.view.state.doc.forEach((x) => {
+        if (x.type === n.footnote_def && x.attrs.label === ref.dataset.ref) {
+          x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)), { footnotes: [] })}</p>`; return !c.isTextblock })
+        }
+      })
+      tip.innerHTML = html || `<p>${tr('未定义的脚注', 'Undefined footnote')}</p>`
+      tip.hidden = false
+      const r = ref.getBoundingClientRect()
+      tip.style.left = `${Math.min(r.left, window.innerWidth - tip.offsetWidth - 12)}px`
+      tip.style.top = `${r.bottom + 6 + tip.offsetHeight > window.innerHeight ? r.top - tip.offsetHeight - 6 : r.bottom + 6}px`
+    })
+    $('content').addEventListener('scroll', () => { tip.hidden = true })
+  }
+
+  // Commands --------------------------------------------------------------------------------------
+
+  private pm(c: Command): Handler { return () => (this.editor.source ? false : this.editor.run(c)) }
+
+  /** Inline formatting that also works in source mode and, for code blocks, declines. */
+  private wrap(open: string, close: string, match: (x: InlineNode) => boolean): Handler {
+    return () => {
+      const cm = this.editor.source
+      if (!cm) return this.editor.run(cmd.toggleWrap(this.editor, open, close, match))
+      cm.dispatch(cm.state.changeByRange((r) => {
+        const text = cm.state.sliceDoc(r.from - open.length, r.from)
+        const after = cm.state.sliceDoc(r.to, r.to + close.length)
+        if (text === open && after === close) return { changes: [{ from: r.from - open.length, to: r.from }, { from: r.to, to: r.to + close.length }], range: EditorSelection.range(r.anchor - open.length, r.head - open.length) }
+        return { changes: [{ from: r.from, insert: open }, { from: r.to, insert: close }], range: EditorSelection.range(r.anchor + open.length, r.head + open.length) }
+      }))
+      return true
+    }
+  }
+  private html = (tag: string) => this.wrap(`<${tag}>`, `</${tag}>`, (x) => x.type === 'html' && x.value === tag)
+
+  private handlers: Record<string, Handler> = {
+    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.mojian.closeWindow(true) } },
+    setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
+    pathChanged: (p) => this.setPath(String(p)),
+    save: () => this.save(),
+    saveAs: () => this.save({ as: true }),
+    quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
+    reopenEncoding: async (enc) => { if (this.file.path && await this.settle()) { const f = await window.mojian.openFile(this.file.path, String(enc)); if (f) this.show(f) } },
+    revealFile: () => { if (this.file.path) window.mojian.reveal(this.file.path) },
+    revealInSidebar: () => { if (this.file.path) this.sidebar.reveal(this.file.path) },
+    deleteFile: async () => {
+      const { path } = this.file
+      if (!path || await window.mojian.confirm(tr(`确定要删除“${this.name}”吗？`, `Delete "${this.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+      const r = await window.mojian.fileOp('trash', path)
+      if (r.ok) { this.dropDraft(); window.mojian.closeWindow(true) } else if (r.message) toast(r.message)
+    },
+    import: async () => {
+      const r = await window.mojian.importDoc()
+      if (!r || !await this.settle()) return
+      this.detach()
+      this.load(r.markdown)
+      this.editor.markUnsaved()
+      this.syncState()
+    },
+    export: (f) => this.export(f as ExportFormat),
+    print: async () => window.mojian.print(await this.exportHtml('pdf')),
+    lineEnding: (v) => { if (this.file.lineEnding !== v) { this.file.lineEnding = v as LineEnding; this.editor.markUnsaved(); this.syncState(); this.pushMenu() } },
+
+    undo: () => { const s = this.editor.source; return s ? cmUndo(s) : this.editor.run(undo) },
+    redo: () => { const s = this.editor.source; return s ? cmRedo(s) : this.editor.run(redo) },
+    copyMarkdown: () => this.copyAs('markdown'),
+    copyPlain: () => this.copyAs('plain'),
+    copyHtml: () => this.copyAs('html'),
+    pastePlain: async () => {
+      const text = await window.mojian.readClipboardText()
+      const { source, view } = this.editor
+      if (source) source.dispatch(source.state.replaceSelection(text))
+      else if (isSourceBlock(view.state.selection.$from.parent) && view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')))
+      else pasteMarkdown(view, text)
+    },
+    // Code blocks select their own text first, then the document.
+    selectAll: () => (this.inSource() ? false : this.editor.run(cmd.selectAll)),
+    selectLine: this.pm(cmd.selectLine),
+    selectWord: this.pm(cmd.selectWord),
+    selectScope: () => !this.editor.source && this.editor.run(cmd.selectScope(this.editor)),
+    deleteWord: this.pm(cmd.deleteAfter(cmd.selectWord)),
+    deleteScope: () => this.editor.run(cmd.deleteAfter(cmd.selectScope(this.editor))),
+    deleteBlock: this.pm(cmd.deleteBlock),
+    jumpTop: () => { if (this.editor.source) return false; this.editor.jumpToPos(0) },
+    jumpBottom: () => { if (this.editor.source) return false; this.editor.jumpToPos(this.editor.view.state.doc.content.size) },
+    jumpSelection: () => this.editor.centerCaret(),
+    moveUp: () => (this.inSource() ? false : this.editor.run(cmd.moveBlock(-1))),
+    moveDown: () => (this.inSource() ? false : this.editor.run(cmd.moveBlock(1))),
+    find: () => this.find.open(false),
+    replace: () => this.find.open(true),
+    findNext: () => this.find.step(1),
+    findPrev: () => this.find.step(-1),
+
+    paragraph: this.pm(cmd.toParagraph),
+    headingUp: this.pm(cmd.shiftHeading(-1)),
+    headingDown: this.pm(cmd.shiftHeading(1)),
+    table: () => this.insertTable(),
+    tableRowAbove: this.pm(cmd.table.rowAbove),
+    tableRowBelow: this.pm(cmd.table.rowBelow),
+    tableColBefore: this.pm(cmd.table.colBefore),
+    tableColAfter: this.pm(cmd.table.colAfter),
+    tableColLeft: this.pm(cmd.table.moveCol(-1)),
+    tableColRight: this.pm(cmd.table.moveCol(1)),
+    tableDeleteRow: this.pm(cmd.table.deleteRow),
+    tableDeleteCol: this.pm(cmd.table.deleteCol),
+    tableDelete: this.pm(cmd.table.delete),
+    tableCopy: () => {
+      const t = cmd.ancestor(this.editor.view.state.selection.$from, (x) => x.type === n.table)
+      if (t) void this.writeRich(schema.node('doc', null, t.node))
+    },
+    codeBlock: this.pm(cmd.insertSource(n.fence)),
+    mathBlock: this.pm(cmd.insertSource(n.math_block)),
+    quote: this.pm(cmd.toggleQuote),
+    alert: (k) => this.editor.run(cmd.setAlert(String(k ?? 'note'))),
+    orderedList: this.pm(cmd.toggleList(n.ordered_list)),
+    bulletList: this.pm(cmd.toggleList(n.bullet_list)),
+    taskList: this.pm(cmd.toggleList(n.bullet_list, true)),
+    taskToggle: this.pm(cmd.setTask('toggle')),
+    taskDone: this.pm(cmd.setTask(true)),
+    taskUndone: this.pm(cmd.setTask(false)),
+    indent: this.pm(cmd.indentList),
+    outdent: this.pm(cmd.outdentList),
+    insertBefore: this.pm(cmd.insertParagraph(-1)),
+    insertAfter: this.pm(cmd.insertParagraph(1)),
+    linkRef: this.pm(cmd.insertBlock(n.link_def.create(null, schema.text('[id]: https://')))),
+    footnote: this.pm(cmd.insertFootnote),
+    hr: this.pm(cmd.insertBlock(n.hr.create(), 'after')),
+    toc: this.pm(cmd.insertBlock(n.toc.create(), 'after')),
+    frontMatter: this.pm(cmd.insertFrontMatter),
+
+    strong: this.wrap('**', '**', (x) => x.type === 'strong'),
+    em: this.wrap('*', '*', (x) => x.type === 'em'),
+    strike: this.wrap('~~', '~~', (x) => x.type === 'del'),
+    code: this.wrap('`', '`', (x) => x.type === 'code'),
+    inlineMath: this.wrap('$', '$', (x) => x.type === 'math'),
+    comment: this.wrap('<!--', '-->', () => false),
+    underline: this.html('u'),
+    // With the Markdown extension turned off, fall back to HTML that every renderer understands.
+    highlight: () => (this.settings.highlight ? this.wrap('==', '==', (x) => x.type === 'mark') : this.html('mark'))(),
+    superscript: () => (this.settings.superscript ? this.wrap('^', '^', (x) => x.type === 'sup') : this.html('sup'))(),
+    subscript: () => (this.settings.subscript ? this.wrap('~', '~', (x) => x.type === 'sub') : this.html('sub'))(),
+    clearFormat: () => !this.editor.source && this.editor.run(cmd.clearFormat(this.editor)),
+    link: () => this.insertLink(),
+    openLink: () => { const l = this.linkAtCaret(); if (l) this.openLink(l.href!) },
+    copyLink: () => { const l = this.linkAtCaret(); if (l) window.mojian.writeClipboard({ text: l.href }) },
+    image: () => this.insertImage(),
+    localImage: () => this.images.pick(),
+    imageZoom: this.visual((z) => this.images.zoom(Number(z))),
+    imageSyntax: this.visual(() => this.images.toggleSyntax()),
+    imageCopyTo: this.visual(() => this.images.fileOp('copyTo')),
+    imageMoveTo: this.visual(() => this.images.fileOp('moveTo')),
+    imageReveal: this.visual(() => this.images.fileOp('reveal')),
+    imageDelete: this.visual(() => this.images.fileOp('delete')),
+    imagesCopyAll: this.visual(() => this.images.copyAll()),
+    imagesUploadAll: this.visual(() => this.images.uploadAll()),
+
+    toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
+    outline: () => this.sidebar.show('outline'),
+    fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
+    fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
+    searchFiles: () => this.sidebar.show('search'),
+    sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu() },
+    focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode); this.pushMenu() },
+    typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
+    toggleStatusBar: () => this.patch({ showStatusBar: !this.settings.showStatusBar }),
+    wordCount: () => this.wordCount(),
+    themePanel: () => toggleThemePanel(this.status.theme, {
+      current: () => document.getElementById('theme')?.dataset.id ?? this.settings.theme,
+      pick: (id) => window.mojian.mainCommand('theme', id),
+      fontSize: () => this.settings.fontSize,
+      setFontSize: (fontSize) => this.patch({ fontSize }),
+      closed: () => this.editor.focus()
+    }),
+    quickStart: () => this.showGuide(),
+    markdownReference: () => this.showGuide()
+  }
+
+  /** A menu command that a code editor implements itself: sends it the shortcut it listens for. */
+  private passOn(id: string): void {
+    const combo = [...this.keys].find(([, x]) => x === id)?.[0]
+    if (!PASS_THROUGH.has(id) || !combo) return
+    const parts = combo.split('+')
+    const name = parts.pop()!
+    const key = { up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End' }[name] ?? name
+    if (!document.activeElement?.closest('.cm-editor')) this.editor.focus()
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ctrlKey: parts.includes('ctrl'), altKey: parts.includes('alt'), shiftKey: parts.includes('shift') }))
+  }
+
+  /** Runs a command by id. False means it did not apply and the key may do its default action. */
+  run(id: string, arg?: unknown): boolean {
+    const m = /^heading([1-6])$/.exec(id)
+    const handler = m ? this.pm(cmd.setHeading(Number(m[1]))) : this.handlers[id]
+    if (!handler) { window.mojian.mainCommand(id, arg); return true }
+    const r = handler(arg)
+    if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
+    return r !== false
+  }
+
+  /** For commands that act on parsed images: leaves source mode first. */
+  private visual(f: Handler): Handler {
+    return (arg) => { if (this.editor.source) this.run('sourceMode'); return f(arg) }
+  }
+
+  private inSource(): boolean { return !!this.editor.source || isSourceBlock(this.editor.view.state.selection.$from.parent) }
+
+  private copyAs(kind: 'markdown' | 'plain' | 'html'): void {
+    const { state } = this.editor.view
+    if (this.editor.source) { const { main } = this.editor.source.state.selection; window.mojian.writeClipboard({ text: this.editor.source.state.sliceDoc(main.from, main.to) }); return }
+    if (state.selection.empty) return
+    if (kind === 'plain') window.mojian.writeClipboard({ text: selectionPlain(state, this.editor.inlineOptions()) })
+    else {
+      const markdown = selectionMarkdown(state, this.editor.serializeOptions())
+      if (kind === 'markdown') window.mojian.writeClipboard({ text: markdown })
+      else void docToHtml(parseMarkdown(markdown).doc, this.editor.htmlOptions(false)).then((html) => window.mojian.writeClipboard({ text: html }))
+    }
+  }
+
+  private async writeRich(doc: Parameters<typeof docToHtml>[0]): Promise<void> {
+    const { Serializer } = await import('./editor/serialize')
+    window.mojian.writeClipboard({ text: new Serializer(this.editor.serializeOptions()).blocks(doc), html: await docToHtml(doc, this.editor.htmlOptions(false)) })
+  }
+
+  private async insertTable(): Promise<void> {
+    if (this.editor.source) return
+    const r = await ask(tr('插入表格', 'Insert Table'), [
+      { id: 'cols', label: tr('列', 'Columns'), value: '3', type: 'number', min: 1, max: 50 }, { id: 'rows', label: tr('行', 'Rows'), value: '4', type: 'number', min: 1, max: 500 }
+    ], tr('确定', 'OK'), tr('取消', 'Cancel'))
+    if (r) this.editor.run(cmd.insertBlock(cmd.makeTable(Math.max(1, Number(r.rows) || 1), Math.max(1, Number(r.cols) || 1))))
+    else this.editor.focus()
+  }
+
+  private linkAtCaret(): InlineNode | undefined {
+    const at = cmd.inlineContext(this.editor.view.state, this.editor)
+    return at ? nodesAt(at.tree, at.from, at.to).find((x) => x.href && x.type !== 'image') : undefined
+  }
+
+  private async insertLink(): Promise<void> {
+    const { view, source } = this.editor
+    if (source) { this.wrap('[', ']()', () => false)(); return }
+    const at = cmd.inlineContext(view.state, this.editor)
+    if (!at) return
+    const existing = nodesAt(at.tree, at.from, at.to).find((x) => x.type === 'link')
+    if (existing) {
+      this.editor.run((s, d) => { d?.(s.tr.insertText(at.text.slice(existing.openEnd, existing.closeStart), at.start + existing.from, at.start + existing.to)); return true })
+      return
+    }
+    const clip = (await window.mojian.readClipboardText()).trim()
+    const url = /^(https?:\/\/|mailto:)\S+$/i.test(clip) ? clip : ''
+    const { from, to } = view.state.selection
+    const text = view.state.doc.textBetween(from, to)
+    const t = view.state.tr.insertText(`[${text}](${url})`, from, to)
+    const caret = !text ? from + 1 : url ? from + text.length + url.length + 4 : from + text.length + 3
+    view.dispatch(t.setSelection(TextSelection.create(t.doc, caret)))
+    view.focus()
+  }
+
+  private async insertImage(): Promise<void> {
+    const { view, source } = this.editor
+    const clip = (await window.mojian.readClipboardText()).trim()
+    const url = /^https?:\/\/\S+$/i.test(clip) || IMAGE_FILE.test(clip) && !/\s/.test(clip) ? clip : ''
+    if (source) { source.dispatch(source.state.replaceSelection(`![](${url})`)); return }
+    const { from } = view.state.selection
+    const alt = view.state.doc.textBetween(from, view.state.selection.to)
+    this.editor.insertAt(`![${alt}](${url})`)
+    if (!url) this.editor.run((s, d) => { d?.(s.tr.setSelection(TextSelection.create(s.doc, s.selection.from - 1))); return true })
+  }
+
+  private wordCount(): void {
+    document.querySelector('.word-count')?.remove()
+    const state = this.editor.source ? EditorState.create({ doc: parseMarkdown(this.editor.getText()).doc }) : this.editor.view.state
+    const { all, selection } = docStats(state, this.editor.inlineOptions(), this.settings.readingSpeed)
+    const row = (label: string, a: number | string, b?: number | string) => h('tr', null, h('td', null, label), h('td', null, selection && b !== undefined ? `${b} / ${a}` : String(a)))
+    const time = (m: number) => (m < 1 ? tr('不到 1 分钟', 'under 1 min') : tr(`${Math.round(m)} 分钟`, `${Math.round(m)} min`))
+    const box = h('div', { className: 'word-count' }, h('table', null,
+      row(tr('阅读时间', 'Reading time'), time(all.minutes)), row(tr('行', 'Lines'), all.lines, selection?.lines), row(tr('段落', 'Paragraphs'), all.paragraphs, selection?.paragraphs),
+      row(tr('词', 'Words'), all.words, selection?.words), row(tr('字符', 'Characters'), all.chars, selection?.chars), row(tr('字符（不含空格）', 'Characters (no spaces)'), all.charsNoSpace, selection?.charsNoSpace)))
+    document.body.append(box)
+    const outside = (e: MouseEvent) => { if (!box.contains(e.target as Node)) { box.remove(); window.removeEventListener('mousedown', outside) } }
+    setTimeout(() => window.addEventListener('mousedown', outside))
+  }
+
+  private async exportHtml(format: ExportFormat): Promise<string> {
+    const theme = this.settings.exportTheme || document.getElementById('theme')!.dataset.id!
+    // Paper is white: a dark screen theme would print dark pages.
+    const paper = format === 'pdf' && this.themeDark && !this.settings.exportTheme
+    if (this.editor.source) this.run('sourceMode')
+    return buildHtml(this.editor, this.settings, stem(this.name), format, paper ? 'github' : theme, this.themeDark && !paper && !this.settings.exportTheme)
+  }
+
+  async export(format: ExportFormat): Promise<string | null> {
+    const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
+    const r = await window.mojian.exportDoc({
+      format, title: stem(this.name), html: pandoc ? '' : await this.exportHtml(format), markdown: pandoc ? this.editor.getText() : '', sourcePath: this.file.path
+    })
+    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.mojian.reveal(r.path!) })
+    return r.ok ? r.path! : null
+  }
+
+  private async showGuide(): Promise<void> {
+    if (!await this.settle()) return
+    this.dropDraft()
+    this.detach()
+    this.load(reference)
+    this.syncState()
+    refreshTocs()
+  }
+
+  // Context menus ---------------------------------------------------------------------------------
+
+  private tableItems(): PopupItem[] {
+    return [
+      { id: 'tableRowAbove', label: tr('上方插入行', 'Add Row Above') }, { id: 'tableRowBelow', label: tr('下方插入行', 'Add Row Below') }, { separator: true },
+      { id: 'tableColBefore', label: tr('左侧插入列', 'Add Column Before') }, { id: 'tableColAfter', label: tr('右侧插入列', 'Add Column After') }, { separator: true },
+      { id: 'moveUp', label: tr('上移该行', 'Move Row Up') }, { id: 'moveDown', label: tr('下移该行', 'Move Row Down') },
+      { id: 'tableColLeft', label: tr('左移该列', 'Move Column Left') }, { id: 'tableColRight', label: tr('右移该列', 'Move Column Right') }, { separator: true },
+      { id: 'tableDeleteRow', label: tr('删除行', 'Delete Row') }, { id: 'tableDeleteCol', label: tr('删除列', 'Delete Column') }, { separator: true },
+      { id: 'tableCopy', label: tr('复制表格', 'Copy Table') }, { id: 'tableDelete', label: tr('删除表格', 'Delete Table') }
+    ]
+  }
+  private async tableMenu(): Promise<void> {
+    const id = await window.mojian.popupMenu(this.tableItems())
+    if (id) this.run(id)
+  }
+
+  private async contextMenu(e: MouseEvent): Promise<void> {
+    const { view } = this.editor
+    if ((e.target as HTMLElement).closest('.md-lang-input')) return
+    const image = (e.target as HTMLElement).closest<HTMLElement>('.md-image')
+    if (image) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(image, 0))))
+    const sel = view.state.selection
+    const inTable = !!cmd.ancestor(sel.$from, (x) => x.type === n.table)
+    const link = this.linkAtCaret()
+    const has = !sel.empty
+    const heading = (i: number): PopupItem => ({ id: `heading${i}`, label: tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`), checked: sel.$from.parent.type === n.heading && sel.$from.parent.attrs.level === i })
+    const items: PopupItem[] = [
+      ...(image ? [
+        { label: tr('缩放图片', 'Zoom Image'), submenu: [25, 33, 50, 67, 80, 100, 150, 200].map((z) => ({ id: `zoom:${z}`, label: `${z}%` })) },
+        { id: 'imageSyntax', label: tr('切换图片语法', 'Switch Image Syntax') }, { id: 'imageCopyTo', label: tr('复制图片到…', 'Copy Image To…') }, { id: 'imageMoveTo', label: tr('重命名/移动图片到…', 'Rename / Move Image To…') },
+        { id: 'imageReveal', label: tr('打开图片位置', 'Open Image Location') }, { id: 'imageDelete', label: tr('删除图片文件', 'Delete Image File') }, { separator: true }] : []),
+      ...(link ? [{ id: 'openLink', label: tr('打开链接', 'Open Link') }, { id: 'copyLink', label: tr('复制链接地址', 'Copy Link Address') }, { separator: true }] : []),
+      { role: 'cut', label: tr('剪切', 'Cut'), enabled: has }, { role: 'copy', label: tr('复制', 'Copy'), enabled: has }, { role: 'paste', label: tr('粘贴', 'Paste') },
+      { label: tr('复制/粘贴为…', 'Copy / Paste as…'), submenu: [
+        { id: 'copyPlain', label: tr('复制为纯文本', 'Copy as Plain Text'), enabled: has }, { id: 'copyMarkdown', label: tr('复制为 Markdown', 'Copy as Markdown'), enabled: has },
+        { id: 'copyHtml', label: tr('复制为 HTML 代码', 'Copy as HTML Code'), enabled: has }, { id: 'pastePlain', label: tr('粘贴为纯文本', 'Paste as Plain Text') }] }, { separator: true },
+      ...(inTable ? [{ label: tr('表格', 'Table'), submenu: this.tableItems() }] : []),
+      { label: tr('格式', 'Format'), submenu: [
+        { id: 'strong', label: tr('加粗', 'Strong') }, { id: 'em', label: tr('斜体', 'Emphasis') }, { id: 'underline', label: tr('下划线', 'Underline') }, { id: 'strike', label: tr('删除线', 'Strike') }, { id: 'highlight', label: tr('高亮', 'Highlight') },
+        { id: 'code', label: tr('代码', 'Code') }, { id: 'inlineMath', label: tr('内联公式', 'Inline Math') }, { id: 'link', label: tr('超链接', 'Hyperlink') }, { separator: true }, { id: 'clearFormat', label: tr('清除样式', 'Clear Format') }] },
+      { label: tr('段落', 'Paragraph'), submenu: [...[1, 2, 3, 4, 5, 6].map(heading), { id: 'paragraph', label: tr('段落', 'Paragraph') }, { separator: true },
+        { id: 'quote', label: tr('引用', 'Quote') }, { id: 'orderedList', label: tr('有序列表', 'Ordered List') }, { id: 'bulletList', label: tr('无序列表', 'Unordered List') }, { id: 'taskList', label: tr('任务列表', 'Task List') }] },
+      { label: tr('插入', 'Insert'), submenu: [
+        { id: 'localImage', label: tr('图像…', 'Image…') }, { id: 'footnote', label: tr('脚注', 'Footnote') }, { id: 'linkRef', label: tr('链接引用', 'Link Reference') }, { id: 'hr', label: tr('水平分割线', 'Horizontal Line') }, { separator: true },
+        { id: 'table', label: tr('表格', 'Table') }, { id: 'codeBlock', label: tr('代码块', 'Code Fences') }, { id: 'mathBlock', label: tr('公式块', 'Math Block') }, { id: 'toc', label: tr('内容目录', 'Table of Contents') }, { id: 'frontMatter', label: 'YAML Front Matter' }, { separator: true },
+        { id: 'insertBefore', label: tr('段落（上方）', 'Paragraph (before)') }, { id: 'insertAfter', label: tr('段落（下方）', 'Paragraph (after)') }] }
+    ]
+    const id = await window.mojian.popupMenu(items)
+    if (id?.startsWith('zoom:')) this.run('imageZoom', Number(id.slice(5)))
+    else if (id) this.run(id)
+  }
+}
+
+/** Shortcuts that keep working while a text field (find bar, search box) has focus. */
+const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'find', 'findNext', 'findPrev', 'replace',
+  'toggleSidebar', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextWindow', 'devTools'])
+/** When these do not apply, the key goes on to the editor or an embedded code block. */
+const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])

@@ -1,0 +1,21 @@
+/* @theme 素笺 | Plain Sheet
+   White paper and pine-soot ink. Seal red marks only where you are: the caret and the open file.
+   Italic Chinese is set in upright Kai, as printed books do, instead of slanted. */
+:root {
+  --bg-color: #fcfcfb; --text-color: #25282c; --side-bar-bg-color: #f3f4f3; --control-text-color: #666c71; --control-text-hover-color: #25282c;
+  --active-file-bg-color: #e4e7e6; --active-file-text-color: #15181b; --active-file-border-color: #b3372a; --window-border: 1px solid #e2e5e4;
+  --primary-color: #28607f; --select-text-bg-color: #cfe0e8; --md-char-color: #8b9399; --meta-content-color: #666c71;
+  --code-bg-color: #f2f4f4; --code-border-color: #e1e5e5; --table-border-color: #d9dddd; --table-head-bg-color: transparent; --mark-bg-color: #fbe7a1;
+  --heading-font: "Sitka Heading", Cambria, var(--song);
+}
+#write { max-width: 760px; padding-top: 44px; font-family: "Segoe UI Variable Text", "Segoe UI", var(--cjk-font); line-height: 1.85; caret-color: #b3372a; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #111417; font-weight: 700; }
+#write h1 { font-size: 2.15em; margin-bottom: .8em; }
+#write h2 { font-size: 1.55em; margin-top: 1.7em; }
+#write em, #write blockquote:not(.md-alert) { font-family: "Sitka Text", Cambria, var(--kai); }
+#write em { font-synthesis-style: none; }
+#write blockquote:not(.md-alert) { font-size: 1.06em; color: #4b5157; border-left-width: 2px; }
+#write a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+#write table :is(th, td) { border-width: 0 0 1px; }
+#write table tr:first-child th { border-bottom: 2px solid #25282c; }
+#write li::marker { color: #8b9399; }

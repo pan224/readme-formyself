@@ -1,0 +1,339 @@
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Bridge, DocFile, Draft, ExportRequest, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import { tr } from '../shared/i18n'
+import { exportDoc, importDoc, printDoc } from './exporter'
+import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
+import { importImage, imageFileOp, IMAGE_EXT } from './images'
+import { buildMenu, menuNodes } from './menu'
+import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
+import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
+import {
+  allWins, attach, createWindow, focused, initialState, loadPage, lockDown, markdownArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  detach, reachable, releaseFiles, removeDraft, reveal, saveDraft, setFocusHook, unifiedFrame, watchFolder, windowFor, winOf, type Win
+} from './windows'
+
+// Tests run against a throwaway profile.
+if (process.env.MOJIAN_USER_DATA) app.setPath('userData', process.env.MOJIAN_USER_DATA)
+
+registerScheme()
+let prefs: BrowserWindow | null = null
+let menuTimer: NodeJS.Timeout | undefined
+const refreshMenu = () => {
+  clearTimeout(menuTimer)
+  menuTimer = setTimeout(() => void buildMenu(dispatch), 30)
+}
+
+function broadcastSettings(): void {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('settings', settings, activeTheme())
+}
+
+function applySettings(patch: Partial<Settings>): Settings {
+  patchSettings(patch)
+  if ('zoom' in patch) for (const w of allWins()) w.win.webContents.setZoomFactor(settings.zoom)
+  if ('separateDarkTheme' in patch && settings.separateDarkTheme) nativeTheme.themeSource = 'system'
+  if ('spellLanguage' in patch || 'spellcheck' in patch) applySpellcheck()
+  broadcastSettings()
+  refreshMenu()
+  return settings
+}
+
+function applySpellcheck(): void {
+  try {
+    session.defaultSession.setSpellCheckerEnabled(settings.spellcheck)
+    if (settings.spellcheck) session.defaultSession.setSpellCheckerLanguages([settings.spellLanguage])
+  } catch { /* unsupported dictionary: leave the previous one */ }
+}
+
+function openPreferences(): void {
+  if (prefs) { prefs.focus(); return }
+  prefs = new BrowserWindow({
+    width: 860, height: 660, minWidth: 680, minHeight: 420, show: false, title: tr('偏好设置', 'Preferences'), minimizable: false, ...unifiedFrame(),
+    webPreferences: { preload: preloadPath(), sandbox: true, contextIsolation: true }
+  })
+  prefs.setMenu(null)
+  lockDown(prefs)
+  prefs.once('ready-to-show', () => prefs?.show())
+  prefs.on('closed', () => { prefs = null })
+  loadPage(prefs, 'prefs.html')
+}
+
+/** Commands implemented here; anything else goes to the focused window's renderer. */
+const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown> = {
+  new: () => createWindow(),
+  newWindow: () => createWindow(),
+  open: (w) => openDialog(w),
+  openFolder: async (w) => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    if (r.filePaths[0]) await openPath(r.filePaths[0], { from: w })
+  },
+  openRecent: (w, path) => openPath(String(path), { from: w }),
+  clearRecent: () => { saveState({ recentFiles: [], recentFolders: [] }); app.clearRecentDocuments(); refreshMenu() },
+  reopenClosed: async (w) => {
+    const [path, ...rest] = state.closedFiles.filter((p) => existsSync(p) && !windowFor(p))
+    if (!path) return
+    saveState({ closedFiles: rest })
+    await openPath(path, { from: w })
+  },
+  saveAll: () => { for (const w of allWins()) if (w.dirty) w.win.webContents.send('cmd', 'save') },
+  preferences: () => openPreferences(),
+  close: (w) => (prefs?.isFocused() ? prefs.close() : w?.win.close()),
+  fullscreen: (w) => w?.win.setFullScreen(!w.win.isFullScreen()),
+  alwaysOnTop: (w) => { w?.win.setAlwaysOnTop(!w.win.isAlwaysOnTop()); refreshMenu() },
+  zoomIn: () => applySettings({ zoom: Math.min(3, Math.round((settings.zoom + 0.1) * 10) / 10) }),
+  zoomOut: () => applySettings({ zoom: Math.max(0.5, Math.round((settings.zoom - 0.1) * 10) / 10) }),
+  zoomReset: () => applySettings({ zoom: 1 }),
+  nextWindow: (w) => {
+    const list = allWins()
+    if (w && list.length > 1) reveal(list[(list.indexOf(w) + 1) % list.length])
+  },
+  devTools: (w) => w?.win.webContents.toggleDevTools(),
+  theme: (_w, id) => applySettings(settings.separateDarkTheme && activeTheme() === settings.darkTheme ? { darkTheme: String(id) } : { theme: String(id) }),
+  imageInsertAction: (_w, v) => applySettings({ imageInsertAction: v as Settings['imageInsertAction'] }),
+  toggleSpellcheck: () => applySettings({ spellcheck: !settings.spellcheck }),
+  openThemeFolder: () => shell.openPath(userDir('themes')),
+  openConfig: () => shell.openPath(ensureConfFile()),
+  emojiPanel: () => app.showEmojiPanel(),
+  about: (w) => dialog.showMessageBox(w!.win, {
+    title: 'Mojian', message: `墨笺 Mojian ${app.getVersion()}`,
+    detail: tr('所见即所得的 Markdown 编辑器。\n独立实现，与 Typora 及其开发者无关。', 'A seamless live-preview Markdown editor.\nAn independent project, not affiliated with Typora.')
+      + `\n\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}`
+  })
+}
+
+function dispatch(id: string, arg?: unknown, from?: Win): void {
+  const w = from ?? focused()
+  const run = Object.hasOwn(mainCommands, id) ? mainCommands[id] : null
+  if (run) void run(w, arg)
+  else w?.win.webContents.send('cmd', id, arg)
+}
+
+/** Files a link may open directly. Anything else could run code, so it is only shown in its folder. */
+const SAFE_TO_OPEN = new Set([...IMAGE_EXT, 'pdf', 'epub', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'csv', 'tsv', 'txt', 'log', 'json', 'xml', 'yml', 'yaml', 'toml', 'tex', 'bib', 'srt', 'html', 'htm',
+  'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi', 'mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'zip', '7z', 'rar', 'gz', 'tar', 'xz'])
+
+/** Follows a link from a document: web URLs in the browser, Markdown here, other files with their app. */
+async function openExternal(w: Win | undefined, url: string, base: string | null): Promise<void> {
+  if (/^(https?|mailto|tel):/i.test(url)) return shell.openExternal(url)
+  if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !/^file:/i.test(url)) return
+  let path: string
+  try {
+    path = /^file:/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url.replace(/[#?].*$/, ''))
+  } catch { return }
+  if (!isAbsolute(path) && !base) return
+  path = resolve(dirname(base ?? ''), path)
+  const server = serverOf(path)
+  if (!reachable(path)) {
+    const { response } = await dialog.showMessageBox(w!.win, {
+      type: 'warning', message: tr(`此链接指向网络上的另一台电脑“${server}”，是否打开？`, `This link leads to another computer on the network, "${server}". Open it?`), detail: path,
+      buttons: [tr('打开', 'Open'), tr('取消', 'Cancel')], defaultId: 1, cancelId: 1, noLink: true
+    })
+    if (response !== 0) return
+  }
+  const info = await stat(path).catch(() => null) ?? (extname(path) ? null : await stat(path + '.md').then((s) => { path += '.md'; return s }, () => null))
+  if (!info) {
+    if (extname(path) && !isMarkdown(path)) {
+      await dialog.showMessageBox(w!.win, { type: 'info', message: tr('找不到链接的文件', 'The linked file does not exist'), detail: path, noLink: true })
+      return
+    }
+    const { response } = await dialog.showMessageBox(w!.win, {
+      type: 'question', message: tr('文件不存在，是否创建？', 'The file does not exist. Create it?'), detail: path,
+      buttons: [tr('创建', 'Create'), tr('取消', 'Cancel')], cancelId: 1
+    })
+    if (response !== 0) return
+    if (!extname(path)) path += '.md'
+    await writeDoc(path, { content: '', encoding: 'utf-8', bom: false, lineEnding: settings.defaultLineEnding })
+    return openPath(path, { newWindow: true })
+  }
+  if (info.isDirectory()) await shell.openPath(path)
+  else if (isMarkdown(path)) await openPath(path, { newWindow: true })
+  else if (SAFE_TO_OPEN.has(extname(path).slice(1).toLowerCase())) await shell.openPath(path)
+  else shell.showItemInFolder(path)
+}
+
+async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveResult> {
+  let { path } = req
+  try {
+    if (!path || req.saveAs) {
+      const r = await dialog.showSaveDialog(w.win, {
+        defaultPath: path ?? (w.init.folder ? join(w.init.folder, `${req.suggestedName}.md`) : `${req.suggestedName}.md`),
+        filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }, { name: tr('纯文本', 'Plain text'), extensions: ['txt'] }, { name: tr('所有文件', 'All files'), extensions: ['*'] }]
+      })
+      if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' }
+      path = r.filePath
+    } else if (!req.force) {
+      const onDisk = await stat(path).then((s) => s.mtimeMs, () => null)
+      if (onDisk !== null && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
+    }
+    const file = await writeDoc(path, req)
+    attach(w, file)
+    refreshMenu()
+    return { ok: true, file }
+  } catch (e) {
+    return { ok: false, reason: 'error', message: (e as Error).message }
+  }
+}
+
+function popup(w: Win, items: PopupItem[]): Promise<string | null> {
+  return new Promise((done) => {
+    const convert = (list: PopupItem[]): MenuItemConstructorOptions[] => list.map((i) => i.separator ? { type: 'separator' } : {
+      label: i.label, enabled: i.enabled ?? true, accelerator: i.accelerator, registerAccelerator: false, role: i.role,
+      type: i.checked === undefined ? undefined : 'checkbox', checked: i.checked,
+      submenu: i.submenu && convert(i.submenu), click: i.id ? () => done(i.id!) : undefined
+    })
+    const spell: MenuItemConstructorOptions[] = []
+    if (w.context?.misspelledWord) {
+      const word = w.context.misspelledWord
+      for (const s of w.context.dictionarySuggestions.slice(0, 5)) spell.push({ label: s, click: () => w.win.webContents.replaceMisspelling(s) })
+      spell.push({ label: tr('添加到词典', 'Add to Dictionary'), click: () => session.defaultSession.addWordToSpellCheckerDictionary(word) }, { type: 'separator' })
+    }
+    w.context = null
+    // The close callback can run before the click handler, so give the click a moment to win.
+    Menu.buildFromTemplate([...spell, ...convert(items)]).popup({ window: w.win, callback: () => setTimeout(() => done(null), 150) })
+  })
+}
+
+function registerIpc(): void {
+  const on = (channel: string, fn: (w: Win, ...args: any[]) => unknown) =>
+    ipcMain.on(channel, (e: IpcMainEvent, ...args) => { const w = winOf(e.sender.id); if (w) void fn(w, ...args) })
+  const handle = (channel: string, fn: (w: Win, ...args: any[]) => unknown) =>
+    ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args) => fn(winOf(e.sender.id) as Win, ...args))
+
+  handle('init', (w) => (w ? initialState(w) : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, file: null, folder: null, draft: null }))
+  handle('set-settings', (_w, patch: Partial<Settings>) => applySettings(patch))
+  // Only commands known here: sending others back would bounce an unknown id between the processes for ever.
+  ipcMain.on('main-command', (e, id: string, arg: unknown) => { if (Object.hasOwn(mainCommands, id)) dispatch(id, arg, winOf(e.sender.id)) })
+  on('menu-state', (w, s: MenuState) => { w.menu = s; if (focused() === w) refreshMenu() })
+  ipcMain.on('frame', (e, f: { dark: boolean; color: string; symbol: string }) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (!win) return
+    if (!settings.separateDarkTheme) nativeTheme.themeSource = f.dark ? 'dark' : 'light'
+    win.setBackgroundColor(f.color)
+    if (win === prefs || winOf(e.sender.id)?.ownTitleBar) win.setTitleBarOverlay({ color: f.color, symbolColor: f.symbol })
+  })
+  handle('menu', async (w) => {
+    await buildMenu(dispatch)
+    w.shownMenu = Menu.getApplicationMenu()
+    return w.shownMenu ? menuNodes(w.shownMenu) : []
+  })
+  on('menu-click', (w, path: number[]) => {
+    const item = path.reduce<{ submenu?: Menu; enabled?: boolean; click?: MenuItem['click'] } | undefined>((at, i) => at?.submenu?.items[i], { submenu: w.shownMenu ?? undefined })
+    if (item?.enabled && item.click) item.click(undefined as never, w.win, w.win.webContents)
+  })
+  on('doc-state', (w, s: { dirty: boolean; title: string }) => { w.dirty = s.dirty; w.win.setTitle(s.title) })
+
+  handle('open-file', async (w, path: string, encoding?: string): Promise<DocFile | null> => {
+    const other = windowFor(path)
+    if (other && other !== w) { reveal(other); return null }
+    try {
+      const file = await readDoc(path, encoding)
+      attach(w, file)
+      refreshMenu()
+      return file
+    } catch (e) {
+      dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${(e as Error).message}`)
+      return null
+    }
+  })
+  on('open-path', (w, path: string, newWindow: boolean) => openPath(path, { from: w, newWindow }))
+  handle('save', save)
+  handle('confirm-discard', async (w, name: string) => {
+    const { response } = await dialog.showMessageBox(w.win, {
+      type: 'warning', message: tr(`是否保存对“${name}”的更改？`, `Save changes to "${name}"?`), detail: tr('不保存的话，更改将会丢失。', 'Your changes will be lost if you don’t save them.'),
+      buttons: [tr('保存', 'Save'), tr('不保存', 'Don’t Save'), tr('取消', 'Cancel')], defaultId: 0, cancelId: 2, noLink: true
+    })
+    return (['save', 'discard', 'cancel'] as const)[response]
+  })
+  handle('confirm', async (w, message: string, detail: string, buttons: string[], defaultId = 0, cancelId = buttons.length - 1) =>
+    (await dialog.showMessageBox(w.win, { type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true })).response)
+  on('detach-file', (w) => detach(w))
+  on('close-window', (w, force: boolean) => { w.forceClose = force; w.win.close() })
+  on('save-draft', (_w, d: Draft) => saveDraft(d))
+  on('remove-draft', (_w, id: string) => removeDraft(id))
+
+  handle('read-folder', (_w, path: string) => readFolder(path).catch(() => []))
+  handle('list-files', (_w, path: string) => listFiles(path))
+  handle('search-folder', (_w, path: string, o: SearchOptions) => searchFolder(path, o))
+  handle('choose-folder', async () => (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null)
+  on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })
+  handle('file-op', async (w, op: string, path: string, arg?: string) => {
+    const held = op === 'rename' || op === 'move' ? releaseFiles(path) : []
+    const r = await fileOp(op, path, arg)
+    // Keep every window pointing at its file when the file or a parent folder moved.
+    for (const x of held) {
+      if (r.ok && r.path) x.path = r.path + x.path!.slice(path.length)
+      attach(x, { path: x.path, mtime: x.mtime } as DocFile)
+      if (r.ok && x !== w) x.win.webContents.send('cmd', 'pathChanged', x.path)
+    }
+    return r
+  })
+  on('reveal', (_w, path: string) => shell.showItemInFolder(path))
+  handle('open-external', openExternal)
+  handle('recent', () => ({ files: state.recentFiles.filter((p) => existsSync(p)), folders: state.recentFolders }))
+
+  handle('themes', () => listThemes())
+  handle('theme-css', (_w, id: string) => themeCss(id))
+
+  handle('pick-images', async (w) => (await dialog.showOpenDialog(w.win, {
+    properties: ['openFile', 'multiSelections'], filters: [{ name: tr('图片', 'Images'), extensions: IMAGE_EXT }]
+  })).filePaths)
+  handle('import-image', (_w, req) => importImage(req))
+  handle('image-file-op', (_w, op: string, src: string, docPath: string | null) => imageFileOp(op, src, docPath))
+
+  handle('export-doc', async (w, r: ExportRequest) => {
+    // Lets the end-to-end test export without a native dialog.
+    const res = await exportDoc(w.win, r, process.env.MOJIAN_EXPORT_TO && `${process.env.MOJIAN_EXPORT_TO}.${r.format === 'image' ? 'png' : r.format}`)
+    if (!res.ok && res.message) dialog.showErrorBox(tr('导出失败', 'Export failed'), res.message)
+    return res
+  })
+  on('print', (_w, html: string) => printDoc(html))
+  handle('import-doc', (w) => importDoc(w.win))
+  handle('popup-menu', async (w, items: PopupItem[]) => {
+    // Spelling details arrive through a separate event right after the DOM one.
+    await new Promise((r) => setTimeout(r, 40))
+    return popup(w, items)
+  })
+  on('write-clipboard', (_w, d: { text?: string; html?: string }) => clipboard.write([new ClipboardItem({
+    ...(d.text === undefined ? {} : { 'text/plain': d.text }), ...(d.html === undefined ? {} : { 'text/html': d.html })
+  })]))
+  handle('read-clipboard-text', () => clipboard.readText())
+}
+
+async function launch(argv: string[]): Promise<void> {
+  const drafts = await pendingDrafts()
+  for (const draft of drafts) {
+    const file = draft.path && existsSync(draft.path) ? await readDoc(draft.path).catch(() => null) : null
+    createWindow({ draft, file })
+  }
+  const paths = markdownArgs(argv)
+  for (const p of paths) await openPath(p)
+  if (allWins().length) return
+  if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)
+  else createWindow({ folder: settings.onLaunch === 'lastFolder' && state.lastFolder && existsSync(state.lastFolder) ? state.lastFolder : null })
+  if (!allWins().length) createWindow()
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.setAppUserModelId('app.mojian.editor')
+  app.on('second-instance', (_e, argv, cwd) => {
+    const paths = markdownArgs(argv.map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
+    if (!paths.length) createWindow()
+    for (const p of paths) void openPath(p)
+  })
+  app.on('window-all-closed', () => app.quit())
+  void app.whenReady().then(async () => {
+    loadStore()
+    handleScheme(reachable)
+    registerIpc()
+    applySpellcheck()
+    session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
+    setFocusHook(refreshMenu)
+    nativeTheme.on('updated', () => { if (settings.separateDarkTheme) broadcastSettings() })
+    await buildMenu(dispatch)
+    await launch(process.argv)
+  })
+}
