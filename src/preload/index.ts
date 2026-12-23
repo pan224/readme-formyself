@@ -34,6 +34,7 @@ const bridge: Bridge = {
 
   readFolder: call('read-folder'),
   listFiles: call('list-files'),
+  fileNames: call('file-names'),
   searchFolder: call('search-folder'),
   chooseFolder: call('choose-folder'),
   watchFolder: send('watch-folder'),

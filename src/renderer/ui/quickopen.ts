@@ -58,7 +58,7 @@ export async function quickOpen(folder: string | null, open: (path: string, newW
   files = recent
   draw()
   if (folder) {
-    const here = (await window.cinnabar.listFiles(folder)).map((f) => f.path)
+    const here = await window.cinnabar.fileNames(folder)
     files = [...new Set([...recent, ...here])]
     if (panel.isConnected) draw()
   }

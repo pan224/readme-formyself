@@ -219,11 +219,16 @@ export function watchFolder(w: Win, path: string | null): void {
   if (!path) return
   rememberFolder(path)
   let timer: NodeJS.Timeout | undefined
+  /** Whether something came or went, as opposed to a file that was merely written. */
+  let moved = false
   try {
     w.folderWatcher = watch(path, { recursive: true }, (type, name) => {
-      if (timer) return
-      void (name === null ? Promise.resolve(true) : showsInSidebar(path, name, type === 'rename')).then((yes) => {
-        if (yes) timer ??= setTimeout(() => { timer = undefined; if (w.folder === path) tell(w, 'folder-changed') }, 400)
+      const renamed = name === null || type === 'rename'
+      if (timer && (moved || !renamed)) return
+      void (name === null ? Promise.resolve(true) : showsInSidebar(path, name, renamed)).then((yes) => {
+        if (!yes) return
+        moved ||= renamed
+        timer ??= setTimeout(() => { timer = undefined; const all = moved; moved = false; if (w.folder === path) tell(w, 'folder-changed', all) }, 400)
       })
     })
     w.folderWatcher.on('error', () => w.folderWatcher?.close())

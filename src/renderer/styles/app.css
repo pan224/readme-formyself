@@ -67,6 +67,8 @@ body:is(.has-sidebar, .has-toolbox) #titlebar:not([hidden]) ~ #main { border-top
 .icon { display: inline-flex; vertical-align: middle; flex: none; }
 
 .file-node, .outline-item { display: flex; align-items: center; gap: 4px; height: 27px; padding-right: 8px; cursor: pointer; white-space: nowrap; }
+/* Of thousands of rows only those in view are laid out. All are of one height. Not for a few: it cuts off what sticks out of a row, as names in very deep folders do. */
+.many .file-node { content-visibility: auto; }
 .file-node:hover, .outline-item:hover, .article:hover { background: var(--item-hover-bg-color); }
 .file-node.active, .article.active { background: var(--active-file-bg-color); color: var(--active-file-text-color); box-shadow: inset 3px 0 var(--active-file-border-color); }
 .file-node.drop { outline: 1px dashed var(--primary-color); outline-offset: -2px; }

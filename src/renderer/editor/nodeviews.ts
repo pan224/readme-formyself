@@ -323,7 +323,9 @@ export class SourceBlockView implements NodeView {
       const text = this.node.textContent
       const el = this.preview!
       if (this.node.type === n.math_block) {
-        if (text.trim()) el.innerHTML = renderMath(text, true)
+        el.role = 'math'
+        el.ariaLabel = text
+        if (text.trim()) el.innerHTML = renderMath(text, true, true)
         else el.textContent = mathPlaceholder()
       } else if (this.node.type === n.html_block) {
         el.replaceChildren(renderHtmlBlock(text, this.ctx.paths()))

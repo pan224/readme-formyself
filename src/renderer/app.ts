@@ -270,7 +270,7 @@ export class App {
     cinnabar.onUpdate((s) => this.update.set(s))
     cinnabar.onLoadFile((f) => this.show(f))
     cinnabar.onFileChanged((f) => void this.externalChange(f))
-    cinnabar.onFolderChanged(() => void this.sidebar.refresh())
+    cinnabar.onFolderChanged((moved) => { if (moved) void this.sidebar.refresh(); else this.sidebar.written() })
     cinnabar.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
     // Hides the placeholder while an input method is composing into the empty document.
     $('content').addEventListener('compositionstart', () => document.body.classList.add('composing'))

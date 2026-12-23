@@ -29,7 +29,9 @@ export class Sidebar {
   private mode: 'files' | 'outline' | 'search' = 'files'
   private expanded = new Set<string>()
   /** What was read from the disk, kept until something changes there. */
-  private levels = new Map<string, Promise<FileEntry[]>>()
+  private levels = new Map<string, { read: Promise<FileEntry[]>; order: string; sorted: FileEntry[] }>()
+  /** Files were written since the levels were read: the times in them are of before. */
+  private oldTimes = false
   private files: Promise<FileSummary[]> | null = null
   /** Rows made before, by path. Making thousands anew takes longer than looking them up. */
   private rows = new Map<string, { key: string; el: HTMLElement }>()
@@ -44,6 +46,8 @@ export class Sidebar {
   private body = h('div', { className: 'sidebar-content', id: 'sidebar-content' })
   private search: { input: HTMLInputElement; flags: { caseSensitive: boolean; wholeWord: boolean; regexp: boolean }; results: HTMLElement }
   private drawId = 0
+  /** Path of the open file as of this drawing, and the same in lower case. */
+  private open = ['', '']
   private searchId = 0
   private stale = false
   private tabs: Record<'files' | 'outline', HTMLElement>
@@ -116,7 +120,14 @@ export class Sidebar {
     this.show('files')
     void this.draw().then(() => this.body.querySelector('.active')?.scrollIntoView({ block: 'center' }))
   }
-  private forget(): void { this.levels.clear(); this.files = null }
+  private forget(): void { this.levels.clear(); this.files = null; this.oldTimes = false }
+  /** Files in the folder were written, but none came or went. The tree shows only names, so it stays as it is. */
+  written(): void {
+    const { fileView, fileSort } = this.host.settings()
+    if (this.reading || this.mode !== 'files' || fileView !== 'tree' || fileSort === 'modified') { void this.refresh(); return }
+    this.files = null
+    this.oldTimes = true
+  }
   /** Reads the folder again. While that is going on, further calls together wait for one more reading. */
   refresh(): Promise<void> {
     if (this.reading) return this.readAgain ??= this.reading.then(() => { this.readAgain = null; return this.refresh() })
@@ -168,6 +179,9 @@ export class Sidebar {
       if (before) this.fill(view, before.nodes)
       else wait = window.setTimeout(() => { if (id === this.drawId) this.fill('reading', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('正在读取文件夹…', 'Reading the folder…')))]) }, 120)
     }
+    if (this.oldTimes && s.fileSort === 'modified') { this.levels.clear(); this.oldTimes = false }
+    const open = this.host.current() ?? ''
+    this.open = [open, open.toLowerCase()]
     const content = view === 'tree' ? await this.tree(this.folder, 0) : await this.list(this.folder)
     clearTimeout(wait)
     if (id !== this.drawId || this.body.querySelector('.file-rename')) return
@@ -182,6 +196,7 @@ export class Sidebar {
     if (!same && ['tree', 'list', 'outline', 'search'].includes(shown.view)) this.left.set(shown.view, { nodes: shown.nodes, top: body.scrollTop })
     const top = same ? body.scrollTop : this.left.get(view)?.top ?? 0
     this.shown = { view, nodes }
+    body.classList.toggle('many', nodes.length > 400)
     body.replaceChildren(...nodes)
     body.scrollTop = top
   }
@@ -190,7 +205,7 @@ export class Sidebar {
   private row(path: string, key: string, make: () => HTMLElement): HTMLElement {
     let row = this.rows.get(path)
     if (row?.key !== key) this.rows.set(path, row = { key, el: make() })
-    row!.el.classList.toggle('active', path.toLowerCase() === this.host.current()?.toLowerCase())
+    row!.el.classList.toggle('active', path.length === this.open[0].length && path.toLowerCase() === this.open[1])
     return row!.el
   }
 
@@ -211,9 +226,12 @@ export class Sidebar {
 
   private async level(dir: string): Promise<FileEntry[]> {
     let l = this.levels.get(dir)
-    if (!l) this.levels.set(dir, l = window.cinnabar.readFolder(dir))
-    const group = this.host.settings().groupByFolder
-    return [...await l].sort((a, b) => (group ? Number(b.isDir) - Number(a.isDir) : 0) || this.compare(a, b))
+    if (!l) this.levels.set(dir, l = { read: window.cinnabar.readFolder(dir), order: '', sorted: [] })
+    const { groupByFolder: group, fileSort, fileSortDesc } = this.host.settings()
+    const order = `${group} ${fileSort} ${fileSortDesc}`
+    const all = await l.read
+    if (l.order !== order) { l.sorted = [...all].sort((a, b) => (group ? Number(b.isDir) - Number(a.isDir) : 0) || this.compare(a, b)); l.order = order }
+    return l.sorted
   }
 
   private async tree(dir: string, depth: number): Promise<HTMLElement[]> {

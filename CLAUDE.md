@@ -60,7 +60,7 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 `editor/offscreen.ts` puts `md-long` on `#content` for documents over 15,000 characters; blocks out of view then have `content-visibility: auto` (`editor.css`) and cost neither style, layout nor paint. Every block is drawn once in idle time, so that the browser knows its height; until then (`exact` is false) heights are estimates, and code that computes a scroll position calls `drawAround` first. Consequences:
 
 - While such a document is being built (`buildLong`), formulas and code editors stay empty and marked `md-later` (`editor/later.ts`); `Offscreen` completes a block just before it is drawn for the first time. Code that reads one of them from the page must allow for that.
-- Which blocks to draw is written on the blocks themselves, inside `domObserver.stopped` so that ProseMirror does not take it for an edit. A style rule that changes makes the browser go through the whole document, and one with `:nth-child` restyles everything below at each Enter.
+- Which blocks to draw is written on the blocks themselves, inside `domObserver.stopped` so that ProseMirror does not take it for an edit. A style rule that changes makes the browser go through the whole document, and one with `:nth-child` restyles everything below at each Enter. The stylesheet that Chromium adds for MathML has such rules, so formulas on the page come without it (`renderMath(…, true)`), with the TeX as `aria-label`; copies and exports keep it.
 - Nobody may be able to tell: `tests/e2e/long.mjs` compares the box of every block with and without it. A block with a scroll bar of its own needs the bar on an inner element, and blocks whose inner margins join with those outside cannot take part.
 - Reading a position or `scrollTop` inside a block out of view lays that block out. Listeners for scrolling and resizing that do so for every block undo the gain; CodeMirror's are held back by `relayScrolling` and `inView` in `nodeviews.ts`.
 - What changes while something is dragged must not be a CSS variable on the root or on `#content`: every element inherits it and is restyled at each step.
@@ -70,6 +70,10 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 ### Work once per block
 
 Blocks never change, so what was found out about one is remembered with the node: `inlineTree`, `made` in `live.ts` (decorations), `perBlock` (word count, headings). A new thing that has to look at the whole document at every edit should do the same. Following a change through a `DecorationSet` costs time for every block, so when more than `MANY` blocks change at once `live.ts` decorates anew, with `eachBlock` instead of `DecorationSet.create`, which is quadratic.
+
+### Find
+
+`editor/search.ts` does what the plugin of `prosemirror-search` does, with that library's query, but remembers the matches of each block; the library looks through the whole document for every match and at every move of the caret. `tests/unit/search.test.ts` compares the two.
 
 ### Reading places
 
@@ -92,7 +96,7 @@ Blocks never change, so what was found out about one is remembered with the node
 
 ### Sidebar
 
-Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away.
+Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. For files that were only written (`moved` is false) the tree is not read again; it shows nothing of them unless it is sorted by date. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away.
 
 ### Toolbox
 

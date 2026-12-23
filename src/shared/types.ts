@@ -239,7 +239,8 @@ export interface Bridge {
   onLoadFile(cb: (f: DocFile) => void): void
   /** The open file changed on disk; null when it was deleted. */
   onFileChanged(cb: (f: DocFile | null) => void): void
-  onFolderChanged(cb: () => void): void
+  /** `moved` is false if files were only written, and none came or went. */
+  onFolderChanged(cb: (moved: boolean) => void): void
   setSettings(patch: Partial<Settings>): Promise<Settings>
   /** Runs a command implemented by the main process (windows, dialogs, zoom...). */
   mainCommand(id: string, arg?: unknown): void
@@ -268,6 +269,8 @@ export interface Bridge {
 
   readFolder(path: string): Promise<FileEntry[]>
   listFiles(path: string): Promise<FileSummary[]>
+  /** The paths of the documents in a folder and all folders in it. */
+  fileNames(path: string): Promise<string[]>
   /** Ends the search before it, if that is still going on; what that one returns then means nothing. */
   searchFolder(path: string, o: SearchOptions): Promise<SearchResult>
   chooseFolder(): Promise<string | null>

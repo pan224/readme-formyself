@@ -78,10 +78,16 @@ const paths: Record<string, string> = {
   clear: '<path d="m9.500 3 4 4-6 6H5L2.500 10.500zM6 6.500l4 4M7.500 13h6"/>',
   source: '<path d="m5.5 4.5-3.5 3.5 3.5 3.500M10.5 4.500l3.5 3.5-3.5 3.5"/>'
 }
+const icons = new Map<string, HTMLElement>()
 export function icon(name: keyof typeof paths): HTMLElement {
-  const s = h('span', { className: 'icon' })
-  s.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3">${paths[name]}</svg>`
-  return s
+  let s = icons.get(name)
+  if (!s) {
+    s = h('span', { className: 'icon' })
+    s.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3">${paths[name]}</svg>`
+    icons.set(name, s)
+  }
+  // The file tree needs two for each of thousands of rows: copying is quicker than reading the markup again.
+  return s.cloneNode(true) as HTMLElement
 }
 
 /** Small modal form. Resolves with the field values, or null when dismissed. */

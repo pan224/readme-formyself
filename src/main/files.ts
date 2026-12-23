@@ -176,7 +176,7 @@ export function searchPattern(o: SearchOptions): RegExp {
   return new RegExp(source, o.caseSensitive ? 'gu' : 'giu')
 }
 
-/** Most files a search reads, and most places it shows. */
+/** Most files that are looked through, and most places a search shows. */
 const MAX_SEARCHED = 50_000
 const MAX_HITS = 2000
 
@@ -226,6 +226,13 @@ export async function searchFolder(root: string, o: SearchOptions, stop?: AbortS
   }
   await read()
   return { hits: hits.slice(0, MAX_HITS), searched, more: hits.length > MAX_HITS }
+}
+
+/** Only where the documents are: finding one by its name needs nothing that stands in it. */
+export async function fileNames(root: string): Promise<string[]> {
+  const out: string[] = []
+  for await (const path of walk(root, isMarkdown, MAX_SEARCHED)) out.push(path)
+  return out
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)

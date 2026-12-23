@@ -43,6 +43,8 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
   },
   'copied text looks right in other programs': async (t) => {
     await t.load('文 $x^2$ `码`\n\n| a |\n| ---: |\n| 1 |\n\n> 引\n\n$$\ny\n$$\n\n完')
+    // On the page itself there is none: with it, every Enter would restyle all that follows.
+    assert.deepEqual(await t.page.evaluate(() => [document.querySelectorAll('#write math').length, ...[...document.querySelectorAll('#write [role=math]')].map((x) => x.ariaLabel)]), [0, 'x^2', 'y'])
     await t.press('Control+a', 'Control+a')
     const { html } = await copy(t)
     assert.equal(html.match(/<math/g).length, 2)

@@ -32,5 +32,7 @@ export function mayMention(text: string): (name: string) => boolean {
 /** Counts how often a document names a file, as it is or percent-encoded. A longer name that ends the same is another file. */
 export function mentionCounter(text: string): (name: string) => number {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
-  return (name) => plain.match(new RegExp(`(?<![^\\s\\\\/(<"'=])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'))?.length ?? 0
+  // Hundreds of names are looked for in every document of a folder, mostly in vain. In capitals, whatever `i` takes for the same is the same.
+  const capitals = plain.toUpperCase()
+  return (name) => !capitals.includes(name.toUpperCase()) ? 0 : plain.match(new RegExp(`(?<![^\\s\\\\/(<"'=])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'))?.length ?? 0
 }

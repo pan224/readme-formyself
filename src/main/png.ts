@@ -17,7 +17,8 @@ export class PngWriter {
   private packed: Buffer[] = []
   private width = 0
   private height = 0
-  private above = Buffer.alloc(0)
+  /** The last row of the slice before, as it came. */
+  private above: Uint8Array = new Uint8Array(0)
 
   constructor() { this.deflate.on('data', (d: Buffer) => { this.packed.push(d) }) }
 
@@ -27,21 +28,23 @@ export class PngWriter {
     this.width ||= width
     if (!height || width !== this.width) throw new Error('The picture could not be captured.')
     this.height += height
-    const line = width * 3 + 1
-    const rows = Buffer.alloc(line * height)
-    let above = this.above.length ? this.above : Buffer.alloc(line)
+    const line = width * 4
+    const rows = Buffer.alloc((width * 3 + 1) * height)
+    let above: Uint8Array = this.above.length ? this.above : new Uint8Array(line)
+    let to = 0
     for (let y = 0; y < height; y++) {
-      const row = Buffer.alloc(line)
-      const at = y * line
+      const row = bgra.subarray(y * line, (y + 1) * line)
       // Filter 2 stores the difference to the row above, which is mostly nothing.
-      rows[at] = 2
-      for (let x = 0, from = y * width * 4, to = 1; x < width; x++, from += 4, to += 3) {
-        row[to] = bgra[from + 2]; row[to + 1] = bgra[from + 1]; row[to + 2] = bgra[from]
-        rows[at + to] = row[to] - above[to]; rows[at + to + 1] = row[to + 1] - above[to + 1]; rows[at + to + 2] = row[to + 2] - above[to + 2]
+      rows[to++] = 2
+      for (let i = 0; i < line; i += 4) {
+        rows[to++] = row[i + 2] - above[i + 2]
+        rows[to++] = row[i + 1] - above[i + 1]
+        rows[to++] = row[i] - above[i]
       }
       above = row
     }
-    this.above = above
+    // A copy: the slice it belongs to is large.
+    this.above = Uint8Array.from(above)
     if (!this.deflate.write(rows)) await once(this.deflate, 'drain')
   }
 

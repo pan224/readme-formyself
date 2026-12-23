@@ -166,7 +166,10 @@ function inlineMath(tex: string, display: boolean) {
   const make = widget('md-inline-math', '', true)
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const el = make(view, getPos)
-    later(el, () => { el.innerHTML = renderMath(tex, display) })
+    // For screen readers, which find nothing to read in the formula itself.
+    el.role = 'math'
+    el.ariaLabel = tex
+    later(el, () => { el.innerHTML = renderMath(tex, display, true) })
     return el
   }
 }
@@ -221,7 +224,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
           const tex = text.slice(x.openEnd, x.closeStart)
           if (open) {
             markers(); body('span', { class: 'md-math-src', spellcheck: 'false' })
-            out.push(Decoration.widget(start + x.from, mathPopup(renderMath(tex, !!x.display)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
+            out.push(Decoration.widget(start + x.from, mathPopup(renderMath(tex, !!x.display, true)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
           } else {
             inline(x.from, x.to, { class: 'md-hide' })
             wid(x.to, `m:${x.display}:${tex}`, inlineMath(tex, !!x.display))

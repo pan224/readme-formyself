@@ -1,7 +1,8 @@
 /** Find and replace bar for both the live editor and source mode. */
 import { openSearchPanel, searchPanelOpen, findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
-import { findNext, findPrev, getSearchState, replaceAll, replaceNext, SearchQuery, setSearchState } from 'prosemirror-search'
+import { SearchQuery } from 'prosemirror-search'
 import type { Editor } from '../editor/editor'
+import { allMatches, findMatch, replaceMatches, setQuery } from '../editor/search'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon } from './dom'
 
@@ -61,7 +62,7 @@ export class FindBar {
   private setQuery(search: string): void {
     const q = { search, replace: this.replaceInput.value, caseSensitive: this.flags.caseSensitive, wholeWord: this.flags.wholeWord, regexp: this.flags.regexp, literal: !this.flags.regexp }
     const { view, source } = this.editor
-    view.dispatch(setSearchState(view.state.tr, new SearchQuery(q)))
+    view.dispatch(setQuery(view.state.tr, new SearchQuery(q)))
     if (source) {
       // CodeMirror marks matches only while its own panel is open; the panel is hidden by CSS.
       if (search && !searchPanelOpen(source.state)) { const at = document.activeElement as HTMLElement | null; openSearchPanel(source); at?.focus() }
@@ -88,10 +89,7 @@ export class FindBar {
         for (let r = it.next(); !r.done && total < 9999; r = it.next()) add(r.value.from, source.state.selection.main.from)
       }
     } else {
-      const query = getSearchState(view.state)?.query
-      if (query?.valid) {
-        for (let r = query.findNext(view.state, 0); r && total < 9999; r = query.findNext(view.state, Math.max(r.to, r.from + 1))) add(r.from, view.state.selection.from)
-      }
+      for (const r of allMatches(view.state).slice(0, 9999)) add(r.from, view.state.selection.from)
     }
     this.count.textContent = total ? `${Math.max(1, current)}/${total}` : tr('无结果', 'No results')
     this.count.classList.toggle('none', !total)
@@ -103,7 +101,7 @@ export class FindBar {
     if (this.bar.hidden) this.apply()
     if (source) (dir > 0 ? cmNext : cmPrev)(source)
     else {
-      ;(dir > 0 ? findNext : findPrev)(view.state, view.dispatch)
+      findMatch(dir)(view.state, view.dispatch)
       view.dispatch(view.state.tr.scrollIntoView())
       const c = view.coordsAtPos(view.state.selection.from)
       const box = view.dom.parentElement!.getBoundingClientRect()
@@ -116,16 +114,11 @@ export class FindBar {
     this.apply()
     const { source, view } = this.editor
     if (source) (all ? cmReplaceAll : cmReplaceNext)(source)
-    else if (!this.flags.regexp) {
+    else {
       // The library reads "$1" and "$&" in the replacement even for a plain search.
-      const query = getSearchState(view.state)!.query
-      const { tr, selection } = view.state
-      const found: { from: number; to: number }[] = []
-      for (let r = query.findNext(view.state, all ? 0 : selection.from); r; r = all ? query.findNext(view.state, r.to) : null) if (all || r.from === selection.from && r.to === selection.to) found.push(r)
-      for (const r of found.reverse()) tr.insertText(this.replaceInput.value, r.from, r.to)
-      if (tr.docChanged) view.dispatch(tr)
-      if (!all) findNext(view.state, view.dispatch)
-    } else (all ? replaceAll : replaceNext)(view.state, view.dispatch)
+      replaceMatches(all, this.flags.regexp ? undefined : this.replaceInput.value)(view.state, view.dispatch)
+      if (!all) findMatch(1)(view.state, view.dispatch)
+    }
     this.updateCount()
   }
 

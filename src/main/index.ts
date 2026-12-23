@@ -8,7 +8,7 @@ import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -285,6 +285,7 @@ function registerIpc(): void {
 
   handle('read-folder', (_w, path: string) => readFolder(path).catch(() => []))
   handle('list-files', (_w, path: string) => listFiles(path))
+  handle('file-names', (_w, path: string) => fileNames(path))
   handle('search-folder', (w, path: string, o: SearchOptions) => {
     w.search?.abort()
     w.search = new AbortController()

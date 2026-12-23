@@ -101,10 +101,11 @@ function toPng(html: string): Promise<Buffer> {
     const { cssContentSize: size } = await within(15_000, dbg.sendCommand('Page.getLayoutMetrics'), tooSlow)
     // Twice the size for sharp text; very long pictures stay within what viewers open.
     const scale = Math.max(1, Math.min(2, Math.floor(60_000 / size.height)))
-    const capture = (y: number, height: number) => within(60_000, dbg.sendCommand('Page.captureScreenshot', {
-      format: 'png', captureBeyondViewport: true, clip: { x: 0, y, width: size.width, height, scale }
-    }), tooSlow).then((shot) => Buffer.from(shot.data, 'base64'))
     const step = SLICE / scale
+    // Slices are unpacked again at once, so packing them well would be time wasted.
+    const capture = (y: number, height: number) => within(60_000, dbg.sendCommand('Page.captureScreenshot', {
+      format: 'png', optimizeForSpeed: size.height > step, captureBeyondViewport: true, clip: { x: 0, y, width: size.width, height, scale }
+    }), tooSlow).then((shot) => Buffer.from(shot.data, 'base64'))
     if (size.height <= step) return await capture(0, size.height)
     const png = new PngWriter()
     for (let y = 0; y < size.height; y += step) await png.add(nativeImage.createFromBuffer(await capture(y, Math.min(step, size.height - y))))

@@ -8,12 +8,16 @@ import { tr } from '../../shared/i18n'
 
 const mathCache = new Map<string, string>()
 
-export function renderMath(tex: string, display: boolean): string {
-  const key = (display ? 'D' : 'I') + tex
+/**
+ * With `page`, for the editor itself, there is no MathML beside the formula. The stylesheet that Chromium adds as soon as
+ * there is any has rules with `:nth-child`, by which every Enter restyles all blocks that follow. See also offscreen.ts.
+ */
+export function renderMath(tex: string, display: boolean, page = false): string {
+  const key = (page ? 'P' : '') + (display ? 'D' : 'I') + tex
   let html = mathCache.get(key)
   if (html === undefined) {
     try {
-      html = katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: 'ignore', trust: false, output: 'htmlAndMathml' })
+      html = katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: 'ignore', trust: false, output: page ? 'html' : 'htmlAndMathml' })
     } catch (e) {
       html = `<span class="md-math-error">${escapeHtml(tex)}<br>${escapeHtml((e as Error).message.replace(/^KaTeX parse error: /, ''))}</span>`
     }

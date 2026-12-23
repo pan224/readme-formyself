@@ -181,16 +181,37 @@ export class ImageActions {
   private async follow(moves: ImageMove[]): Promise<void> {
     const versions = this.editor.imageVersions
     const list = moves.map((m) => ({ key: this.file(m.from)!.toLowerCase(), to: m.to, path: this.file(m.to.replace(/^<(.*)>$/, '$1'))! }))
+    // The user is waiting for the save, and until it is done the file on disk names pictures that are gone: no longer than needed.
+    const inView = this.inView()
+    const seen = new Set(moves.filter((m) => inView.has(this.editor.src(m.from))).map((m) => this.file(m.from)!.toLowerCase()))
     const originals = list.map((m) => this.managed.get(m.key)?.original ?? '')
     for (const m of list) this.managed.delete(m.key)
     list.forEach((m, i) => this.managed.set(m.path.toLowerCase(), { original: originals[i], src: m.to.replace(/^<(.*)>$/, '$1') }))
     for (const k of new Set(list.flatMap((m) => [m.key, m.path.toLowerCase()]))) versions.set(k, (versions.get(k) ?? 0) + 1)
-    // Loaded in advance, the pictures change over without the page jumping.
-    const ready = Promise.all(list.slice(0, 40).map((m) => { const img = new Image(); img.src = this.editor.src(m.to.replace(/^<(.*)>$/, '$1')); return img.decode().catch(() => {}) }))
+    // Loaded in advance, the pictures change over without the page jumping. Only those in view have to be ready for painting, which takes far longer.
+    const held: HTMLImageElement[] = []
+    const ready = Promise.all([...list].sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
+      const img = new Image()
+      held.push(img)
+      const loaded = new Promise((r) => { img.onload = img.onerror = r })
+      img.src = this.editor.src(m.to.replace(/^<(.*)>$/, '$1'))
+      return seen.has(m.key) ? img.decode().catch(() => {}) : loaded
+    }))
     await Promise.race([ready, new Promise((r) => setTimeout(r, 400))])
     const next = new Map(list.map((m) => [m.key, m.to]))
     this.editor.addresses.rename(next)
     this.editor.setAddresses((r) => next.get(this.file(r.src)?.toLowerCase() ?? ''), true)
+    // Until the page has taken them over, the browser may forget pictures nobody holds.
+    setTimeout(() => { held.length = 0 }, 1000)
+  }
+
+  /** Addresses of the pictures in the window, as they are loaded. */
+  private inView(): Set<string> {
+    const { dom } = this.editor.view
+    const { top, bottom } = dom.parentElement!.getBoundingClientRect()
+    // By way of their blocks: asking a picture out of view where it is would lay it out.
+    const blocks = [...dom.children].filter((x) => { const r = x.getBoundingClientRect(); return r.bottom > top && r.top < bottom })
+    return new Set(blocks.flatMap((x) => [...x.querySelectorAll('.md-image img')].map((img) => img.getAttribute('src')!)))
   }
 
   async pick(): Promise<void> { await this.insertPaths(await window.cinnabar.pickImages()) }

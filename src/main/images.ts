@@ -177,20 +177,32 @@ async function moveFiles(moves: ImageMove[]): Promise<void> {
   }
 }
 
+/** What documents were asked when they were read last, and which of these images they mention. An image that keeps its name makes every later save ask again. */
+const said = new Map<string, { mtime: number; size: number; asked: ReadonlySet<string>; yes: string[] }>()
+
 /** Which of these images other documents beside this one also show. Those must keep their names. */
 async function usedElsewhere(docPath: string, images: string[]): Promise<Set<string>> {
-  const used = new Set<string>()
   const dir = dirname(docPath)
-  for (const name of await readdir(dir).catch(() => [])) {
-    const path = join(dir, name)
-    if (!isMarkdown(path) || same(path, docPath)) continue
+  const names = new Set(images.map((p) => basename(p)))
+  const look = async (path: string): Promise<string[]> => {
     const info = await stat(path).catch(() => null)
-    if (!info?.isFile() || info.size > 5_000_000) continue
-    const text = await readDoc(path).then((d) => d.content, () => '')
+    if (!info?.isFile() || info.size > 5_000_000) return []
+    const old = said.get(path)
+    if (old && old.mtime === info.mtimeMs && old.size === info.size && [...names].every((name) => old.asked.has(name))) return old.yes
+    const text = await readDoc(path).then((d) => d.content, () => null)
+    // One that another program holds now is asked again.
+    if (text === null) return []
     const mentions = mentionCounter(text)
-    for (const p of images) if (mentions(basename(p))) used.add(p.toLowerCase())
+    const yes = [...names].filter((name) => mentions(name))
+    if (said.size > 20_000) said.clear()
+    said.set(path, { mtime: info.mtimeMs, size: info.size, asked: names, yes })
+    return yes
   }
-  return used
+  const others = (await readdir(dir).catch(() => [])).filter((name) => isMarkdown(name) && !same(join(dir, name), docPath))
+  // Several at a time: the user is waiting for the save.
+  const shown = new Set<string>()
+  while (others.length) for (const yes of await Promise.all(others.splice(0, 32).map((name) => look(join(dir, name))))) for (const name of yes) shown.add(name)
+  return new Set(images.filter((p) => shown.has(basename(p))).map((p) => p.toLowerCase()))
 }
 
 /** Files that may show an image of the folder beside them: documents, and what is exported from them. */
