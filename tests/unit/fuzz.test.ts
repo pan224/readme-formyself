@@ -28,7 +28,7 @@ function markdown(r: () => number): string {
       case 5: return nested().split('\n').map((l) => '> ' + l).join('\n')
       case 6: return Array.from({ length: 1 + Math.floor(r() * 3) }, () => indent(nested(), pick(['- ', '* ']))).join('\n')
       case 7: return Array.from({ length: 1 + Math.floor(r() * 3) }, (_, i) => indent(nested(), `${i + 1}. `)).join('\n')
-      case 8: return pick(['<div>\nx\n</div>', '<center>中 <b>x</b></center>', '<p align="right"><img src="a.png"></p>', '<div align="center">\n\n' + nested() + '\n\n</div>', '---', '[^1]: note', '- [x] t', 'Setext\n===', '    indented'])
+      case 8: return pick(['<div>\nx\n</div>', '<center>中 <b>x</b></center>', '<p align="right"><img src="a.png"></p>', '<div align="center">\n\n' + nested() + '\n\n</div>', '<img src="a.png" width="50%">', '![i](a.png)', '![i](a.png)\n' + line(), '---', '[^1]: note', '- [x] t', 'Setext\n===', '    indented'])
       default: return r() < 0.3 ? line() + '\n' + line() : line()
     }
   }
@@ -38,7 +38,7 @@ function markdown(r: () => number): string {
 /** Not expressible: `$$` inside a formula. The two loose halves of an aligned block become one when they meet, as they do in a browser. Also skipped: definitions and tables swallowed by the line above ("lazy" continuation) become blocks of their own once rewritten. */
 const swallowed = (doc: PMNode): boolean => {
   let found = false
-  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$') || node.type.name === 'html_block' && /^<div align="center">$/.test(node.textContent.trim())) found = true; if (node.type.name === 'paragraph' && /^(?:\[\^?\w+\]:|\|.*\|$)/m.test(node.textContent)) found = true })
+  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$') || node.type.name === 'html_block' && /^<div align="center">$/.test(node.textContent.trim())) found = true; if (node.type.name === 'paragraph' && /^(?:\[\^?\w+\]:|\|.*\|$|\|.*\n\|[ \t]*:?-)/m.test(node.textContent)) found = true })
   return found
 }
 
@@ -53,7 +53,7 @@ const RUNS = Number(process.env.FUZZ_RUNS ?? 4000)
 const BASE = Number(process.env.FUZZ_SEED ?? 0)
 /** What the document says: escapes, marker characters and list spacing are left out. */
 const shape = (node: PMNode): unknown => {
-  if (node.isTextblock) return [node.type.name, node.attrs.level, node.attrs.lang?.trim(), node.textContent.replace(/\\([!-/:-@[-`{-~])/g, '$1').trim()]
+  if (node.isTextblock) return [node.type.name, node.attrs.level, node.attrs.lang?.trim(), node.textContent.replace(/\\([!-/:-@[-`{-~]|\n)/g, '$1').trim()]
   const { marker: _m, tight: _t, ...attrs } = node.attrs
   // Blank paragraphs inside lists and quotes have no notation.
   const last = node.childCount - 1
@@ -96,8 +96,9 @@ describe('random documents', () => {
       if (!doc.child(at).isTextblock) continue
       const next = state.tr.insertText('Z', pos + 1).doc
       const out = serializeMarkdown(next, origin).text
-      // A lone "$$" is escaped as soon as something below it changes, in case that closes it.
-      origin.blocks.forEach((b, i) => { if (i !== at && !out.includes(b.src) && !(b.node.type.name !== 'math_block' && /^[ \t]*\$\$/m.test(b.src))) expect({ s, text, out, missing: b.src }).toBeNull() })
+      // A lone "$$" is escaped as soon as something below it changes, in case that closes it. A table that starts like a list gets its outer pipes as soon as something above it changes.
+      const looksLikeList = (b: { node: PMNode; src: string }) => b.node.type.name === 'table' && /^ {0,3}(?:[-+*]|\d+[.)])\s/.test(b.src)
+      origin.blocks.forEach((b, i) => { if (i !== at && !out.includes(b.src) && !looksLikeList(b) && !(b.node.type.name !== 'math_block' && /^[ \t]*\$\$/m.test(b.src))) expect({ s, text, out, missing: b.src }).toBeNull() })
     }
   })
 
@@ -112,10 +113,14 @@ describe('random documents', () => {
       const free = () => { const from = kids[0]?.type.name === 'front_matter' ? 1 : 0; return from + Math.floor(r() * (kids.length - from)) }
       for (let k = 0; k < 1 + Math.floor(r() * 3) && kids.length > 1; k++) {
         const i = free()
-        const kind = Math.floor(r() * 4)
+        const kind = Math.floor(r() * 5)
         if (kind === 0) { kids.splice(i, 1); log.push('remove ' + i) }
         else if (kind === 1) { const j = free(); kids.splice(j, 0, ...kids.splice(i, 1)); log.push(`move ${i} to ${j}`) }
-        else if (kind === 2) { const extra = parseMarkdown(markdown(r)).doc.children.filter((c) => c.type.name !== 'front_matter'); kids.splice(i + 1, 0, ...extra.slice(0, 1)); log.push('add after ' + i) }
+        else if (kind === 4) {
+          // An image that gets a width is HTML from then on.
+          const text = kids[i].textContent.replace(/^!\[i\]\(a\.png\)/, '<img src="a.png" alt="i > j" width="50%" />')
+          if (kids[i].type.name === 'paragraph' && text !== kids[i].textContent) { kids[i] = kids[i].type.create(null, kids[i].type.schema.text(text)); log.push('size ' + i) }
+        } else if (kind === 2) { const extra = parseMarkdown(markdown(r)).doc.children.filter((c) => c.type.name !== 'front_matter'); kids.splice(i + 1, 0, ...extra.slice(0, 1)); log.push('add after ' + i) }
         else if (kids[i].type.name === 'paragraph') { kids[i] = parseMarkdown('- item').doc.child(0); log.push('bullet ' + i) }
       }
       if (!kids.length || kids.some((c) => c.type.name === 'paragraph' && !c.content.size)) continue

@@ -1,6 +1,5 @@
 /** Application shell of one document window: file lifecycle, commands, and UI wiring. */
 import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
-import { EditorSelection } from '@codemirror/state'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
 import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, PopupItem, Settings } from '../shared/types'
@@ -11,11 +10,13 @@ import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipb
 import { Editor } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
-import { nodesAt, type InlineNode } from './editor/inline'
+import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { basename, dirname, isInside, stem } from './editor/paths'
+import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
+import { formatSource } from './editor/source-format'
 import type { Align } from './editor/tags'
 import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
@@ -118,7 +119,9 @@ export class App {
       keys: init.keys,
       imageWidth: () => this.images.shownWidth(),
       previewWidth: (percent) => this.images.preview(percent),
+      endPreview: () => this.images.endPreview(),
       setWidth: (percent, joined) => this.images.resize(percent, joined),
+      textSize: () => { const { node } = this.editor.view.domAtPos(this.editor.view.state.selection.from); const el = node instanceof Element ? node : node.parentElement!; return parseFloat(getComputedStyle(el.closest('p, h1, h2, h3, h4, h5, h6, th, td') ?? el).fontSize) },
       focusEditor: () => this.editor.focus(),
       close: () => this.run('toggleToolbox')
     })
@@ -170,9 +173,13 @@ export class App {
     void window.cinnabar.setSettings(p)
   }
 
-  private get toolboxShown(): boolean { return this.settings.toolboxVisible && (this.toolboxWanted || window.innerWidth >= ROOM_FOR_TOOLBOX) }
+  /** Width of the window without the side bar. */
+  private get room(): number { return window.innerWidth - (this.settings.sidebarVisible ? $('sidebar').offsetWidth : 0) }
+  private get toolboxShown(): boolean { return this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX) }
   private showToolbox(): void {
     const shown = this.toolboxShown
+    // Beside the text there would be nothing left of it, so the toolbox lies over it.
+    $('toolbox').classList.toggle('over', this.room < ROOM_BESIDE_TOOLBOX)
     if ($('toolbox').hidden !== shown) return
     this.editor.keepPlace(() => { $('toolbox').hidden = !shown; document.body.classList.toggle('has-toolbox', shown) })
     this.status.toolbox.classList.toggle('on', shown)
@@ -279,6 +286,10 @@ export class App {
     // The size of a picture is known when it is there.
     $('content').addEventListener('load', () => this.toolbox.updateSoon(), true)
     window.addEventListener('resize', () => this.showToolbox())
+    // So is its share of the text when that gets narrower.
+    new ResizeObserver(() => requestAnimationFrame(() => { this.showToolbox(); this.toolbox.updateSoon() })).observe($('content'))
+    // Letters typed after a click there belong to the text.
+    $('statusbar').addEventListener('mousedown', (e) => e.preventDefault())
     $('content').addEventListener('contextmenu', (e) => void this.contextMenu(e))
     $('source').addEventListener('contextmenu', () => void window.cinnabar.popupMenu([{ role: 'cut', label: tr('剪切', 'Cut') }, { role: 'copy', label: tr('复制', 'Copy') }, { role: 'paste', label: tr('粘贴', 'Paste') }, { separator: true }, { role: 'selectAll', label: tr('全选', 'Select All') }]))
     // Files dropped outside the text open instead of navigating.
@@ -522,10 +533,11 @@ export class App {
       const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref]')
       if (!ref) { tip.hidden = true; return }
       let html = ''
-      this.editor.view.state.doc.forEach((x) => {
+      this.editor.view.state.doc.descendants((x) => {
         if (x.type === n.footnote_def && x.attrs.label === ref.dataset.ref) {
           x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)))}</p>`; return !c.isTextblock })
         }
+        return !x.isTextblock
       })
       tip.innerHTML = html || `<p>${tr('未定义的脚注', 'Undefined footnote')}</p>`
       tip.hidden = false
@@ -541,25 +553,25 @@ export class App {
   private pm(c: Command): Handler { return () => (this.editor.source ? false : this.editor.run(c)) }
 
   /** Inline formatting that also works in source mode and, for code blocks, declines. */
-  private wrap(open: string, close: string, match: (x: InlineNode) => boolean): Handler {
+  private wrap(open: string, close: string, is: Sign['is'], more: Partial<Sign> = {}): Handler {
+    const sign: Sign = { open, close, is, ...more }
     return () => {
       const cm = this.editor.source
-      if (!cm) return this.editor.run(cmd.toggleWrap(this.editor, open, close, match))
-      cm.dispatch(cm.state.changeByRange((r) => {
-        const text = cm.state.sliceDoc(r.from - open.length, r.from)
-        const after = cm.state.sliceDoc(r.to, r.to + close.length)
-        if (text === open && after === close) return { changes: [{ from: r.from - open.length, to: r.from }, { from: r.to, to: r.to + close.length }], range: EditorSelection.range(r.anchor - open.length, r.head - open.length) }
-        return { changes: [{ from: r.from, insert: open }, { from: r.to, insert: close }], range: EditorSelection.range(r.anchor + open.length, r.head + open.length) }
-      }))
+      if (!cm) return this.editor.run(cmd.toggleWrap(this.editor, sign))
+      const opts = this.editor.inlineOptions()
+      formatSource(cm, (parts) => toggleParts(parts, opts, sign), (text, at, word) => toggleAt(text, opts, at, sign, word))
       return true
     }
   }
-  private textStyle(prop: 'color' | 'font-size', value: unknown): boolean {
+  private textStyle(prop: StyleProp, value: unknown): boolean {
     const v = typeof value === 'string' ? value : null
-    if (!this.editor.source) return this.editor.run(setTextStyle(this.editor, prop, v))
-    return !!v && !!this.wrap(`<span style="${prop}:${v}">`, '</span>', () => false)()
+    const cm = this.editor.source
+    if (!cm) return this.editor.run(setTextStyle(this.editor, prop, v))
+    const opts = this.editor.inlineOptions()
+    formatSource(cm, (parts) => parts.map((p) => restyle(p.text, opts, p.from, p.to, prop, v)), (text, at, word) => restyleAt(text, opts, at, prop, v, word))
+    return true
   }
-  private html = (tag: string) => this.wrap(`<${tag}>`, `</${tag}>`, (x) => x.type === 'html' && x.value === tag)
+  private html = (...tags: string[]) => this.wrap(`<${tags[0]}>`, `</${tags[0]}>`, tagged(...tags))
 
   private handlers: Record<string, Handler> = {
     requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.cinnabar.closeWindow(true) } },
@@ -662,17 +674,17 @@ export class App {
     toc: this.pm(cmd.insertBlock(n.toc.create(), 'after')),
     frontMatter: this.pm(cmd.insertFrontMatter),
 
-    strong: this.wrap('**', '**', (x) => x.type === 'strong'),
-    em: this.wrap('*', '*', (x) => x.type === 'em'),
-    strike: this.wrap('~~', '~~', (x) => x.type === 'del'),
-    code: this.wrap('`', '`', (x) => x.type === 'code'),
-    inlineMath: this.wrap('$', '$', (x) => x.type === 'math'),
-    comment: this.wrap('<!--', '-->', () => false),
-    underline: this.html('u'),
+    strong: this.wrap('**', '**', either('strong', 'strong', 'b'), { tag: 'strong' }),
+    em: this.wrap('*', '*', either('em', 'em', 'i'), { tag: 'em' }),
+    strike: this.wrap('~~', '~~', either('del', 'del', 's'), { tag: 'del' }),
+    code: this.wrap('`', '`', either('code', 'code'), { solid: true }),
+    inlineMath: this.wrap('$', '$', either('math'), { solid: true }),
+    comment: this.wrap('<!--', '-->', () => false, { solid: true }),
+    underline: this.html('u', 'ins'),
     // With the Markdown extension turned off, fall back to HTML that every renderer understands.
-    highlight: () => (this.settings.highlight ? this.wrap('==', '==', (x) => x.type === 'mark') : this.html('mark'))(),
-    superscript: () => (this.settings.superscript ? this.wrap('^', '^', (x) => x.type === 'sup') : this.html('sup'))(),
-    subscript: () => (this.settings.subscript ? this.wrap('~', '~', (x) => x.type === 'sub') : this.html('sub'))(),
+    highlight: () => (this.settings.highlight ? this.wrap('==', '==', either('mark', 'mark'), { tag: 'mark' }) : this.html('mark'))(),
+    superscript: () => (this.settings.superscript ? this.wrap('^', '^', either('sup', 'sup'), { tag: 'sup' }) : this.html('sup'))(),
+    subscript: () => (this.settings.subscript ? this.wrap('~', '~', either('sub', 'sub'), { tag: 'sub' }) : this.html('sub'))(),
     clearFormat: () => !this.editor.source && this.editor.run(cmd.clearFormat(this.editor)),
     textColor: (v) => this.textStyle('color', v),
     textSize: (v) => this.textStyle('font-size', v),
@@ -792,23 +804,25 @@ export class App {
   }
 
   private async insertLink(): Promise<void> {
-    const { view, source } = this.editor
-    if (source) { this.wrap('[', ']()', () => false)(); return }
-    const at = cmd.inlineContext(view.state, this.editor)
-    if (!at) return
-    const existing = nodesAt(at.tree, at.from, at.to).find((x) => x.type === 'link')
-    if (existing) {
-      this.editor.run((s, d) => { d?.(s.tr.insertText(at.text.slice(existing.openEnd, existing.closeStart), at.start + existing.from, at.start + existing.to)); return true })
-      return
-    }
+    if (this.editor.source) { this.wrap('[', ']()', () => false, { solid: true })(); return }
+    if (!cmd.inlineContext(this.editor.view.state, this.editor)) return
     const clip = (await window.cinnabar.readClipboardText()).trim()
     const url = /^(https?:\/\/|mailto:)\S+$/i.test(clip) ? clip : ''
-    const { from, to } = view.state.selection
-    const text = view.state.doc.textBetween(from, to)
-    const t = view.state.tr.insertText(`[${text}](${url})`, from, to)
-    const caret = !text ? from + 1 : url ? from + text.length + url.length + 4 : from + text.length + 3
-    view.dispatch(t.setSelection(TextSelection.create(t.doc, caret)))
-    view.focus()
+    this.editor.run((state, dispatch) => {
+      const at = cmd.inlineContext(state, this.editor)
+      if (!at) return false
+      const { tr } = state
+      const existing = nodesAt(at.tree, at.from, at.to).find((x) => x.type === 'link')
+      if (existing) tr.insertText(at.text.slice(existing.openEnd, existing.closeStart), at.start + existing.from, at.start + existing.to)
+      else {
+        const text = at.text.slice(at.from, at.to)
+        tr.insertText(`[${text}](${url})`, at.start + at.from, at.start + at.to)
+        tr.setSelection(TextSelection.create(tr.doc, at.start + at.from + (!text ? 1 : url ? text.length + url.length + 4 : text.length + 3)))
+      }
+      dispatch?.(tr.scrollIntoView())
+      return true
+    })
+    this.editor.focus()
   }
 
   private async insertImage(): Promise<void> {
@@ -849,7 +863,7 @@ export class App {
     const title = stem(this.name)
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
-    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor), meta } : { html: await this.exportHtml(format) }) })
+    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor, format), meta } : { html: await this.exportHtml(format) }) })
     if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) })
     return r.ok ? r.path! : null
   }
@@ -923,8 +937,13 @@ export class App {
   }
 }
 
+/** Formatting is the same whether it is written in signs or as a tag. */
+const tagged = (...tags: string[]) => (x: InlineNode) => x.type === 'html' && tags.includes(x.value!)
+const either = (type: InlineType, ...tags: string[]) => (x: InlineNode) => x.type === type || tagged(...tags)(x)
+
 /** Below this width the toolbox would leave too little for the text; there it only comes when asked for. */
-const ROOM_FOR_TOOLBOX = 860
+const ROOM_WITH_TOOLBOX = 600
+const ROOM_BESIDE_TOOLBOX = 440
 
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'find', 'findNext', 'findPrev', 'replace',

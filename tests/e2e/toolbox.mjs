@@ -64,7 +64,7 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     assert.equal(await t.text(), 'one\n\n# two\n\n- three')
     await t.load('one word two')
     await t.caret('word', 2)
-    await t.page.evaluate(() => { const i = document.querySelector('.tool-custom input'); i.value = '#123456'; i.dispatchEvent(new Event('change')) })
+    await t.page.evaluate(() => { const i = document.querySelector('.tool-custom input'); i.focus(); i.value = '#123456'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')) })
     assert.equal(await t.text(), 'one <span style="color:#123456">word</span> two')
     await t.type('X')
     assert.equal(await t.text(), 'one <span style="color:#123456">woXrd</span> two')
@@ -108,6 +108,44 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     assert.equal(await align('- one\n- two\n', 'two', 'center'), '- one\n- <div align="center">two</div>\n')
     assert.match(await align('| a | b |\n| --- | --- |\n| c | d |\n', 'd', 'right'), /\| --- \| +-+: \|/)
     assert.ok(await pressed(t, 'align', 'right'))
+  },
+  'alignment takes what is meant and nothing else': async (t) => {
+    const align = async (md, from, to, value) => {
+      await t.load(md)
+      if (from) await t.page.evaluate(([a, b]) => { const { view } = window.__app.editor; const find = (w) => { let at = 0; view.state.doc.descendants((x, p) => { if (!at && x.isTextblock && x.textContent.includes(w)) at = p + 1 + x.textContent.indexOf(w) }); return at }; const T = Object.getPrototypeOf(view.state.selection).constructor; view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.between(view.state.doc.resolve(find(a)), view.state.doc.resolve(find(b) + b.length)))) }, [from, to])
+      else await t.press('Control+a')
+      await t.page.waitForTimeout(40)
+      await press(t, 'align', value)
+      return t.text()
+    }
+    // A table at the end does not make it a matter of columns.
+    assert.match(await align('# Title\n\ntext\n\n| a | b |\n| --- | --- |\n| c | d |\n', null, null, 'center'), /^<div align="center">\n\n# Title\n\ntext\n\n<\/div>\n\n\| a \| b \|\n\| --- \| --- \|/)
+    // What was centred and cannot be by itself stays so.
+    assert.equal(await align('<div align="center">\n\n# Title\n\n| a | b |\n| --- | --- |\n| c | d |\n\n</div>\n\ntext\n', null, null, 'center'), '<div align="center">\n\n# Title\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n\ntext\n\n</div>\n')
+    // Neighbours in the same block are left alone.
+    assert.equal(await align('p0\n\n<div align="center">\n\np1\n\np2\n\n</div>\n', 'p0', 'p1', 'right'), '<div align="right">\n\np0\n\np1\n\n</div>\n\n<div align="center">p2</div>\n')
+    // A list in the middle goes back as a whole.
+    const list = '<div align="center">\n\n- one\n- two\n\n</div>\n'
+    assert.equal(await align(list, 'two', 'two', 'center'), '- one\n- two\n')
+    assert.equal(await align(list, 'two', 'two', 'left'), '- one\n- two\n')
+    assert.equal(await align('- [ ] a\n- [ ] b\n', 'b', 'b', 'center'), '- [ ] a\n- [ ]\n  <div align="center">b</div>\n')
+  },
+  'keys at the edges of aligned text': async (t) => {
+    await t.load('- one\n- <div align="center">two</div>\n')
+    await t.caret('two', 3)
+    await t.press('Enter', 'Enter')
+    await t.type('three')
+    assert.match(await t.text(), /^- one\n+- <div align="center">two<\/div>\n+  three\n$/)
+    await t.load('- one\n\n<div align="center">two</div>\n')
+    await t.caret('two')
+    await t.press('Backspace')
+    assert.equal(await t.text(), '- one\n\ntwo\n')
+    await t.load('<div align="center">center</div>\n')
+    await t.caret('center', 6)
+    await t.cmd('sourceMode')
+    await t.page.keyboard.type('X')
+    assert.equal(await t.text(), '<div align="center">centerX</div>\n')
+    await t.cmd('sourceMode')
   },
   'aligned text of others is kept as it is and can be edited': async (t) => {
     const md = '<p align="center">\n  <img src="small.svg" width="100">\n</p>\n\n<center>图 1</center>\n\n<div align="center">\n\n**粗** 字\n\n</div>\n\n<div align="center" class="k">x</div>\n'
@@ -168,6 +206,137 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     await t.cmd('imageWidth', 0)
     assert.equal(await t.text(), '<div align="center"><img src="small.svg" /></div>\n')
   },
+  'the slider can be let go where it was taken, and cancelled': async (t) => {
+    const md = 'x\n\n<img src="small.svg" width="50%" height="300" />\n'
+    await t.load(md)
+    await t.page.waitForTimeout(80)
+    await t.page.locator('.md-image').click()
+    await t.page.waitForTimeout(60)
+    const size = () => t.page.evaluate(() => { const r = document.querySelector('.md-image img').getBoundingClientRect(); return [r.width, r.height] })
+    const before = await size()
+    const box = await t.page.locator('#image-width').boundingBox()
+    const x = (p) => box.x + 8 + (box.width - 16) * (p - 5) / 95
+    const y = box.y + box.height / 2
+    await t.page.mouse.move(x(50), y)
+    await t.page.mouse.down()
+    const start = Number(await t.page.locator('#image-width').inputValue())
+    await t.page.mouse.move(x(70), y, { steps: 3 })
+    assert.notDeepEqual(await size(), before)
+    await t.page.mouse.move(x(50), y, { steps: 3 })
+    await t.page.mouse.up()
+    await t.page.waitForTimeout(60)
+    if (start === 50) assert.deepEqual(await size(), before)
+    assert.ok(await inText(t))
+    await t.load(md)
+    await t.page.waitForTimeout(80)
+    await t.page.locator('.md-image').click()
+    await t.page.waitForTimeout(60)
+    const release = await slide(t, 80)
+    await t.press('Escape')
+    assert.deepEqual(await size(), before)
+    await t.page.mouse.move(x(30), y, { steps: 3 })
+    await release()
+    assert.equal(await t.text(), md)
+    assert.deepEqual(await size(), before)
+    assert.ok(await inText(t))
+    // Undone, the slider shows what holds again.
+    await t.page.locator('#image-width').focus()
+    await t.press('ArrowLeft')
+    await t.page.waitForTimeout(80)
+    assert.equal(await t.page.locator('.tool-slider output').textContent(), '49%')
+    await t.press('Control+z')
+    await t.page.waitForTimeout(120)
+    assert.equal(await t.page.locator('.tool-slider output').textContent(), '50%')
+  },
+  'a colour of your own goes to the words that were selected': async (t) => {
+    const mix = (c) => t.page.evaluate((v) => { const i = document.querySelector('.tool-custom input'); i.focus(); i.value = v; i.dispatchEvent(new Event('input')) }, c)
+    await t.load('one two three\n\nfour five six')
+    await select(t, 'one')
+    await mix('#123456')
+    // The click that closes the palette comes before the change is reported.
+    await t.page.locator('#write p').last().click()
+    await t.page.evaluate(() => document.querySelector('.tool-custom input').dispatchEvent(new Event('change')))
+    assert.equal(await t.text(), '<span style="color:#123456">one</span> two three\n\nfour five six')
+    // It has a button of its own from then on.
+    await select(t, 'five')
+    await press(t, 'textColor', '#123456')
+    assert.match(await t.text(), /four <span style="color:#123456">five<\/span> six/)
+    await t.load('<span style="color:blue">one</span>')
+    await t.caret('one', 1)
+    await t.page.waitForTimeout(60)
+    assert.equal(await t.page.locator('.tool-custom input').inputValue(), '#0000ff')
+    // Letters are for the text, wherever the focus is.
+    await t.page.locator('.tool-custom input').focus()
+    await t.page.keyboard.type('X')
+    assert.equal(await t.text(), '<span style="color:blue">oXne</span>')
+    await t.page.locator('#statusbar .status-item').last().click()
+    await t.page.keyboard.type('Y')
+    assert.equal(await t.text(), '<span style="color:blue">oXYne</span>')
+    await t.press('Control+Shift+b')
+  },
+  'formats what is typed next where no word is': async (t) => {
+    await t.load('')
+    await press(t, 'textColor', '#d0402b')
+    await t.type('abc')
+    assert.equal(await t.text(), '<span style="color:#d0402b">abc</span>\n')
+    await t.load('')
+    await t.page.locator('.tool-size button').last().click()
+    await t.page.waitForTimeout(40)
+    await press(t, 'textColor', '#d0402b')
+    await t.page.locator('.tool-size button').first().click()
+    await press(t, 'textColor')
+    assert.equal((await t.text()).trim(), '')
+  },
+  'shows what holds for all that is selected': async (t) => {
+    await t.load('<div align="center">\n\n**one**\n\n**two**\n\n</div>\n')
+    await t.press('Control+a')
+    assert.ok(await pressed(t, 'align', 'center') && await pressed(t, 'strong') && !await pressed(t, 'em'))
+    await press(t, 'strong')
+    assert.equal(await t.text(), '<div align="center">\n\none\n\ntwo\n\n</div>\n')
+    await t.load('- one\n- two\n')
+    await t.press('Control+a')
+    assert.ok(await pressed(t, 'bulletList'))
+    for (const size of ['110%', '125%']) { await t.page.locator('.tool-size button').last().click(); await t.page.waitForTimeout(40); assert.equal(await t.page.locator('.tool-size output').textContent(), size) }
+    assert.equal(await t.text(), '- <span style="font-size:125%">one</span>\n- <span style="font-size:125%">two</span>\n')
+    // Formatting others wrote as HTML goes with the same button.
+    await t.load('<b>word</b> <i>x</i>')
+    await t.caret('word', 2)
+    assert.ok(await pressed(t, 'strong'))
+    await press(t, 'strong')
+    assert.equal(await t.text(), 'word <i>x</i>')
+    // A size in pixels is measured against the text around it, and the steps go in the right direction.
+    await t.load('# <span style="font-size:1px">Title</span>')
+    await t.caret('Title', 1)
+    await t.page.waitForTimeout(60)
+    assert.ok(await t.page.locator('.tool-size button').first().isDisabled())
+  },
+  'colour holds for bold words in every theme': async (t) => {
+    for (const theme of ['night', 'dengxia', 'sujian']) {
+      await t.page.evaluate((x) => window.__app.patch({ theme: x }), theme)
+      await t.page.waitForTimeout(150)
+      await t.load('<span style="color:#ff0000">a **b** *c* [d](u)</span>\n\nx')
+      assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write p:first-child :is(strong, em, a)')].map((e) => getComputedStyle(e).color)), Array(3).fill('rgb(255, 0, 0)'), theme)
+    }
+    await t.page.evaluate(() => window.__app.patch({ theme: 'sujian' }))
+  },
+  'source mode takes colours away and leaves signs of lists alone': async (t) => {
+    await t.load('- one two\n\n**a** b\n')
+    await t.cmd('sourceMode')
+    const all = (from, to) => t.page.evaluate(([a, b]) => { const cm = window.__app.editor.source; cm.dispatch({ selection: { anchor: a, head: b } }) }, [from, to])
+    await all(0, 9)
+    await press(t, 'textColor', '#d0402b')
+    await press(t, 'strong')
+    assert.match(await t.text(), /^- (?:\*\*<span style="color:#d0402b">one two<\/span>\*\*|<span style="color:#d0402b">\*\*one two\*\*<\/span>)\n/)
+    await press(t, 'textColor')
+    await press(t, 'strong')
+    assert.match(await t.text(), /^- one two\n/)
+    await all(13, 14)
+    await press(t, 'em')
+    assert.match(await t.text(), /\n\*{3}a\*{3} b\n$/)
+    await press(t, 'em')
+    assert.match(await t.text(), /\n\*\*a\*\* b\n$/)
+    await t.cmd('sourceMode')
+  },
   'only what applies can be pressed': async (t) => {
     await t.load('text\n\n```js\nlet a = 1\n```\n')
     await t.caret('let a')
@@ -200,10 +369,19 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     assert.equal(await t.page.evaluate(() => window.__app.settings.toolboxVisible), false)
     await t.press('Control+Shift+b')
     await t.page.evaluate(() => { window.__app.toolboxWanted = false })
-    await size(700)
+    await size(560)
     assert.ok(!await shown())
     await t.press('Control+Shift+b')
     assert.ok(await shown())
+    // It stays inside the window, whatever the side bar takes.
+    for (const sidebar of [false, true]) {
+      await t.page.evaluate((v) => window.__app.patch({ sidebarVisible: v }), sidebar)
+      await size(500)
+      const box = await t.page.locator('#toolbox').boundingBox()
+      assert.ok(await shown() && Math.abs(box.x + box.width - 500) < 1, JSON.stringify(box))
+      assert.equal(await t.page.evaluate(() => document.documentElement.scrollWidth), 500)
+    }
+    await t.page.evaluate(() => window.__app.patch({ sidebarVisible: false }))
     await size(1100)
     assert.ok(await shown())
   },

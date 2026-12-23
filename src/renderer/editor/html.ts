@@ -1,11 +1,12 @@
 /** Document -> HTML, for export, printing and the clipboard. Uses the same inline parser as the editor. */
 import type { Node as PMNode } from 'prosemirror-model'
 import { columnStyles } from './columns'
-import { escapeHtml } from './entities'
+import { decodeEntities, escapeHtml } from './entities'
 import { highlightToHtml, langOf } from './highlight'
 import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { hasInline, n } from './schema'
+import { TAG_REST } from './tags'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 
@@ -34,9 +35,10 @@ export function styleAttrs(tag: string, raw: string | undefined): Record<string,
   if (a.style) out.style = safeStyle(a.style)
   if (tag === 'font') {
     const parts = [a.color && `color:${a.color}`, a.face && `font-family:${a.face}`, a.size && `font-size:${['x-small', 'small', 'medium', 'large', 'x-large', 'xx-large', 'xxx-large'][Math.max(0, Math.min(6, Number(a.size) - 1))] ?? 'medium'}`]
-    out.style = safeStyle(parts.filter(Boolean).join(';'))
+    out.style = safeStyle([...parts, a.style].filter(Boolean).join(';'))
   }
   for (const k of ['title', 'class', 'id', 'dir', 'lang']) if (a[k]) out[k] = a[k]
+  if (tag === 'a' && a.name) out.name = a.name
   if (tag === 'a' && a.href && safeHref(a.href) === a.href) out.href = a.href
   return out
 }
@@ -252,4 +254,5 @@ function balanced(html: string): boolean {
 
 /** The author's HTML with loadable media addresses. This comes before cleaning, which would take `C:` for a protocol. */
 const withSources = (html: string, o: HtmlOptions): string =>
-  html.replace(/(<(?:img|video|audio|source)\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_m, a, s, t) => `${a}"${escapeHtml(o.src((s ?? t).replace(/&amp;/g, '&')))}"`)
+  html.replace(MEDIA, (_m, a, s, t, u) => `${a}"${escapeHtml(o.src(decodeEntities(s ?? t ?? u)))}"`)
+const MEDIA = new RegExp(`(<(?:img|video|audio|source)\\b${TAG_REST}?\\ssrc\\s*=\\s*)(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gi')

@@ -14,14 +14,18 @@ export interface ToolboxHost {
   imageWidth(): number | null
   /** Shows a width without writing it into the text. */
   previewWidth(percent: number): void
+  /** Puts the picture back as it was. */
+  endPreview(): void
   setWidth(percent: number, joined: boolean): void
+  /** Size of the text around the caret without a size of its own, in pixels. */
+  textSize(): number
   focusEditor(): void
   close(): void
 }
 
 /** Commands on whole texts that source mode has too. */
-const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'image'])
-const SIZES = [70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
+const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage'])
+const SIZES = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 
 interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
 
@@ -34,6 +38,11 @@ export class Toolbox {
   private ownSize: HTMLButtonElement
   private size = h('output')
   private custom: HTMLInputElement
+  /** Gives the colour that was mixed last once more. */
+  private again: HTMLButtonElement
+  private smaller: HTMLButtonElement
+  private larger: HTMLButtonElement
+  private dragging = false
   private pictures: HTMLElement
   private tables: HTMLElement
   private sizeNow = 100
@@ -45,27 +54,51 @@ export class Toolbox {
     el.addEventListener('keydown', (e) => this.onKey(e))
 
     const text = (s: FormatState) => s.text
+    const single = (s: FormatState) => s.single
     const letter = (id: string, label: string, sign: string) => this.tool(id, label, h('span', { className: `tool-${id}`, ariaHidden: 'true' }, sign), { on: (s) => s.on.has(id), can: text })
     const pic = (id: string, label: string, o: Partial<Tool> = {}, name = id) => this.tool(id, label, icon(name), { on: (s) => s.on.has(id), can: text, ...o })
     const align = (value: string, label: string) => pic('align', label, { arg: value, on: (s) => s.align === value }, `align-${value}`)
-    const wide = (id: string, label: string, name = id) => this.tool(id, label, [icon(name), h('span', null, label)], { can: () => true })
+    const wide = (id: string, label: string, name = id, o: Partial<Tool> = {}) => this.tool(id, label, [icon(name), h('span', null, label)], { can: () => true, ...o })
+    // In other source a code block has no place; in one of its own kind the button turns it back into text.
+    const source = (id: string) => ({ on: (s: FormatState) => s.block === id, can: (s: FormatState) => s.block === id || s.block !== null })
 
     this.custom = h('input', { type: 'color', value: '#d0402b', title: tr('其他颜色', 'Another colour'), ariaLabel: tr('其他颜色', 'Another colour') })
-    this.custom.onchange = () => { host.run('textColor', this.custom.value); host.focusEditor() }
+    // The click that closes the palette also moves the selection, and only then `change` comes. The field has lost the focus before that.
+    let picked: string | null = null
+    const apply = () => {
+      if (!picked) return
+      localStorage.setItem(LAST_COLOUR, picked)
+      host.run('textColor', picked)
+      picked = null
+    }
+    this.custom.oninput = () => { picked = this.custom.value }
+    this.custom.onblur = apply
+    this.custom.onchange = () => { apply(); host.focusEditor() }
+    this.again = this.tool('textColor', tr('上次调的颜色', 'The last colour you mixed'), h('span', { className: 'tool-color', ariaHidden: 'true' }), { arg: '', on: (s) => plainColour(s.color) === this.again.dataset.arg, can: text })
+    this.again.onclick = () => host.run('textColor', this.again.dataset.arg)
     const none = this.tool('textColor', tr('默认颜色', 'Default colour'), h('span', { className: 'tool-nocolor', ariaHidden: 'true' }), { arg: null, on: (s) => !s.color, can: text })
     const colors = textColors().map(({ value, label }) => {
       const dot = h('span', { className: 'tool-color', ariaHidden: 'true' })
       dot.style.background = value
-      return this.tool('textColor', label, dot, { arg: value, on: (s) => s.color?.toLowerCase() === value, can: text })
+      return this.tool('textColor', label, dot, { arg: value, on: (s) => plainColour(s.color) === value, can: text })
     })
 
     this.slider = h('input', { type: 'range', id: 'image-width', min: 5, max: 100, step: 1 })
     // Focus goes back to the text after dragging, but stays while the arrow keys are used.
-    let dragged = false
-    this.slider.onpointerdown = () => { dragged = true }
+    let cancelled = false
+    const finish = () => { this.dragging = cancelled = false; host.endPreview(); this.readWidth(); host.focusEditor() }
+    this.slider.onpointerdown = () => { this.dragging = true; cancelled = false }
+    // Let go where it was taken, it reports no change.
+    window.addEventListener('pointerup', () => { if (this.dragging) setTimeout(() => { if (this.dragging) finish() }) })
+    this.slider.onpointercancel = finish
     this.slider.onfocus = () => this.readWidth()
-    this.slider.oninput = () => { this.showWidth(Number(this.slider.value)); host.previewWidth(Number(this.slider.value)) }
-    this.slider.onchange = () => { host.setWidth(Number(this.slider.value), !dragged); if (dragged) host.focusEditor(); else this.slider.focus(); dragged = false }
+    this.slider.oninput = () => { if (cancelled) { this.readWidth(); return } this.showWidth(Number(this.slider.value)); host.previewWidth(Number(this.slider.value)) }
+    this.slider.onchange = () => {
+      if (cancelled) return
+      host.setWidth(Number(this.slider.value), !this.dragging)
+      if (this.dragging) { this.dragging = false; host.focusEditor() } else this.slider.focus()
+    }
+    this.slider.onkeydown = (e) => { if (e.key === 'Escape' && this.dragging) { e.stopPropagation(); cancelled = true; host.endPreview(); this.readWidth() } }
     this.ownSize = h('button', { type: 'button', onclick: () => host.run('imageWidth', 0) }, tr('原始大小', 'Original size'))
     this.pictures = h('div', { className: 'tool-picture' }, h('div', { className: 'tool-slider' }, h('label', { htmlFor: 'image-width' }, tr('宽度', 'Width')), this.slider, this.width),
       h('div', { className: 'tool-links' }, this.ownSize, h('button', { type: 'button', onclick: () => host.run('imageReveal') }, tr('打开位置', 'Show file'))))
@@ -74,7 +107,9 @@ export class Toolbox {
       inTable('tableRowAbove', tr('上方加行', 'Row above')), inTable('tableRowBelow', tr('下方加行', 'Row below')), inTable('tableColBefore', tr('左侧加列', 'Column before')), inTable('tableColAfter', tr('右侧加列', 'Column after')),
       inTable('tableDeleteRow', tr('删除行', 'Delete row')), inTable('tableDeleteCol', tr('删除列', 'Delete column')))
 
-    const step = (by: number, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
+    const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
+    this.smaller = step(-1, tr('减小字号', 'Smaller text'), '−')
+    this.larger = step(1, tr('增大字号', 'Larger text'), '+')
     el.append(
       h('header', null, h('h2', null, tr('工具箱', 'Toolbox')), h('button', { type: 'button', className: 'tool-close', title: tr('关闭工具箱', 'Close the toolbox') + this.key('toggleToolbox'), ariaLabel: tr('关闭工具箱', 'Close the toolbox'), onclick: () => host.close() }, icon('close'))),
       h('div', { className: 'tool-scroll' },
@@ -85,14 +120,14 @@ export class Toolbox {
           this.tool('superscript', tr('上标', 'Superscript'), h('span', { ariaHidden: 'true' }, 'x', h('sup', null, '2')), { on: (s) => s.on.has('superscript'), can: text }),
           this.tool('subscript', tr('下标', 'Subscript'), h('span', { ariaHidden: 'true' }, 'x', h('sub', null, '2')), { on: (s) => s.on.has('subscript'), can: text }),
           pic('code', tr('代码', 'Code'), {}, 'source'), pic('inlineMath', tr('公式', 'Formula'), {}, 'formula'), pic('clearFormat', tr('清除样式', 'Clear formatting'), { on: undefined }, 'clear')),
-        this.group(tr('颜色', 'Colour'), 'tool-colors', none, ...colors, h('label', { className: 'tool-custom' }, this.custom)),
-        h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), step(-1, tr('减小字号', 'Smaller text'), '−'), this.size, step(1, tr('增大字号', 'Larger text'), '+')),
+        this.group(tr('颜色', 'Colour'), 'tool-colors', none, ...colors, this.again, h('label', { className: 'tool-custom' }, this.custom)),
+        h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), this.smaller, this.size, this.larger),
         this.group(tr('段落', 'Paragraph'), 'tool-grid',
           align('left', tr('靠左', 'Align left')), align('center', tr('居中', 'Centre')), align('right', tr('靠右', 'Align right')), pic('outdent', tr('减少缩进', 'Outdent'), { on: undefined, can: inList }), pic('indent', tr('增加缩进', 'Indent'), { on: undefined, can: inList }),
           pic('bulletList', tr('无序列表', 'Bulleted list'), { can: outsideTable }), pic('orderedList', tr('有序列表', 'Numbered list'), { can: outsideTable }), pic('taskList', tr('任务列表', 'Task list'), { can: outsideTable }), pic('quote', tr('引用', 'Quote'), { can: outsideTable })),
         h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures),
         this.group(tr('插入', 'Insert'), 'tool-pairs',
-          wide('link', tr('链接', 'Link')), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block')), wide('mathBlock', tr('公式块', 'Formula'), 'formula'), wide('footnote', tr('脚注', 'Footnote')), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents'))),
+          wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents'))),
         this.tables))
     this.update()
   }
@@ -113,6 +148,8 @@ export class Toolbox {
   /** In a group the arrow keys lead from button to button; Tab leads to the next group. */
   private onKey(e: KeyboardEvent): void {
     if (e.key === 'Escape') { e.stopPropagation(); this.host.focusEditor(); return }
+    // No letter means anything here, so it is meant for the text.
+    if ((e.key.length === 1 && e.key !== ' ' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) { this.host.focusEditor(); return }
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
     const group = (e.target as HTMLElement).closest('[role=toolbar]')
     if (!by || !group || !(e.target as HTMLElement).matches('button')) return
@@ -123,19 +160,26 @@ export class Toolbox {
     next.focus()
   }
 
-  private stepSize(by: number): void {
-    const at = SIZES.findIndex((x) => x >= this.sizeNow)
-    const exact = SIZES[at] === this.sizeNow
-    const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, (at < 0 ? SIZES.length : at) + (by > 0 && !exact ? 0 : by)))]
-    this.host.run('textSize', next === 100 ? null : `${next}%`)
+  private nextSize(by: -1 | 1): number | undefined { return by > 0 ? SIZES.find((x) => x > this.sizeNow) : SIZES.findLast((x) => x < this.sizeNow) }
+  private stepSize(by: -1 | 1): void {
+    const next = this.nextSize(by)
+    if (next) this.host.run('textSize', next === 100 ? null : `${next}%`)
   }
 
   private readWidth(): void {
     const width = this.host.imageWidth()
+    // For a moment after a change the picture is not there yet; a slider that is switched off would lose the focus.
+    if (width === null && document.activeElement === this.slider) return
     this.slider.disabled = width === null
     if (width !== null) { this.slider.value = String(width); this.showWidth(width) } else this.width.textContent = ''
   }
   private showWidth(percent: number): void { this.width.textContent = `${percent}%` }
+
+  /** A size from the text in percent of the text around it. */
+  private percentOf(size: string | null): number {
+    const [, number, unit] = /^([\d.]+)(%|em|px|pt)$/.exec(size?.trim() ?? '') ?? []
+    return number ? Math.round(Number(number) * (unit === '%' ? 1 : unit === 'em' ? 100 : 100 * (unit === 'pt' ? 4 / 3 : 1) / this.host.textSize())) : 100
+  }
 
   /** Shows what holds at the caret, once for all changes of a frame. */
   updateSoon(): void { if (!this.el.hidden) this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.update() }) }
@@ -143,6 +187,9 @@ export class Toolbox {
   update(): void {
     if (this.el.hidden) return
     const s = this.host.state()
+    const last = localStorage.getItem(LAST_COLOUR)
+    this.again.hidden = !last
+    if (last && this.again.dataset.arg !== last) { this.again.dataset.arg = last; (this.again.firstChild as HTMLElement).style.background = last }
     for (const t of this.tools) {
       const off = s ? !t.can(s) : !IN_SOURCE.has(t.id)
       if (t.el.disabled !== off) t.el.disabled = off
@@ -156,18 +203,20 @@ export class Toolbox {
       for (const b of all) { const at = b === stop ? 0 : -1; if (b.tabIndex !== at) b.tabIndex = at }
     }
     this.custom.disabled = !!s && !s.text
-    const own = !!s?.color && !textColors().some((c) => c.value === s.color!.toLowerCase())
-    this.custom.parentElement!.classList.toggle('on', own)
-    if (own && /^#[0-9a-f]{6}$/i.test(s!.color!)) this.custom.value = s!.color!.toLowerCase()
-    this.sizeNow = percentOf(s?.size ?? null)
+    const own = s?.color ? plainColour(s.color) : null
+    const mixed = !!own && !textColors().some((c) => c.value === own)
+    if (mixed && document.activeElement !== this.custom) this.custom.value = own
+    this.custom.parentElement!.classList.toggle('on', mixed && own !== this.again.dataset.arg)
+    this.sizeNow = this.percentOf(s?.size ?? null)
     this.size.textContent = !s?.size ? tr('默认', 'Default') : /%$/.test(s.size) ? `${this.sizeNow}%` : s.size
-    for (const b of this.el.querySelectorAll<HTMLButtonElement>('.tool-size button')) b.disabled = !s?.text
+    this.smaller.disabled = !s?.text || !this.nextSize(-1)
+    this.larger.disabled = !s?.text || !this.nextSize(1)
 
     const picture = !!s?.image
     this.pictures.hidden = !picture
     this.hint.hidden = picture
     this.hint.textContent = s ? tr('点一下图片，这里就能调大小。', 'Click a picture to resize it here.') : tr('源代码模式下不能调图片大小。', 'Pictures cannot be resized in source mode.')
-    if (picture && document.activeElement !== this.slider) this.readWidth()
+    if (picture && !this.dragging) this.readWidth()
     this.ownSize.disabled = !s?.image?.sized
     this.tables.hidden = !s?.inTable
   }
@@ -176,8 +225,14 @@ export class Toolbox {
 const inList = (s: FormatState) => ['bulletList', 'orderedList', 'taskList'].some((id) => s.on.has(id))
 const outsideTable = (s: FormatState) => s.text && !s.inTable
 
-/** A size from the text in percent of the text around it. */
-function percentOf(size: string | null): number {
-  const m = /^([\d.]+)(%|em|px)$/.exec(size?.trim() ?? '')
-  return m ? Math.round(Number(m[1]) * { '%': 1, em: 100, px: 100 / parseFloat(getComputedStyle(document.documentElement).fontSize) }[m[2] as '%']) : 100
+const LAST_COLOUR = 'last-colour'
+let brush: CanvasRenderingContext2D | null = null
+/** A colour from the text as `#rrggbb`: `blue`, `#00f` and `rgb(0, 0, 255)` are one. */
+function plainColour(color: string | null): string | null {
+  if (!color) return null
+  brush ??= document.createElement('canvas').getContext('2d')!
+  brush.fillStyle = '#010203'
+  brush.fillStyle = color
+  const read = String(brush.fillStyle)
+  return /^#[0-9a-f]{6}$/.test(read) && read !== '#010203' ? read : null
 }

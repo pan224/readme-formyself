@@ -33,8 +33,8 @@ try {
       await t.page.evaluate(async ([p, w]) => {
         const { editor, images } = window.__app
         await images.insertPaths([p])
-        // The title carries the identity of the picture.
-        editor.setAddresses((r) => { const { view } = editor; return view.state.doc.textBetween(r.to, r.to + 1) === ')' ? `${view.state.doc.textBetween(r.from, r.to)} "${w}"` : null }, false)
+        // The title carries the identity of the picture. Undoing takes it off alone, so there may be others without one.
+        editor.setAddresses((r) => { const { view } = editor; return r.to + 1 === view.state.selection.from && view.state.doc.textBetween(r.to, r.to + 1) === ')' ? `${view.state.doc.textBetween(r.from, r.to)} "${w}"` : null }, false)
       }, [path, width])
     } else if (op === 'up') await t.press('Alt+ArrowUp')
     else if (op === 'down') await t.press('Alt+ArrowDown')
@@ -60,10 +60,10 @@ try {
       if (h) h[1] ??= ''
       if (h) chapter = null // Titles that hold images themselves are checked for the pictures only.
       if (h && !/[![]/.test(h[1])) chapter = h[1].trim().replace(/-(?=\d)/g, '_') || '文'
-      for (const m of line.matchAll(/!\[[^\]]*\]\(([^\s)]+) "(\d+)"\)/g)) {
+      for (const m of line.matchAll(/!\[[^\]]*\]\(([^\s)]+)(?: "(\d+)")?\)/g)) {
         const file = join(dirname(join(t.work, '文.md')), decodeURIComponent(m[1]))
         assert.ok(existsSync(file), `missing ${m[1]}`)
-        assert.match(readFileSync(file, 'utf8'), new RegExp(`width="${m[2]}"`), `${m[1]} shows another picture`)
+        if (m[2]) assert.match(readFileSync(file, 'utf8'), new RegExp(`width="${m[2]}"`), `${m[1]} shows another picture`)
         // An image shown twice is named after its first place.
         if (seen.has(file)) continue
         seen.add(file)

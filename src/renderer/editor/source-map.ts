@@ -1,5 +1,6 @@
 /** Where the text inside a block stands in the block's Markdown, for moving between the page and its source. */
 import type { Node as PMNode } from 'prosemirror-model'
+import { n } from './schema'
 
 interface Line {
   /** Position in the document, counted from the block's own. */
@@ -23,8 +24,11 @@ function lines(block: PMNode, src: string): Line[] {
       offset += text.length + 1
     }
   }
+  // The words of a tag are no text: `center` in `<div align="center">center</div>`.
+  const skip = (node: PMNode) => { const tag = node.type === n.aligned && /<(?:div|p|center)\b[^>]*>/i.exec(src.slice(cursor)); if (tag) cursor += tag.index + tag[0].length }
+  skip(block)
   if (block.isTextblock) add(block, 1)
-  else block.descendants((node, pos) => { if (node.isTextblock) add(node, pos + 2); return !node.isTextblock })
+  else block.descendants((node, pos) => { skip(node); if (node.isTextblock) add(node, pos + 2); return !node.isTextblock })
   return out
 }
 

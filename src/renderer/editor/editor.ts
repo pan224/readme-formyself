@@ -535,7 +535,8 @@ export class Editor implements LiveContext {
       at++
     } else if (pos === undefined) tr = tr.deleteSelection()
     tr.insertText(text, at)
-    this.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + text.length)).scrollIntoView())
+    this.view.dispatch(closeHistory(tr.setSelection(TextSelection.create(tr.doc, at + text.length)).scrollIntoView()))
+    this.view.dispatch(closeHistory(this.view.state.tr))
     this.view.focus()
   }
 

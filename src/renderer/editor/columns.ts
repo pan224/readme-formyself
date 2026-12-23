@@ -6,10 +6,12 @@
  * turns into `min-width`: the page finds the widths by itself, at any size and in exported files too.
  */
 import type { Node as PMNode } from 'prosemirror-model'
-import type { InlineNode } from './inline'
+import { parseAttrs, type InlineNode } from './inline'
 
 /** Cells longer than this (in em) are prose, which may wrap: about 16 Chinese characters or 30 letters. */
 const PHRASE = 16
+/** A picture with a width of its own gets that much, up to this. */
+const PICTURE = 60
 /** Horizontal padding and border of a cell in content.css, in pixels. */
 const CELL_EDGE = 27
 
@@ -56,7 +58,12 @@ export function cellWidth(text: string, nodes: InlineNode[]): number {
   return Math.max(longest, line)
 }
 
-const cells = new WeakMap<PMNode, { tree: InlineNode[]; width: number }>()
+/** Width of the widest image that has one in pixels. Without a size an image fits itself into its column. */
+function pictureWidth(nodes: InlineNode[]): number {
+  return Math.max(0, ...nodes.map((x) => (x.type === 'htmltag' && x.value === 'img' ? (Number(/^\s*([\d.]+)(?:px)?\s*$/.exec(parseAttrs(x.attrs).width ?? '')?.[1]) || 0) / 16 : pictureWidth(x.children))))
+}
+
+const cells = new WeakMap<PMNode, { tree: InlineNode[]; width: number; picture: number }>()
 
 /** The values of `--fill` for a table and of `--w` for its columns. */
 export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]): { fill: string; widths: string[] } {
@@ -65,10 +72,10 @@ export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]
     const node = cell.child(0)
     const t = tree(node)
     let hit = cells.get(node)
-    if (hit?.tree !== t) cells.set(node, hit = { tree: t, width: cellWidth(node.textContent, t) })
-    need[i] = Math.max(need[i] ?? 0, hit.width * (r ? 1 : 1.07))
+    if (hit?.tree !== t) cells.set(node, hit = { tree: t, width: cellWidth(node.textContent, t), picture: pictureWidth(t) })
+    need[i] = Math.max(need[i] ?? 0, Math.min(PHRASE, hit.width * (r ? 1 : 1.07) + 0.2), Math.min(PICTURE, hit.picture))
   }))
-  const em = need.map((w) => Math.ceil(Math.min(PHRASE, Math.max(1, w + 0.2)) * 10) / 10)
+  const em = need.map((w) => Math.ceil(Math.max(1, w) * 10) / 10)
   // The level up to which every column can be served when the width does not suffice for all: with the k narrowest
   // served in full, the others share what is left. The right k is the one that gives most.
   const rest = `100cqw - ${CELL_EDGE * em.length + 2}px`

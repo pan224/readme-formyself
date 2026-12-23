@@ -344,8 +344,13 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
           const rest = text.slice(i)
           let m = BARE_URL.exec(rest)
           if (m) {
-            let url = m[0].replace(/(?:[?!.,:*_~'";]|&[a-z0-9]+;)+$/i, '')
-            while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1)
+            let url = m[0]
+            // One thing after the other: `(see **http://x.org**)`.
+            for (let before = ''; before !== url;) {
+              before = url
+              url = url.replace(/(?:[?!.,:*_~'";]|&[a-z0-9]+;)+$/i, '')
+              while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1)
+            }
             const end = i + url.length
             parts.push(node('url', i, end, i, end, { href: /^www\./i.test(url) ? 'http://' + url : url }))
             i = end
@@ -365,16 +370,19 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
 }
 
 /** Things that are content rather than formatting, or that would turn into formatting without their marker. */
-const isObject = (n: InlineNode) => n.type === 'footnote' || n.type === 'comment' || n.type === 'image' || n.type === 'escape' || n.type === 'entity' || (n.type === 'htmltag' && n.value === 'img')
+const isObject = (n: InlineNode) => n.type === 'footnote' || n.type === 'comment' || n.type === 'image' || n.type === 'escape' || n.type === 'entity' || n.type === 'math' || (n.type === 'htmltag' && (n.value === 'img' || n.value === 'br'))
+const EVERYTHING: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map() }
+/** Code that would turn into markup, such as `<div>`. */
+const needsCode = (text: string, n: InlineNode) => n.type === 'code' && parseInline(text.slice(n.openEnd, n.closeStart), EVERYTHING).length > 0
 
-/** Plain text of a run, with markers dropped. Used for the outline, anchors and word counts. `keepObjects` leaves images, notes and escapes as they are written. */
+/** Plain text of a run, with markers dropped. Used for the outline, anchors and word counts. `keepObjects` leaves what is no formatting as it is written: images, notes, formulas, line breaks, escapes. */
 export function inlineText(text: string, nodes: InlineNode[], from = 0, to = text.length, keepObjects = false): string {
   let out = ''
   let pos = from
   for (const n of nodes) {
     out += text.slice(pos, n.from)
     pos = n.to
-    if (keepObjects && isObject(n)) { out += text.slice(n.from, n.to); continue }
+    if (keepObjects && (isObject(n) || needsCode(text, n))) { out += text.slice(n.from, n.to); continue }
     switch (n.type) {
       case 'emoji': case 'entity': out += n.value; break
       case 'comment': case 'htmltag': case 'footnote': case 'break': break
@@ -424,7 +432,7 @@ export const holdsMarkup = (x: InlineNode): boolean => !SOLID.has(x.type)
 export function parseAttrs(raw = ''): Record<string, string> {
   const out: Record<string, string> = {}
   for (const m of raw.matchAll(/([A-Za-z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
-    out[m[1].toLowerCase()] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '')
+    out[m[1].toLowerCase()] ??= decodeEntities(m[2] ?? m[3] ?? m[4] ?? '')
   }
   return out
 }

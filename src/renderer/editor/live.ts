@@ -63,25 +63,48 @@ function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; key: string } {
   return { refs, key }
 }
 
-/** Properties that place an image in its line or give it a share of the width. They have to be on the frame around it. */
-const PLACE = ['display', 'clear', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'vertical-align'] as const
+const SIDES = ['top', 'right', 'bottom', 'left']
+/** Properties that place an image in its line. They have to be on the frame around it. */
+const PLACE = ['zoom', 'display', 'clear', ...SIDES.map((k) => `margin-${k}`), 'vertical-align']
+/** What is around the picture itself but counts for its place, so a share of the width does not include it. */
+const EDGE = SIDES.flatMap((k) => [`padding-${k}`, `border-${k}-width`, `border-${k}-style`, `border-${k}-color`])
 
 /** Makes an image in its frame `wrap` stand where it would without one, as in an exported page. */
 function placeImage(wrap: HTMLElement, img: HTMLImageElement, attrs: Record<string, string>): void {
   const [outer, own] = [wrap.style, img.style]
-  for (const k of ['width', 'height', 'align']) if (attrs[k]) img.setAttribute(k, attrs[k])
-  for (const k of PLACE) { const v = own.getPropertyValue(k); if (v) { outer.setProperty(k, v); own.removeProperty(k) } }
+  const move = (keys: string[]) => { for (const k of keys) { const v = own.getPropertyValue(k); if (v) { outer.setProperty(k, v); own.removeProperty(k) } } }
+  for (const k of ['width', 'height', 'align', 'border', 'hspace', 'vspace']) if (attrs[k]) img.setAttribute(k, attrs[k])
+  // The frame is in the line already.
+  if (own.display === 'inline') own.display = ''
+  move(PLACE)
+  // The frame ends where the picture ends then, not at a line of its own below it.
+  if (/^(?:baseline|sub|super|calc|[-.\d])/.test(outer.verticalAlign)) own.verticalAlign = 'baseline'
   const side = own.cssFloat || /^(?:left|right)$/i.exec(attrs.align ?? '')?.[0].toLowerCase()
   if (side) { outer.cssFloat = side; own.cssFloat = ''; img.removeAttribute('align') }
-  if (own.maxWidth.endsWith('%')) { outer.maxWidth = own.maxWidth; own.maxWidth = '' }
-  const width = own.width || (/^\s*[\d.]+%\s*$/.test(attrs.width ?? '') ? attrs.width.trim() : '')
-  if (width.endsWith('%')) { outer.width = width; own.width = '100%' } else if (outer.display === 'block') outer.width = 'fit-content'
+  move(['max-width', 'min-width'].filter((k) => own.getPropertyValue(k).includes('%')))
+  if (outer.minWidth) own.minWidth = '100%'
+  const share = /^\s*([\d.]+)%/.exec(attrs.width ?? '')?.[1]
+  const width = own.width || (share ? `${share}%` : '')
+  if (width.includes('%')) { move(EDGE); outer.width = width; own.width = '100%' } else if (outer.display === 'block') outer.width = 'fit-content'
 }
 
-function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, ctx: LiveContext) {
+/** An SVG file that says nothing about its size is as wide as the text. Within a frame that waits for its width it would be nothing. */
+function fillIfEmpty(wrap: HTMLElement): void {
+  const line = wrap.parentElement
+  if (!line) return
+  // It is told when there is something to measure, which may be much later.
+  const look = new ResizeObserver(() => {
+    if (!line.offsetWidth) return
+    look.disconnect()
+    if (!wrap.offsetWidth) wrap.style.width = '100%'
+  })
+  look.observe(line)
+}
+
+function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, alone: boolean, ctx: LiveContext) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const wrap = document.createElement('span')
-    wrap.className = 'md-image'
+    wrap.className = alone ? 'md-image md-image-alone' : 'md-image'
     wrap.contentEditable = 'false'
     wrap.dataset.src = href
     const img = document.createElement('img')
@@ -91,7 +114,10 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
     if (attrs.style) img.style.cssText = safeStyle(attrs.style)
     placeImage(wrap, img, attrs)
     img.onerror = () => { wrap.classList.add('md-img-error'); wrap.dataset.error = href ? t('图片无法加载：', 'Image not found: ') + href : t('点击输入图片地址', 'Click to enter an image address') }
-    img.onload = () => wrap.classList.remove('md-img-error')
+    img.onload = () => {
+      wrap.classList.remove('md-img-error')
+      if (/\.svg\b|^data:image\/svg/i.test(href)) fillIfEmpty(wrap)
+    }
     if (href) img.src = ctx.src(href)
     else img.onerror(new Event('error'))
     wrap.append(img)
@@ -155,7 +181,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
     out.push(Decoration.widget(start + at, dom, { side: -1, key, ignoreSelection: true, marks: [] }))
 
   /** An image that is alone has its source above it, so that it stays where it is when it is clicked. */
-  const source = (x: InlineNode) => (text.slice(0, x.from).trim() || text.slice(x.to).trim() ? 'md-meta md-image-src' : 'md-meta md-image-src md-image-line')
+  const isAlone = (x: InlineNode) => !text.slice(0, x.from).trim() && !text.slice(x.to).trim()
+  const source = (x: InlineNode) => (isAlone(x) ? 'md-meta md-image-src md-image-line' : 'md-meta md-image-src')
   const visit = (list: InlineNode[], insideLink: boolean) => {
     for (const x of list) {
       const open = !!sel && sel.from <= x.to && sel.to >= x.from
@@ -189,7 +216,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
           inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, ctx))
+          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, false, ctx))
           break
         }
         case 'autolink': case 'url':
@@ -230,7 +257,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
             inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-            wid(x.to, `h:${ctx.src(a.src ?? '')}:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, ctx))
+            wid(x.to, `h:${ctx.src(a.src ?? '')}:${isAlone(x)}:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, isAlone(x), ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }
       }
@@ -249,6 +276,8 @@ function activeBlock(state: EditorState): number {
 export function livePreview(ctx: LiveContext): Plugin<LiveState> {
   /** While composing or dragging a selection, decorations only move; reshaping the DOM would break either. */
   let frozen = false
+  /** Text that was moved with the mouse was not decorated meanwhile. */
+  let skipped = false
 
   const forBlock = (node: PMNode, pos: number, state: EditorState, active: number, refs: ReadonlyMap<string, LinkRef>, refsKey: string) => {
     const sel = pos === active ? { from: state.selection.from - pos - 1, to: state.selection.to - pos - 1 } : null
@@ -278,7 +307,10 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
       deco = deco.map(tr.mapping, tr.doc)
     }
     const oldActive = prev.active < 0 ? -1 : tr.mapping.map(prev.active)
-    if (frozen && !meta) return { deco, refs, refsKey, active: oldActive }
+    if (frozen && !meta) {
+      skipped ||= tr.docChanged
+      return { deco, refs, refsKey, active: oldActive }
+    }
 
     const dirty = new Set<number>()
     tr.mapping.maps.forEach((map, i) => {
@@ -320,15 +352,18 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
         mousedown: (view, e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('[contenteditable=false]')) return false
           frozen = true
+          skipped = false
           const release = () => {
             window.removeEventListener('mouseup', release, true)
             window.removeEventListener('dragend', release, true)
+            window.removeEventListener('drop', release, true)
             window.removeEventListener('blur', release)
             // Let ProseMirror read the final selection first.
-            setTimeout(() => { frozen = false; if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(liveKey, 'block')) }, 0)
+            setTimeout(() => { frozen = false; if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(liveKey, skipped ? 'all' : 'block')); skipped = false }, 0)
           }
           window.addEventListener('mouseup', release, true)
           window.addEventListener('dragend', release, true)
+          window.addEventListener('drop', release, true)
           window.addEventListener('blur', release)
           return false
         }

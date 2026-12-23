@@ -1,43 +1,23 @@
 /** Formatting that Markdown has no signs for, written as HTML: colour, size and alignment. And what holds at the caret, for the toolbox. */
-import { Fragment, type Node as PMNode } from 'prosemirror-model'
+import { Fragment, NodeRange, type Node as PMNode, type ResolvedPos } from 'prosemirror-model'
 import { TextSelection, type Command, type EditorState } from 'prosemirror-state'
-import { isInTable, selectedRect } from 'prosemirror-tables'
-import { ancestor, fromInside, imageAt, inlineContext, table, textRanges, wordAt } from './commands'
-import { nodesAt, parseInline, type InlineNode, type InlineOptions } from './inline'
+import { selectedRect } from 'prosemirror-tables'
+import { ancestor, fromInside, imageAt, inlineContext, inOneTable, putBack, table, textRanges, wordAt } from './commands'
+import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { inlineOptions, treeAt, type LiveContext } from './live'
-import { isStyled, restyle, type StyleProp } from './restyle'
-import { hasInline, isSourceBlock, n, textNodes } from './schema'
-import { asHtml, asMarkdown, imageOf, isPlain, styleOf, type Align, type Img } from './tags'
+import { holding, restyle, restyleAt, type StyleProp } from './restyle'
+import { hasInline, n, textNodes } from './schema'
+import { asHtml, asMarkdown, imageOf, isPlain, isSized, styleOf, type Align, type Img } from './tags'
 
 /** Colours or resizes the selected text; without a selection the styled words around the caret, or the word it is in. */
 export const setTextStyle = (ctx: LiveContext, prop: StyleProp, value: string | null): Command => (state, dispatch) => {
   const opts = inlineOptions(state, ctx)
-  let ranges = textRanges(state)
   const at = state.selection.empty ? inlineContext(state, ctx) : null
-  if (at) {
-    const own = nodesAt(at.tree, at.from).find((x) => isStyled(at.text, x, prop))
-    const word = own ? { from: own.openEnd, to: own.closeStart } : wordAt(at.text, at.from) ?? { from: at.from, to: at.from }
-    if (word.from === word.to && value === null) return true
-    ranges = [{ start: at.start, text: at.text, ...word }]
-  }
-  if (!ranges.length) return false
-  const tr = state.tr
-  let first = 0
-  let last = 0
-  for (const r of [...ranges].reverse()) {
-    const next = restyle(r.text, opts, r.from, r.to, prop, value)
-    if (next.text !== r.text) tr.replaceWith(r.start, r.start + r.text.length, textNodes(next.text))
-    const shift = next.text.length - r.text.length
-    if (last) last += shift; else last = r.start + next.to
-    first = r.start + next.from
-  }
-  if (!tr.docChanged) return true
-  if (at) {
-    // The caret stays at its letter.
-    const inside = Math.max(0, Math.min(at.from - ranges[0].from, last - first))
-    tr.setSelection(TextSelection.create(tr.doc, first + inside))
-  } else if (state.selection instanceof TextSelection) tr.setSelection(TextSelection.create(tr.doc, first, last))
-  dispatch?.(tr.scrollIntoView())
+  const parts = at ? [at] : textRanges(state)
+  if (!parts.length) return !!inlineContext(state, ctx)
+  const next = at ? [restyleAt(at.text, opts, at.from, prop, value, wordAt(at.text, at.from))] : parts.map((p) => restyle(p.text, opts, p.from, p.to, prop, value))
+  const tr = putBack(state, parts, next)
+  if (tr.docChanged) dispatch?.(tr.scrollIntoView())
   return true
 }
 
@@ -53,38 +33,57 @@ export function loneImage(node: PMNode, opts: InlineOptions): Img | null {
   const [x, more] = /^\s*(?:!\[|<img\b)/i.test(text) ? parseInline(text, opts) : []
   return x && !more && !text.slice(0, x.from).trim() && !text.slice(x.to).trim() ? imageOf(text, x) : null
 }
+/** The nearest aligned block that holds the whole selection. */
+function alignedAround($from: ResolvedPos, $to: ResolvedPos): number {
+  let depth = $from.sharedDepth($to.pos)
+  while (depth && $from.node(depth).type !== n.aligned) depth--
+  return depth
+}
 /**
  * Moves the selected paragraphs to the middle or a side; what is there already goes back to the left. In a table it is
  * the columns. An image that is alone in its paragraph becomes HTML, which fits into one line with the tag around it.
  */
 export const setAlign = (ctx: LiveContext, value: Align): Command => fromInside((state, dispatch, view) => {
-  if (isInTable(state)) return table.align(value)(state, dispatch, view)
+  if (inOneTable(state)) return table.align(value)(state, dispatch, view)
   const { $from, $to } = state.selection
-  const range = $from.blockRange($to, (x) => HOLDS_BLOCKS.has(x.type))
+  const inside = alignedAround($from, $to)
+  const range = inside ? new NodeRange($from, $to, inside) : $from.blockRange($to, (x) => HOLDS_BLOCKS.has(x.type))
   if (!range) return false
   const opts = inlineOptions(state, ctx)
-  const { parent, startIndex, endIndex } = range
-  const own = parent.type === n.aligned ? parent : null
-  const picked = parent.children.slice(startIndex, endIndex)
-  if (!own && !picked.some((x) => alignable(x) || x.type === n.aligned)) return false
+  const { parent } = range
+  const own = inside ? parent : null
+  /** The blocks concerned, each with the aligned block it stands in. `hit` is false for those that only stand in the same one. */
+  const items: { x: PMNode; from: PMNode | null; hit: boolean }[] = []
+  if (own) parent.forEach((x, _o, i) => { items.push({ x, from: own, hit: i >= range.startIndex && i < range.endIndex }) })
+  else {
+    let pos = range.start
+    for (const x of parent.children.slice(range.startIndex, range.endIndex)) {
+      if (x.type === n.aligned) x.forEach((y, offset) => { items.push({ x: y, from: x, hit: pos + 1 + offset < $to.pos && pos + 1 + offset + y.nodeSize > $from.pos }) })
+      else items.push({ x, from: null, hit: true })
+      pos += x.nodeSize
+    }
+  }
+  const picked = items.filter((i) => i.hit && (i.from || alignable(i.x)))
+  if (!picked.length) return false
   /** What the blocks have from an element further out. */
   const outer = ancestorAlign($from, range.depth - (own ? 1 : 0))
-  const now = own ? own.attrs.align : picked.every((x) => x.type === n.aligned && x.attrs.align === value) ? value : null
-  const want = now === value ? 'left' : value
+  const want = picked.every((i) => i.from?.attrs.align === value) ? 'left' : value
 
   const text = (x: PMNode, change: (img: Img) => string) => { const img = loneImage(x, opts); return img ? x.type.create(x.attrs, textNodes(change(img))) : x }
-  const free = picked.flatMap((x) => (own || x.type === n.aligned ? (x.type === n.aligned ? x.children : [x]).map((y) => (want === outer ? text(y, (img) => (isPlain(img) ? asMarkdown(img) : img.raw)) : y)) : [x]))
-  const out: PMNode[] = []
+  const all: PMNode[] = []
   let run: PMNode[] = []
-  const flush = () => { if (run.length) out.push(n.aligned.create({ align: want }, run)); run = [] }
-  for (const x of free) {
-    if (want !== outer && alignable(x)) run.push(text(x, asHtml))
-    else { flush(); out.push(x) }
+  let holder: PMNode | 'new' | null = null
+  const flush = () => { if (run.length) all.push(holder === 'new' ? n.aligned.create({ align: want }, run) : (holder as PMNode).copy(Fragment.from(run))); run = [] }
+  for (const { x, from, hit } of items) {
+    // What was aligned stays so, even if it is of a kind that is not aligned by itself, such as a table.
+    const next = !hit ? from : want !== outer && (from || alignable(x)) ? 'new' : null
+    if (next !== holder) flush()
+    holder = next
+    if (next === 'new') run.push(text(x, asHtml))
+    else if (next) run.push(x)
+    else all.push(from ? text(x, (img) => (isPlain(img) ? asMarkdown(img) : img.raw)) : x)
   }
   flush()
-  const before = own && parent.children.slice(0, startIndex)
-  const after = own && parent.children.slice(endIndex)
-  const all = [...(before?.length ? [own!.copy(Fragment.from(before))] : []), ...out, ...(after?.length ? [own!.copy(Fragment.from(after))] : [])]
   const from = own ? $from.before(range.depth) : range.start
   const to = own ? $from.after(range.depth) : range.end
   const tr = state.tr.replaceWith(from, to, all)
@@ -104,7 +103,7 @@ export const setAlign = (ctx: LiveContext, value: Align): Command => fromInside(
   return true
 })
 
-function ancestorAlign($p: EditorState['selection']['$from'], depth: number): Align {
+function ancestorAlign($p: ResolvedPos, depth: number): Align {
   for (let d = depth; d > 0; d--) if ($p.node(d).type === n.aligned) return $p.node(d).attrs.align
   return 'left'
 }
@@ -112,15 +111,17 @@ function ancestorAlign($p: EditorState['selection']['$from'], depth: number): Al
 // State -----------------------------------------------------------------------------------------
 
 export interface FormatState {
-  /** False in code and other source, where none of this applies. */
+  /** Whether there is text that can be formatted; false in code and other source. */
   text: boolean
-  /** Command that made the block what it is: `paragraph`, `heading2`. */
+  /** Whether the selection is in one text, where something can be put into it. */
+  single: boolean
+  /** Command that made the block what it is: `paragraph`, `heading2`, `codeBlock`. */
   block: string | null
-  /** Commands whose formatting the selection has. */
+  /** Commands whose formatting all of the selection has. */
   on: Set<string>
   color: string | null
   size: string | null
-  align: Align
+  align: Align | null
   inTable: boolean
   /** The picture at the caret, and whether the text gives it a size. */
   image: { sized: boolean } | null
@@ -128,35 +129,54 @@ export interface FormatState {
 
 const MARKS: Partial<Record<InlineNode['type'], string>> = { strong: 'strong', em: 'em', del: 'strike', mark: 'highlight', sub: 'subscript', sup: 'superscript', code: 'code', math: 'inlineMath', link: 'link' }
 const TAGS: Record<string, string> = { u: 'underline', ins: 'underline', b: 'strong', strong: 'strong', i: 'em', em: 'em', s: 'strike', del: 'strike', mark: 'highlight', sub: 'subscript', sup: 'superscript', code: 'code', a: 'link' }
+/** Of a large selection only this many texts are looked at. */
+const LOOK_AT = 60
 
 export function formatAt(state: EditorState, ctx: LiveContext): FormatState {
-  const { $from, $to } = state.selection
+  const { selection } = state
+  const caret = selection.empty && hasInline(selection.$from.parent)
+  const parts = caret ? [{ start: selection.$from.start(), text: selection.$from.parent.textContent, from: selection.$from.parentOffset, to: selection.$from.parentOffset }] : textRanges(state, LOOK_AT)
+  // From outside, as after "select all", the blocks around the first text count.
+  const $from = parts.length ? state.doc.resolve(parts[0].start + parts[0].from) : selection.$from
   const node = $from.parent
-  const inTable = isInTable(state)
-  const out: FormatState = { text: !isSourceBlock(node), block: null, on: new Set(), color: null, size: null, align: 'left', inTable, image: null }
+  const inTable = inOneTable(state)
+  const out: FormatState = { text: parts.length > 0 || hasInline(node), single: !!inlineContext(state, ctx), block: null, on: new Set(), color: null, size: null, align: 'left', inTable, image: null }
   if (node.type === n.paragraph) out.block = 'paragraph'
   else if (node.type === n.heading) out.block = `heading${node.attrs.level}`
+  else if (node.type === n.fence) out.block = 'codeBlock'
+  else if (node.type === n.math_block) out.block = 'mathBlock'
   const list = ancestor($from, (x) => x.type.isInGroup('list'))
-  if (list) out.on.add(list.node.type === n.ordered_list ? 'orderedList' : list.node.firstChild!.attrs.checked === null ? 'bulletList' : 'taskList')
-  if (ancestor($from, (x) => x.type === n.blockquote)) out.on.add('quote')
   if (inTable) {
     const { map, table: t, left } = selectedRect(state)
     out.align = t.nodeAt(map.map[left])!.attrs.align ?? 'left'
-  } else out.align = ancestorAlign($from, $from.depth)
-  if (!hasInline(node)) return out
-  const text = node.textContent
-  const to = $from.sameParent($to) ? $to.parentOffset : text.length
-  const tree = treeAt(state, node, ctx)
-  const hit = imageAt(tree, $from.parentOffset)
-  const img = hit && imageOf(text, hit)
-  if (img) out.image = { sized: img.html && /(?<![\w-])(?:width|height|zoom)\b/i.test(img.raw.replace(/(?<![\w-])(?:src|alt|title)\s*=\s*(["']).*?\1/gis, '')) }
-  for (const x of nodesAt(tree, $from.parentOffset, to)) {
-    const id = x.type === 'html' ? TAGS[x.value!] : MARKS[x.type]
-    if (id) out.on.add(id)
-    if (x.type !== 'html') continue
-    const tag = text.slice(x.from, x.openEnd)
-    out.color ??= styleOf(tag, 'color')
-    out.size ??= styleOf(tag, 'font-size')
+  } else {
+    out.align = ancestorAlign($from, $from.depth)
+    if (parts.some((p) => { const $p = state.doc.resolve(p.start); return !ancestor($p, (x) => x.type === n.table) && ancestorAlign($p, $p.depth) !== out.align })) out.align = null
   }
+
+  parts.forEach((p, i) => {
+    const tree = treeAt(state, state.doc.resolve(p.start).parent, ctx)
+    const on = new Set<string>()
+    let color: string | null = null
+    let size: string | null = null
+    for (const x of holding(tree, p.text, p.from, p.to)) {
+      const id = x.type === 'html' ? TAGS[x.value!] : MARKS[x.type]
+      if (id) on.add(id)
+      if (x.type !== 'html') continue
+      const tag = p.text.slice(x.from, x.openEnd)
+      color ??= styleOf(tag, 'color')
+      size ??= styleOf(tag, 'font-size')
+    }
+    if (!i) { out.on = on; out.color = color; out.size = size; return }
+    for (const id of out.on) if (!on.has(id)) out.on.delete(id)
+    if (color !== out.color) out.color = null
+    if (size !== out.size) out.size = null
+  })
+  if (list) out.on.add(list.node.type === n.ordered_list ? 'orderedList' : list.node.firstChild!.attrs.checked === null ? 'bulletList' : 'taskList')
+  if (ancestor($from, (x) => x.type === n.blockquote)) out.on.add('quote')
+
+  const hit = hasInline(node) ? imageAt(treeAt(state, node, ctx), $from.parentOffset) : null
+  const img = hit && imageOf(node.textContent, hit)
+  if (img) out.image = { sized: img.html && isSized(img.raw) }
   return out
 }

@@ -14,6 +14,12 @@ export function rawAttrs(tag: string): Record<string, string> {
   return out
 }
 
+/** One tag as a pattern, with whatever its attributes say: there may be a `>` in quotes. */
+export const TAG_REST = `(?:"[^"]*"|'[^']*'|[^'">])*`
+const LONE_TAG = new RegExp(`^[ \\t]*(?:<[a-z][\\w-]*(?:\\s${TAG_REST})?/?>|</[a-z][\\w-]*\\s*>)[ \\t]*(?=\\n|$)`, 'i')
+/** The first line of a text if it is a tag and nothing else. In Markdown it begins an HTML block then, which goes on to the next blank line. */
+export const loneTag = (text: string): string | null => LONE_TAG.exec(text)?.[0] ?? null
+
 /** A start tag with some attributes changed: text sets one, null takes it out. */
 export function withAttrs(tag: string, changes: Record<string, string | null>): string {
   const [, name, rest, end] = /^(<[\w-]+)([^]*?)(\s*\/?>)$/.exec(tag)!
@@ -29,7 +35,8 @@ export function withAttrs(tag: string, changes: Record<string, string | null>): 
   return name + kept + Object.entries(left).map(([k, v]) => (v === null ? '' : put(k, v))).join('') + end
 }
 
-const rulesOf = (style: string): [string, string][] => style.split(';').flatMap((r) => {
+/** Semicolons in quotes and brackets, as in the address of a picture, end no rule. */
+const rulesOf = (style: string): [string, string][] => (style.match(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^;])+/g) ?? []).flatMap((r) => {
   const at = r.indexOf(':')
   return at > 0 ? [[r.slice(0, at).trim().toLowerCase(), r.slice(at + 1).trim()]] : []
 })
@@ -75,16 +82,28 @@ export function alignTag(html: string): { open: string; tag: string; align: Alig
 const EVERYTHING: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map() }
 const htmlOnly = (nodes: InlineNode[]): boolean => nodes.every((x) =>
   x.type === 'entity' || x.type === 'comment' || (x.type === 'html' && STYLE_TAGS.has(x.value!) && htmlOnly(x.children)) || (x.type === 'htmltag' && !x.closing && (x.value === 'img' || x.value === 'br')))
+/** Characters that a browser would take for the start of a tag or an entity, though they are none in Markdown. */
+const LIKE_HTML = /<[a-z/!?]|&(?:#|(?:amp|lt|gt|quot|nbsp|copy|reg|deg|times|divide|not|sect|para|yen|cent|pound|curren|middot|shy|macr|uml|acute|cedil|micro|plusmn|laquo|raquo|iexcl|iquest|brvbar|ord[fm]|frac\d|sup\d)(?![a-z\d]))/i
+/** What is left of a text without its tags, entities and comments. */
+function words(text: string, nodes: InlineNode[], from = 0, to = text.length): string {
+  let out = ''
+  for (const x of nodes) { out += text.slice(from, x.from) + (x.type === 'html' ? words(text, x.children, x.openEnd, x.closeStart) : ''); from = x.to }
+  return out + text.slice(from, to)
+}
 /** Whether text means the same inside an HTML block, where Markdown is not read, as in a paragraph. */
 export function readsAsHtml(text: string): boolean {
   if (/\n/.test(text)) return false
   const nodes = parseInline(text, EVERYTHING)
+  if (!htmlOnly(nodes)) return false
+  const rest = words(text, nodes)
   // A bracket could be a link to a definition further down.
-  const words = nodes.reduceRight((s, x) => (x.type === 'htmltag' ? s.slice(0, x.from) + s.slice(x.to) : s), text)
-  return htmlOnly(nodes) && !words.includes(']')
+  return !rest.includes(']') && !LIKE_HTML.test(rest)
 }
 
 // Images ----------------------------------------------------------------------------------------
+
+/** Whether a tag says how large its image is. */
+export const isSized = (tag: string): boolean => { const a = rawAttrs(tag); return !!(a.width || a.height) || rulesOf(a.style ?? '').some(([k]) => SIZE.includes(k)) }
 
 export interface Img { href: string; alt: string; title: string; raw: string; html: boolean }
 export function imageOf(text: string, x: InlineNode): Img | null {
@@ -99,13 +118,20 @@ export const titled = (title: string): string => (title ? ` "${title.replace(/(?
 
 export const asHtml = (x: Img): string => (x.html ? x.raw
   : `<img src="${x.href.replace(/"/g, '%22')}" alt="${quoted(x.alt.replace(/\\([[\]\\])/g, '$1'))}"${x.title ? ` title="${quoted(x.title)}"` : ''} />`)
-export const asMarkdown = (x: Img): string => (!x.html ? x.raw
-  : `![${decodeEntities(x.alt).replace(/[[\]]/g, '\\$&')}](${/[\s()]/.test(x.href) ? `<${x.href}>` : x.href}${titled(decodeEntities(x.title))})`)
+/** A backslash is one in HTML; in Markdown it needs a second one before a sign, as in `images\\_logo.png`. */
+const slashes = (s: string) => s.replace(/\\(?=[!-/:-@[-`{-~]|$)/g, '\\\\')
+export function asMarkdown(x: Img): string {
+  if (!x.html) return x.raw
+  const href = slashes(x.href)
+  const title = slashes(decodeEntities(x.title)).replace(/"/g, '\\"')
+  return `![${slashes(decodeEntities(x.alt)).replace(/[[\]]/g, '\\$&')}](${/[\s()]/.test(href) ? `<${href}>` : href}${title && ` "${title}"`})`
+}
 /** An image Markdown can write as well: nothing is said about it but its address and texts. */
 export const isPlain = (x: Img): boolean => !x.html || Object.keys(rawAttrs(x.raw)).every((k) => k === 'src' || k === 'alt' || k === 'title')
 
+const SIZE = ['zoom', 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height']
 /** An image with another width, such as `50%`, or its own size again with null. All else it says stays. */
 export function sized(x: Img, width: string | null): string {
-  const bare = withAttrs(withStyle(asHtml(x), { zoom: null, width: null, height: null }), { width: null, height: null })
+  const bare = withAttrs(withStyle(asHtml(x), Object.fromEntries(SIZE.map((k) => [k, null]))), { width: null, height: null })
   return width === null ? bare : withAttrs(bare, { width })
 }

@@ -2,7 +2,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { n, schema } from './schema'
 import { emptyOrigin, type Origin } from './origin'
-import { alignTag, readsAsHtml } from './tags'
+import { alignTag, loneTag, readsAsHtml } from './tags'
 
 export interface SerializeOptions {
   headingStyle: 'atx' | 'setext'
@@ -30,6 +30,8 @@ const indent = (text: string, by: string) => text.replace(/\n(?=[^\n])/g, '\n' +
 function guardParagraph(text: string): string {
   return text.replace(/^(?:[ \t]*\n)+/, '').split('\n').map((line, i, all) => {
     const s = line.replace(/^[ \t]+/, '')
+    // An image alone on the first line would make HTML of what is below it.
+    if (!i && all.length > 1 && all[1].trim() && /^<img\b/i.test(s) && loneTag(s)) return s.trimEnd() + '\\'
     // An opening fence or "$$" would take in everything after it, to the end of the file if need be.
     if (/^`{3,}[^`]*$/.test(s) || (/^\$\$/.test(s) && !/^\$\$.*\S.*\$\$\s*$/.test(s))) return '\\' + s
     if (/^(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|~~~)/.test(s) || /^(?:([-*_])[ \t]*)(?:\1[ \t]*){2,}$/.test(s) || (i > 0 && /^(?:=+|-+)\s*$/.test(s))) return '\\' + s
@@ -120,6 +122,8 @@ const BOX = n.paragraph.create(null, schema.text('[ ]'))
 function canFollowDirectly(prev: PMNode, next: PMNode): boolean {
   const { type } = prev
   if (type === n.html_block || type === n.aligned || type === n.footnote_def || type === n.toc || (type === n.paragraph && !prev.content.size)) return false
+  // It would be read as part of the HTML that begins with the tag.
+  if (type === n.paragraph && loneTag(prev.textContent)) return false
   // A list whose first item is blank, or which does not start at 1, cannot interrupt a paragraph.
   if (type === n.paragraph && next.type.isInGroup('list') && (next.attrs.start ?? 1) !== 1 || next.type.isInGroup('list') && next.firstChild!.children.every(isBlank)) return false
   // "text |" above a rule reads as a table, and plain text above one as a heading.

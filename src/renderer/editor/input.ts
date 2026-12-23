@@ -1,5 +1,5 @@
 /** Typing behaviour: input rules, Enter/Backspace/Tab/arrow handling and auto-pairing. */
-import { baseKeymap, chainCommands, createParagraphNear, joinBackward, liftEmptyBlock, setBlockType, splitBlock } from 'prosemirror-commands'
+import { baseKeymap, chainCommands, createParagraphNear, joinBackward, lift, liftEmptyBlock, setBlockType, splitBlock } from 'prosemirror-commands'
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
 import type { Node as PMNode } from 'prosemirror-model'
@@ -316,7 +316,7 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
 }
 
 const liftListItemIfEmpty: Command = (state, dispatch) =>
-  !state.selection.$from.parent.content.size && liftListItem(n.list_item)(state, dispatch)
+  !state.selection.$from.parent.content.size && state.selection.$from.node(-1)?.type === n.list_item && liftListItem(n.list_item)(state, dispatch)
 
 /** Splitting a task item should create another (unchecked) task. */
 const keepTask = (cmd: Command): Command => (state, dispatch, view) => {
@@ -331,6 +331,8 @@ const keepTask = (cmd: Command): Command => (state, dispatch, view) => {
 /** Backspace in a paragraph right after a list appends to the list's last item, not a new item. */
 const joinBackwardOutOfList: Command = (state, dispatch, view) => {
   const { $from, empty } = state.selection
+  // At the start of what is aligned, the alignment goes first.
+  if (empty && !$from.parentOffset && $from.depth > 1 && $from.node(-1).type === n.aligned && !$from.index(-1)) return lift(state, dispatch)
   if (!empty || $from.parentOffset || $from.depth !== 1 || $from.parent.type !== n.paragraph) return false
   const before = state.doc.resolve($from.before()).nodeBefore
   if (!before || !before.type.isInGroup('list')) return joinBackward(state, dispatch, view)

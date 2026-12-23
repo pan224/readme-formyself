@@ -6,7 +6,7 @@ import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
 import { hasInline, n } from '../editor/schema'
-import { asHtml, asMarkdown, isPlain, sized, titled, type Img } from '../editor/tags'
+import { asHtml, asMarkdown, isPlain, sized, titled, withAttrs, type Img } from '../editor/tags'
 import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
@@ -224,11 +224,19 @@ export class ImageActions {
     return x && width && x.room > 0 ? Math.max(1, Math.min(100, Math.round(100 * width / x.room))) : null
   }
 
+  /** Takes back what `preview` changed on screen. */
+  private unpreview: (() => void) | null = null
+  endPreview(): void { this.unpreview?.(); this.unpreview = null }
+
   /** Shows the image in another width while a slider moves. The text stays as it is until `resize`. */
   preview(percent: number): void {
     const x = this.shown()
     if (!x) return
-    x.img.style.removeProperty('zoom')
+    if (!this.unpreview) {
+      const [outer, own, height] = [x.el.style.cssText, x.img.style.cssText, x.img.getAttribute('height')]
+      this.unpreview = () => { x.el.style.cssText = outer; x.img.style.cssText = own; if (height !== null) x.img.setAttribute('height', height) }
+    }
+    for (const { style } of [x.el, x.img]) for (const k of ['zoom', 'min-width', 'max-width', 'min-height', 'max-height']) style.removeProperty(k)
     x.img.style.height = 'auto'
     x.img.removeAttribute('height')
     if (x.inCell) { x.img.style.width = `${Math.round(x.room * percent / 100)}px`; return }
@@ -238,6 +246,7 @@ export class ImageActions {
 
   /** Gives the image a width in percent of the text, or its own size again with 0. A cell is as wide as what is in it, so there it takes pixels. Steps made with the keys are `joined` for undoing. */
   resize(percent: number, joined = false): void {
+    this.endPreview()
     const x = this.shown()
     const { $from } = this.editor.view.state.selection
     const width = !percent ? null : x?.inCell ? String(Math.max(1, Math.round(x.room * percent / 100))) : `${percent}%`
@@ -254,7 +263,7 @@ export class ImageActions {
   }
 
   private setHref(href: string) {
-    return editImage(this.editor, (x) => (x.html ? x.raw.replace(/(?<![\w-])src\s*=\s*(["']).*?\1/is, () => `src="${href.replace(/^<(.*)>$/, '$1')}"`) : `![${x.alt}](${href}${titled(x.title)})`))
+    return editImage(this.editor, (x) => (x.html ? withAttrs(x.raw, { src: href.replace(/^<(.*)>$/, '$1') }) : `![${x.alt}](${href}${titled(x.title)})`))
   }
 
   async fileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal'): Promise<void> {

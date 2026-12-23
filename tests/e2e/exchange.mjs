@@ -183,6 +183,13 @@ await suite('exchange', {
       assert.match(await t.text(), /第一章: 开始/)
       assert.match(readFileSync(await exportTo(t, 'latex', 'out.tex'), 'utf8'), /\\includegraphics[^\n]*pic 1\.png/)
     },
+    'Word gets pictures in the size the editor shows': async (t) => {
+      const sizes = { '<img src="pic 1.png" width="300" style="zoom:50%" />': 150, '<img src="pic 1.png" style="width:120px" />': 120, '<img src="pic 1.png" width="80%" />': 448, '<img src="pic 1.png" style="width:25%" />': 140 }
+      await t.load(Object.keys(sizes).join('\n\n') + '\n')
+      const xml = execFileSync('pandoc', ['-f', 'docx', '-t', 'native', await exportTo(t, 'docx', 'sizes.docx')], { encoding: 'utf8' })
+      const widths = [...xml.matchAll(/"width"\s*,\s*"([\d.]+)in"/g)].map((m) => Math.round(Number(m[1]) * 96))
+      assert.deepEqual(widths, Object.values(sizes))
+    },
     'Word documents come in with title, pictures and formulas': async (t) => {
       writeFileSync(join(t.work, 'src.md'), '---\ntitle: 总标题\nsubtitle: 副标题\nauthor: 作者\n---\n\n# 第一节\n\n行内 $x^2$ 公式\n\n$$\\frac{a}{b}$$\n\n![图注](<pic 1.png>)\n')
       execFileSync('pandoc', ['-o', 'in.docx', 'src.md'], { cwd: t.work })

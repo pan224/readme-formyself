@@ -3,6 +3,7 @@ import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { Serializer, serializeMarkdown } from '../../src/renderer/editor/serialize'
 import { emptyOrigin } from '../../src/renderer/editor/origin'
 import { n, schema } from '../../src/renderer/editor/schema'
+import { offsetInBlock, posInBlock } from '../../src/renderer/editor/source-map'
 import type { Node as PMNode } from 'prosemirror-model'
 
 const SAMPLE = `---
@@ -230,5 +231,43 @@ describe('blocks whose surroundings changed', () => {
   })
   it('reads empty front matter as such', () => {
     expect(parseMarkdown('---\n---\n\na\n\n---\n').doc.children.map((x) => x.type.name)).toEqual(['front_matter', 'paragraph', 'hr'])
+  })
+})
+
+describe('pictures and aligned text', () => {
+  const change = (text: string, from: string, to: string) => {
+    const { doc, origin } = parseMarkdown(text)
+    const kids = doc.children.map((c) => (c.textContent === from ? c.type.create(c.attrs, schema.text(to)) : c))
+    return serializeMarkdown(doc.type.create(null, kids), origin).text
+  }
+  const IMG = '<img src="a.svg" alt="s" width="50%" />'
+  it('a resized picture does not make HTML of what is below it', () => {
+    expect(change('## Shot\n![s](a.svg)\n## Next\ntext\n', '![s](a.svg)', IMG)).toBe(`## Shot\n${IMG}\n\n## Next\ntext\n`)
+    const caption = change('![s](a.svg)\n**caption**\n', '![s](a.svg)\n**caption**', `${IMG}\n**caption**`)
+    expect(caption).toBe(`${IMG}\\\n**caption**\n`)
+    expect(parseMarkdown(caption).doc.child(0).type).toBe(n.paragraph)
+    const { doc } = parseMarkdown('- ' + IMG.replace('s"', 'File > Open"') + '\n\n  ```js\n  x\n  ```\n')
+    expect(doc.child(0).child(0).children.map((c) => c.type.name)).toEqual(['paragraph', 'fence'])
+    const tight = doc.child(0).type.create({ ...doc.child(0).attrs, tight: true }, doc.child(0).children)
+    expect(parseMarkdown(new Serializer().block(tight)).doc.child(0).child(0).children.map((c) => c.type.name)).toEqual(['paragraph', 'fence'])
+  })
+  it('end tags in the wrong order repeat nothing', () => {
+    const { doc } = parseMarkdown('<div align="center">\n\n<center>\n\ninside\n\n</div>\n\nafter\n\n</center>\n\nend\n')
+    expect(doc.textContent.match(/after/g)).toHaveLength(1)
+    expect(doc.child(0).type).toBe(n.aligned)
+    expect(doc.child(0).children.map((c) => c.type.name)).toEqual(['html_block', 'paragraph'])
+  })
+  it('the source position is not looked for inside a tag', () => {
+    for (const [text, at] of [['<div align="center">a</div>', 20], ['<div align="center">\n\n# align\n\n</div>', 24], ['<center>center</center>', 8]] as const) {
+      const block = parseMarkdown(text).doc.child(0)
+      expect(offsetInBlock(block, text, 2), text).toBe(at)
+      expect(posInBlock(block, text, at + 1), text).toBe(3)
+    }
+  })
+  it('a task stands beside what is aligned in it', () => {
+    const text = '- [ ]\n  <div align="center">b</div>\n'
+    const item = parseMarkdown(text).doc.child(0).child(0)
+    expect(item.children.map((c) => c.type.name)).toEqual(['aligned'])
+    expect(new Serializer().block(parseMarkdown(text).doc.child(0)) + '\n').toBe(text)
   })
 })

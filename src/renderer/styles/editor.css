@@ -38,8 +38,10 @@
 /* Images */
 .md-image-line { display: block; }
 .md-image { display: inline-block; max-width: 100%; cursor: pointer; }
-/* A picture that is a block of its own is not followed by a line. */
-.md-hide + .md-image[style*="display: block"] ~ :is(.ProseMirror-trailingBreak, .ProseMirror-separator) { display: none !important; }
+#write .md-image, #write .md-image img { box-sizing: content-box; }
+/* A picture that is a block of its own, or at the side, is not followed by a line. The break after it stays, being the only place for the caret. */
+#write :has(> .md-hide + .md-image-alone:is([style*="display: block"], [style*="float"])) { line-height: 0; }
+#write .md-image-alone ~ .ProseMirror-separator { vertical-align: top; }
 /* Its height is that of the image, as in an exported page. */
 .md-image:not(.md-img-error) { line-height: 0; vertical-align: middle; }
 .md-img-error { padding: 2px 8px; border: 1px dashed var(--md-char-color); border-radius: 4px; color: var(--meta-content-color); font-size: .85em; }
@@ -65,6 +67,8 @@
 .md-preview { cursor: pointer; }
 .md-fences:not(.md-has-preview) > .md-preview, .md-meta-block > .md-preview { display: none; }
 .md-rawblock:not(.md-editing) > .md-source, .md-has-preview:not(.md-editing) > .md-source { display: none; }
+/* Nothing in a document may leave its place and cover the window. */
+.md-htmlblock > .md-preview { transform: translate(0); }
 #write .md-has-preview.md-fences:not(.md-editing) { background: none; border-color: transparent; padding: 6px 0; }
 #write .md-rawblock.md-editing { text-align: initial; overflow: visible; }
 #write .md-rawblock.md-editing > .md-source { padding: 8px 12px; border: 1px solid var(--code-border-color); border-radius: 4px 4px 0 0; background: var(--code-bg-color); font-size: .9em; }

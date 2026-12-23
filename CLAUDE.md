@@ -41,7 +41,8 @@ Code, math, HTML and front matter blocks are ProseMirror nodes shown through an 
 
 What Markdown has no signs for is HTML, always with the rest of the author's tag kept (`editor/tags.ts` reads and changes single tags):
 
-- Colour and size are `<span style>`; `editor/restyle.ts` changes or splits a tag that is there instead of nesting another. Whatever is put around a part of a text first goes through `wholeRange` or `rangeForTag` in `inline.ts`, so that no markup is cut in two.
+- Colour and size are `<span style>`. `editor/restyle.ts` puts them and all other signs (bold, code, …) around a part of a text, or takes them away; it is pure, and page (`putBack` in `commands.ts`) and source mode (`source-format.ts`) both use it. A result is a list of edits against the old text, so that positions can be carried over. Each one is read again before it is used: if the words are not the same or the sign does not work there (`US**$100**`), a tag is written instead, or nothing is done. The random mix in `tests/unit/format.test.ts` checks that (`FUZZ_SEED` for others).
+- A line with nothing but a tag begins an HTML block, which takes in what follows up to the next blank line (`loneTag` in `tags.ts`). The serializer therefore puts a blank line after such a paragraph, or `\` at the end of the line if the text goes on.
 - Alignment is the block node `aligned`, read from `<div align>`, `<p align>`, `text-align` and `<center>`, but only if the tag does nothing else; everything more stays an `html_block`. One paragraph that reads the same as HTML (`readsAsHtml`) is written on one line, anything else between blank lines, where Markdown is read.
 - Images take `width="N%"` of the text, in table cells pixels, because a percentage there depends on itself. In the editor the image sits in a frame (`.md-image`), so `placeImage` in `live.ts` moves what places it onto the frame; `tests/e2e/pictures.mjs` compares every spelling with the exported page.
 
@@ -89,7 +90,7 @@ Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once 
 
 ### Toolbox
 
-`ui/toolbox.ts` is the side bar on the right. It only runs command ids and shows what `formatAt` (`editor/format.ts`) finds at the caret, once per frame. Its buttons do not take the focus, so the selection stays. The slider changes the picture on screen while it moves (`ImageActions.preview`) and writes on release. `Editor.run` makes every command an undo step of its own.
+`ui/toolbox.ts` is the side bar on the right. It only runs command ids and shows what `formatAt` (`editor/format.ts`) finds at the caret, once per frame. Its buttons do not take the focus, so the selection stays. The slider changes the picture on screen while it moves (`ImageActions.preview`) and writes on release; `endPreview` takes the picture back to what the text says. For a selection of several texts, a button is pressed only if all of them have the formatting, because that is what a click would take away. `Editor.run` makes every command an undo step of its own.
 
 ### Processes
 

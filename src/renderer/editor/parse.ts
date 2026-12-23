@@ -4,7 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { ALERTS, n, schema, textNodes } from './schema'
 import { normalizeLabel, type LinkRef } from './inline'
 import { emptyOrigin, type Origin } from './origin'
-import { alignTag, readsAsHtml } from './tags'
+import { alignTag, readsAsHtml, TAG_REST } from './tags'
 
 const lineText = (s: StateBlock, line: number) => s.src.slice(s.bMarks[line] + s.tShift[line], s.eMarks[line])
 const isIndented = (s: StateBlock, line: number) => s.sCount[line] - s.blkIndent >= 4
@@ -98,7 +98,7 @@ export function alertMarker(text: string): { kind: string; length: number } | nu
   return m ? { kind: m[1].toLowerCase(), length: m[0].length } : null
 }
 const ALERT = new RegExp(`^\\[!(${ALERTS.join('|')})\\][ \\t]*(?:\\n|$)`, 'i')
-const IMG_ONLY = /^\s*<img\b[^>]*>\s*$/i
+const IMG_ONLY = new RegExp(`^\\s*<img\\b${TAG_REST}>\\s*$`, 'i')
 
 const paragraph = (text: string) => n.paragraph.create(null, textNodes(text))
 const cleanParagraph = (s: string) => s.replace(/\n[ \t]+/g, '\n')
@@ -109,7 +109,9 @@ function paragraphLike(text: string): PMNode {
 
 class Builder {
   pos = 0
-  constructor(readonly tokens: Token[]) {}
+  /** Where the element ends that is being read. An end tag further on belongs to none in it. */
+  private limit: number
+  constructor(readonly tokens: Token[]) { this.limit = tokens.length }
 
   /** Consumes tokens up to `close`, calling `onBlock` with each node built. */
   blocks(close: string | null, onBlock?: (node: PMNode, t: Token) => void): PMNode[] {
@@ -173,6 +175,8 @@ class Builder {
           // "- [ ] # Title": the checkbox hides the heading from the block parser.
           const h = checked !== null && kids[0].type === n.paragraph && /^(#{1,6})(?:[ \t]+(.*))?(?:\n([^]*))?$/.exec(kids[0].textContent)
           if (h) kids.splice(0, 1, n.heading.create({ level: h[1].length }, textNodes((h[2] ?? '').trim())), ...(h[3] ? [paragraph(h[3])] : []))
+          // The box stands beside what is aligned or quoted below it.
+          if (checked !== null && (kids[1]?.type === n.aligned || kids[1]?.type === n.blockquote) && !kids[0].content.size) kids.shift()
           items.push(n.list_item.create({ checked }, kids))
         }
         this.pos++
@@ -218,7 +222,10 @@ class Builder {
     const end = a.tag === 'p' ? -1 : this.closing(a.tag, t.level)
     if (end < 0) return null
     const kids: PMNode[] = []
+    const { limit } = this
+    this.limit = end
     while (this.pos < end) { const node = this.block(); if (node) kids.push(node) }
+    this.limit = limit
     this.pos = end + 1
     t.map = [t.map![0], this.tokens[end].map![1]]
     return n.aligned.create(attrs, kids.length ? kids : paragraph(''))
@@ -228,7 +235,7 @@ class Builder {
   private closing(tag: string, level: number): number {
     const tags = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi')
     let depth = 1
-    for (let i = this.pos; i < this.tokens.length && this.tokens[i].level >= level; i++) {
+    for (let i = this.pos; i < this.limit && this.tokens[i].level >= level; i++) {
       const x = this.tokens[i]
       if (x.type !== 'html_block' || x.level !== level) continue
       for (const m of x.content.matchAll(tags)) depth += m[1] ? -1 : 1

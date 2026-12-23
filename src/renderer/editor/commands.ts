@@ -6,20 +6,25 @@ import { AllSelection, NodeSelection, Selection, TextSelection, type Command, ty
 import { liftTarget } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import {
-  addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, deleteTable, isInTable,
+  addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, deleteTable,
   moveTableColumn, moveTableRow, selectedRect, TableMap
 } from 'prosemirror-tables'
-import { inlineText, nodesAt, rangeForTag, wholeRange, type InlineNode, type InlineType } from './inline'
+import { nodesAt, type InlineNode, type InlineType } from './inline'
 import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
-import { treeAt, type LiveContext } from './live'
+import { inlineOptions, treeAt, type LiveContext } from './live'
+import { plainPart, toggleAt, toggleParts, trimmed, type Rewritten, type Sign } from './restyle'
 import { Serializer } from './serialize'
 import { imageOf, type Img } from './tags'
-
-type Match = (x: InlineNode) => boolean
 
 export function ancestor($pos: ResolvedPos, test: (node: PMNode) => boolean): { node: PMNode; pos: number; depth: number } | null {
   for (let d = $pos.depth; d > 0; d--) if (test($pos.node(d))) return { node: $pos.node(d), pos: $pos.before(d), depth: d }
   return null
+}
+/** Whether the whole selection is in one table. (`isInTable` of the library asks only for one of its ends.) */
+export function inOneTable(state: EditorState): boolean {
+  const { $from, $to } = state.selection
+  const table = ancestor($from, (x) => x.type === n.table)
+  return !!table && ancestor($to, (x) => x.type === n.table)?.pos === table.pos
 }
 const isList = (node: PMNode) => node.type === n.bullet_list || node.type === n.ordered_list
 
@@ -40,17 +45,15 @@ export function wordAt(text: string, pos: number): { from: number; to: number } 
   return null
 }
 
-/** The selected part of every text the selection touches, in offsets into that text. */
-export function textRanges(state: EditorState): { start: number; text: string; from: number; to: number }[] {
+/** The selected part of every text the selection touches, in offsets into that text, or of the first `most` of them. */
+export function textRanges(state: EditorState, most = Infinity): { start: number; text: string; from: number; to: number }[] {
   const out: ReturnType<typeof textRanges> = []
   for (const { $from, $to } of state.selection.ranges) {
     state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (out.length >= most) return false
       if (hasInline(node)) {
         const text = node.textContent
-        let from = Math.max(0, $from.pos - pos - 1)
-        let to = Math.min(text.length, $to.pos - pos - 1)
-        while (from < to && /\s/.test(text[from])) from++
-        while (to > from && /\s/.test(text[to - 1])) to--
+        const { from, to } = trimmed(text, Math.max(0, $from.pos - pos - 1), Math.min(text.length, $to.pos - pos - 1))
         if (to > from) out.push({ start: pos + 1, text, from, to })
       }
       return !node.isTextblock
@@ -59,78 +62,43 @@ export function textRanges(state: EditorState): { start: number; text: string; f
   return out.sort((a, b) => a.start - b.start)
 }
 
-/** Where to put `open` and its partner so that they work here and in other programs. Signs go inside a tag that is selected as a whole. */
-function rangeFor(tree: InlineNode[], text: string, a: number, b: number, open: string): { from: number; to: number } {
-  if (open.startsWith('<')) return rangeForTag(tree, text, a, b)
-  const { from, to } = wholeRange(tree, a, b)
-  const x = nodesAt(tree, from, to).find((y) => y.type === 'html' && y.from === from && y.to === to)
-  return x && x.openEnd < x.closeStart ? rangeFor(x.children, text, x.openEnd, x.closeStart, open) : { from, to }
+/** Puts what `restyle.ts` made of the selected texts into the document. The same words stay selected. */
+export function putBack(state: EditorState, parts: { start: number; text: string }[], next: Rewritten[]): Transaction {
+  const { tr, selection } = state
+  parts.map((p, i) => ({ start: p.start, edits: next[i].edits })).reverse().forEach(({ start, edits }) => {
+    for (const e of [...edits].reverse()) tr.replaceWith(start + e.from, start + e.to, textNodes(e.put))
+  })
+  if (!(selection instanceof TextSelection) || !parts.length) return tr
+  const before = next.slice(0, -1).reduce((sum, r, i) => sum + r.text.length - parts[i].text.length, 0)
+  const holds = (i: number, pos: number) => parts[i].start <= pos && pos <= parts[i].start + parts[i].text.length
+  const last = parts.length - 1
+  // Text of code blocks between is not among the parts; a selection that begins or ends there is moved along with it.
+  const from = holds(0, selection.from) ? parts[0].start + next[0].from : tr.mapping.map(selection.from, 1)
+  const to = holds(last, selection.to) ? parts[last].start + before + next[last].to : tr.mapping.map(selection.to, -1)
+  return tr.setSelection(selection.anchor <= selection.head ? TextSelection.create(tr.doc, from, Math.max(from, to)) : TextSelection.create(tr.doc, Math.max(from, to), from))
 }
 
 /** Wraps or unwraps inline markup, covering every textblock the selection touches. */
-export function toggleWrap(ctx: LiveContext, open: string, close: string, match: Match): Command {
-  return (state, dispatch) => {
-    const at = inlineContext(state, ctx)
-    if (at) {
-      const hit = nodesAt(at.tree, at.from, at.to).find(match)
-      const tr = state.tr
-      const { start, text } = at
-      if (hit) {
-        tr.delete(start + hit.closeStart, start + hit.to).delete(start + hit.from, start + hit.openEnd)
-      } else {
-        let { from, to } = at
-        const caret = from === to
-        const word = caret && wordAt(text, from)
-        if (word && word.from < from && from < word.to) ({ from, to } = word)
-        while (from < to && /\s/.test(text[from])) from++
-        while (to > from && /\s/.test(text[to - 1])) to--
-        if (from < to) ({ from, to } = rangeFor(at.tree, text, from, to, open))
-        tr.insertText(close, start + to).insertText(open, start + from)
-        const shift = start + open.length
-        tr.setSelection(caret ? TextSelection.create(tr.doc, shift + Math.max(from, Math.min(at.from, to))) : TextSelection.create(tr.doc, shift + from, shift + to))
-      }
-      dispatch?.(tr.scrollIntoView())
-      return true
-    }
-    const parts = textRanges(state)
-    if (!parts.length) return false
-    if (dispatch) {
-      const tr = state.tr
-      const wrapped = parts.every((r) => { const s = r.text.slice(r.from, r.to); return s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close) })
-      const ranges = parts.map((r) => {
-        const { from, to } = wrapped ? r : rangeFor(treeAt(state, state.doc.nodeAt(r.start - 1)!, ctx), r.text, r.from, r.to, open)
-        return { from: r.start + from, to: r.start + to }
-      })
-      for (const r of ranges.sort((a, b) => b.from - a.from)) {
-        if (wrapped) tr.delete(r.to - close.length, r.to).delete(r.from, r.from + open.length)
-        else tr.insertText(close, r.to).insertText(open, r.from)
-      }
-      dispatch(tr)
-    }
-    return true
-  }
+export const toggleWrap = (ctx: LiveContext, sign: Sign): Command => (state, dispatch) => {
+  const opts = inlineOptions(state, ctx)
+  const at = state.selection.empty ? inlineContext(state, ctx) : null
+  const parts = at ? [at] : textRanges(state)
+  // Nothing but blanks is selected, or no text at all.
+  if (!parts.length) return !!inlineContext(state, ctx)
+  const tr = putBack(state, parts, at ? [toggleAt(at.text, opts, at.from, sign, wordAt(at.text, at.from))] : toggleParts(parts, opts, sign))
+  dispatch?.(tr.scrollIntoView())
+  return true
 }
 
 /** Removes inline markup in the selection, or the span around the caret. */
-export function clearFormat(ctx: LiveContext): Command {
-  return (state, dispatch) => {
-    const at = inlineContext(state, ctx)
-    const tr = state.tr
-    const clear = (tree: InlineNode[], text: string, start: number, from: number, to: number) => {
-      const outer = nodesAt(tree, from, to).at(-1)
-      if (outer) { from = outer.from; to = outer.to } else ({ from, to } = wholeRange(tree, from, to))
-      const plain = inlineText(text, tree.filter((x) => x.from >= from && x.to <= to), from, to, true)
-      if (plain !== text.slice(from, to)) tr.insertText(plain, start + from, start + to)
-      return { from: start + from, to: start + from + plain.length }
-    }
-    if (at) {
-      const { from, to } = clear(at.tree, at.text, at.start, at.from, at.to)
-      tr.setSelection(TextSelection.create(tr.doc, from, to))
-    } else for (const r of textRanges(state).reverse()) clear(treeAt(state, state.doc.nodeAt(r.start - 1)!, ctx), r.text, r.start, r.from, r.to)
-    if (!tr.docChanged) return false
-    dispatch?.(tr)
-    return true
-  }
+export const clearFormat = (ctx: LiveContext): Command => (state, dispatch) => {
+  const at = state.selection.empty ? inlineContext(state, ctx) : null
+  const parts = at ? [at] : textRanges(state)
+  const opts = inlineOptions(state, ctx)
+  const tr = putBack(state, parts, parts.map((p) => plainPart(p, opts)))
+  if (!tr.docChanged) return false
+  dispatch?.(tr)
+  return true
 }
 
 const currentBlock = (state: EditorState) => state.selection.$from.parent
@@ -142,7 +110,12 @@ const setTextType = (type: NodeType, attrs: Record<string, unknown> | null = nul
     state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
       if (!node.isTextblock) return true
       const $pos = state.doc.resolve(pos)
-      if (hasInline(node) && (node.type !== type || attrs && node.attrs.level !== attrs.level) && $pos.parent.canReplaceWith($pos.index(), $pos.index() + 1, type)) tr.setNodeMarkup(pos, type, attrs)
+      if (hasInline(node) && (node.type !== type || attrs && node.attrs.level !== attrs.level) && $pos.parent.canReplaceWith($pos.index(), $pos.index() + 1, type)) {
+        const at = tr.mapping.map(pos)
+        tr.setNodeMarkup(at, type, attrs)
+        // A heading is one line in Markdown. Better to see that now than after saving.
+        if (type === n.heading) for (const m of [...node.textContent.matchAll(/(?:(?<!\\)\\|[ \t]*)\n[ \t]*/g)].reverse()) tr.insertText(' ', at + 1 + m.index, at + 1 + m.index + m[0].length)
+      }
       return false
     })
   }
@@ -334,7 +307,7 @@ const keepCaret = (cmd: Command, down: number, right: number): Command => (state
 
 /** Moves the current table row, list item, or block past its neighbour. */
 export const moveBlock = (dir: -1 | 1): Command => (state, dispatch, view) => {
-  if (isInTable(state)) {
+  if (inOneTable(state)) {
     const { top, map } = selectedRect(state)
     const to = top + dir
     return to >= 0 && to < map.height && keepCaret(fixHeader(moveTableRow({ from: top, to, select: false })), dir, 0)(state, dispatch, view)
@@ -406,26 +379,26 @@ export const table = {
   colBefore: withColumnAlign(addColumnBefore),
   colAfter: withColumnAlign(addColumnAfter),
   deleteRow: fixHeader(((state, dispatch) => {
-    if (!isInTable(state)) return false
+    if (!inOneTable(state)) return false
     // Removing every row would leave an invalid table, so drop the table instead.
     const { map, top, bottom } = selectedRect(state)
     return bottom - top >= map.height || map.height === 1 ? deleteTable(state, dispatch) : deleteRow(state, dispatch)
   }) as Command),
   deleteCol: ((state, dispatch) => {
-    if (!isInTable(state)) return false
+    if (!inOneTable(state)) return false
     const { map, left, right } = selectedRect(state)
     return right - left >= map.width ? deleteTable(state, dispatch) : deleteColumn(state, dispatch)
   }) as Command,
   delete: ((state, dispatch) => deleteTable(state, dispatch)) as Command,
   moveCol: (dir: -1 | 1): Command => (state, dispatch, view) => {
-    if (!isInTable(state)) return false
+    if (!inOneTable(state)) return false
     const { left, map } = selectedRect(state)
     return left + dir >= 0 && left + dir < map.width && keepCaret(moveTableColumn({ from: left, to: left + dir, select: false }), 0, dir)(state, dispatch, view)
   },
   moveRow: (from: number, to: number, pos: number): Command => (state, dispatch, view) =>
     fixHeader(moveTableRow({ from, to, pos }))(state, dispatch, view),
   align: (value: 'left' | 'center' | 'right'): Command => (state, dispatch) => {
-    if (!isInTable(state)) return false
+    if (!inOneTable(state)) return false
     const { map, table: node, tableStart, left, right } = selectedRect(state)
     const tr = state.tr
     const current = node.nodeAt(map.map[left])!.attrs.align
@@ -475,7 +448,7 @@ function withColumnAlign(cmd: Command): Command {
 
 /** Enter in a table: next row, or leave the table from the last one. */
 export const tableEnter: Command = (state, dispatch) => {
-  if (!isInTable(state) || state.selection instanceof CellSelection) return false
+  if (!inOneTable(state) || state.selection instanceof CellSelection) return false
   const { map, table: node, tableStart, top, left } = selectedRect(state)
   const tr = state.tr
   if (top + 1 < map.height) {
@@ -499,7 +472,7 @@ export const selectAll: Command = (state, dispatch) => {
 }
 export const selectLine: Command = (state, dispatch, view) => {
   const { $from, $to } = state.selection
-  if (isInTable(state)) {
+  if (inOneTable(state)) {
     const { map, tableStart, top } = selectedRect(state)
     const a = state.doc.resolve(tableStart + map.map[top * map.width])
     const b = state.doc.resolve(tableStart + map.map[top * map.width + map.width - 1])
@@ -540,14 +513,12 @@ export const deleteAfter = (select: Command): Command => (state, dispatch, view)
 export const deleteBlock: Command = (state, dispatch) => {
   const { $from } = state.selection
   if (!$from.depth) return false
-  const item = ancestor($from, (x) => x.type === n.list_item || x.type === n.table)
-  const depth = item && (item.node.type === n.table || item.node.childCount === 1) ? item.depth : $from.depth
-  const parent = $from.node(depth - 1)
+  // What holds nothing else goes with it.
+  let depth = ancestor($from, (x) => x.type === n.table)?.depth ?? $from.depth
+  while (depth > 1 && $from.node(depth - 1).childCount === 1) depth--
   const tr = state.tr
-  if (parent.childCount === 1 && depth > 1) tr.delete($from.before(depth - 1), $from.after(depth - 1))
-  else if (parent.childCount === 1) tr.replaceWith(0, state.doc.content.size, n.paragraph.create())
+  if (depth === 1 && state.doc.childCount === 1) tr.replaceWith(0, state.doc.content.size, n.paragraph.create())
   else tr.delete($from.before(depth), $from.after(depth))
-  if (!tr.doc.childCount) tr.insert(0, n.paragraph.create())
   dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.mapping.map($from.before(depth)), tr.doc.content.size)))).scrollIntoView())
   return true
 }
