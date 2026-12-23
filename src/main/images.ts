@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
 import { pendingDrafts, reachable } from './windows'
-import { isMarkdown, readDoc, uniquePath, walk } from './files'
+import { isMarkdown, readDoc, reason, uniquePath, walk } from './files'
 import { imageFolder, imageName, mayMention, mentionCounter } from '../shared/image-names'
 import { tr } from '../shared/i18n'
 import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
@@ -17,7 +17,7 @@ import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 type Result = Awaited<ReturnType<Bridge['importImage']>>
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'apng', 'tif', 'tiff']
 const isRemote = (s: string) => /^https?:/i.test(s)
-const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? e.message : String(e) })
+const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? reason(e) : String(e) })
 
 function stamp(): string {
   const d = new Date()
@@ -55,7 +55,7 @@ export function localPath(src: string, docPath: string | null): string | null {
 }
 
 async function download(url: string): Promise<{ data: Buffer; ext: string }> {
-  const r = await net.fetch(url)
+  const r = await net.fetch(url, { signal: AbortSignal.timeout(60_000) })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   const type = r.headers.get('content-type') ?? ''
   const ext = extname(new URL(url).pathname) || '.' + (/image\/([a-z]+)/.exec(type)?.[1] ?? 'png').replace('jpeg', 'jpg')

@@ -51,6 +51,8 @@ export class App {
   private focusMode = false
   private draftId: string = crypto.randomUUID()
   private saving: Promise<boolean> | null = null
+  /** The file was deleted by somebody else. Only the user may bring it back. */
+  private gone = false
   private status = { words: h('button', { className: 'status-item', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')) }
 
   constructor(init: InitialState) {
@@ -90,6 +92,17 @@ export class App {
         const { path } = this.file
         if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
       },
+      trashed: (path) => {
+        const open = this.file.path
+        if (!open || (open.toLowerCase() !== path.toLowerCase() && !isInside(open, path))) return
+        // Unsaved text is nowhere else.
+        if (this.dirty) { void this.externalChange(null); return }
+        this.autoSaveSoon.cancel()
+        this.dropDraft()
+        this.detach()
+        this.load('')
+        this.syncState()
+      },
       focusEditor: () => this.editor.focus()
     })
     $('statusbar').append(
@@ -122,6 +135,7 @@ export class App {
   /** Leaves the current file: what comes next is a new, unnamed document. */
   private detach(): void {
     this.file = this.blank()
+    this.gone = false
     this.draftId = crypto.randomUUID()
     window.cinnabar.detachFile()
   }
@@ -316,6 +330,7 @@ export class App {
     this.autoSaveSoon.cancel()
     this.draftId = crypto.randomUUID()
     this.file = { ...f }
+    this.gone = false
     this.load(f.content)
     if (!this.sidebar.folder || !isInside(f.path, this.sidebar.folder)) this.sidebar.setFolder(dirname(f.path))
     else void this.sidebar.draw()
@@ -341,9 +356,11 @@ export class App {
 
   /** Resolves to false when the user cancels. */
   private async settle(): Promise<boolean> {
+    // No question about text that is just being saved.
+    await this.saving?.catch(() => false)
     if (!this.dirty) return true
     // When saving fails, go on to the question: it offers to leave without saving.
-    if (this.settings.autoSave && this.file.path && await this.save()) return true
+    if (this.settings.autoSave && this.file.path && !this.gone && await this.save()) return true
     const choice = await window.cinnabar.confirmDiscard(this.name)
     if (choice === 'cancel') return false
     if (choice === 'save') return this.save()
@@ -361,6 +378,7 @@ export class App {
 
   /** Saves one at a time: a request made during a save waits, then writes what was typed since. */
   async save(o: SaveOptions = {}): Promise<boolean> {
+    if (o.quiet && this.gone) return false
     while (this.saving) {
       await this.saving.catch(() => false)
       if (!this.dirty && !o.as) return true
@@ -377,10 +395,11 @@ export class App {
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
     const r = await window.cinnabar.save({
       path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
-      saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled')
+      saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled'), draftId: this.draftId
     })
     if (r.ok) {
       this.file = { ...r.file }
+      this.gone = false
       // Typing may have continued while the file was being written.
       if (this.editor.getText() === content) { this.editor.markSaved(content); this.dropDraft() }
       this.syncState()
@@ -406,11 +425,17 @@ export class App {
   }
 
   private async externalChange(f: DocFile | null): Promise<void> {
-    if (!f) { toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
+    if (!f) { this.gone = true; toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
     // The news can be about a file this window has left, also by the time the question below is answered.
     const here = () => f.path.toLowerCase() === this.file.path?.toLowerCase()
     if (!here()) return
-    if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) { this.file = { ...f }; return }
+    this.gone = false
+    if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) {
+      this.file = { ...f }
+      // It had been deleted, or somebody has written what stands here unsaved.
+      if (this.dirty) { this.editor.markSaved(); this.dropDraft(); this.syncState() }
+      return
+    }
     if (this.dirty) {
       const pick = await window.cinnabar.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
       if (!here()) return
@@ -514,6 +539,7 @@ export class App {
     deleteFile: async () => {
       const { path } = this.file
       if (!path || await window.cinnabar.confirm(tr(`确定要删除“${this.name}”吗？`, `Delete "${this.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+      this.autoSaveSoon.cancel()
       const r = await window.cinnabar.fileOp('trash', path)
       if (r.ok) { this.dropDraft(); window.cinnabar.closeWindow(true) } else if (r.message) toast(r.message)
     },

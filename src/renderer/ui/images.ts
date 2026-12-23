@@ -200,17 +200,16 @@ export class ImageActions {
   }
 
   zoom(percent: number): void {
-    this.editor.run(editImage(this.editor, (x) => percent === 100 && !x.html ? x.raw
-      : percent === 100 ? `![${x.alt}](${x.href})`
-        : `<img src="${x.href}" alt="${x.alt}" style="zoom:${percent}%;" />`))
+    const style = percent === 100 ? '' : ` style="zoom:${percent}%;"`
+    this.editor.run(editImage(this.editor, (x) => (x.html ? zoomed(x, percent) : style ? asHtml(x, style) : x.raw)))
   }
 
   toggleSyntax(): void {
-    this.editor.run(editImage(this.editor, (x) => (x.html ? `![${x.alt}](${x.href}${x.title ? ` "${x.title}"` : ''})` : `<img src="${x.href}" alt="${x.alt}"${x.title ? ` title="${x.title}"` : ''} />`)))
+    this.editor.run(editImage(this.editor, (x) => (x.html ? asMarkdown(x) : asHtml(x))))
   }
 
   private setHref(href: string) {
-    return editImage(this.editor, (x) => (x.html ? x.raw.replace(/\bsrc\s*=\s*(["'])[^"']*\1/i, () => `src="${href.replace(/^<(.*)>$/, '$1')}"`) : `![${x.alt}](${href}${x.title ? ` "${x.title}"` : ''})`))
+    return editImage(this.editor, (x) => (x.html ? x.raw.replace(/(?<![\w-])src\s*=\s*(["']).*?\1/is, () => `src="${href.replace(/^<(.*)>$/, '$1')}"`) : `![${x.alt}](${href}${titled(x.title)})`))
   }
 
   async fileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal'): Promise<void> {
@@ -255,6 +254,25 @@ export class ImageActions {
       return r.ok ? r.src! : null
     })
   }
+}
+
+interface Img { href: string; alt: string; title: string; raw: string }
+const quoted = (s: string) => s.replace(/"/g, '&quot;').replace(/</g, '&lt;')
+/** Text of an attribute with its entities resolved. */
+const text = (s: string): string => new DOMParser().parseFromString(s, 'text/html').documentElement.textContent ?? ''
+const titled = (title: string) => (title ? ` "${title.replace(/(?<!\\)"/g, '\\"')}"` : '')
+const asHtml = (x: Img, more = '') => `<img src="${x.href.replace(/"/g, '%22')}" alt="${quoted(x.alt.replace(/\\([[\]\\])/g, '$1'))}"${x.title ? ` title="${quoted(x.title)}"` : ''}${more} />`
+const asMarkdown = (x: Img) => `![${text(x.alt).replace(/[[\]]/g, '\\$&')}](${/[\s()]/.test(x.href) ? `<${x.href}>` : x.href}${titled(text(x.title))})`
+
+/** An HTML image in another size, with all else it says. Without anything Markdown cannot say it becomes Markdown again. */
+function zoomed(x: Img, percent: number): string {
+  const STYLE = /\s*(?<![\w-])style\s*=\s*(["'])(.*?)\1/is
+  const [, quote = '"', style = ''] = STYLE.exec(x.raw) ?? []
+  const rules = style.split(';').map((r) => r.trim()).filter((r) => r && !/^zoom\s*:/i.test(r))
+  const bare = x.raw.replace(STYLE, '')
+  if (percent !== 100) rules.push(`zoom:${percent}%`)
+  else if (!rules.length && /^<img\s*\/?>$/i.test(bare.replace(/(?<![\w-])(?:src|alt|title)\s*=\s*(["']).*?\1/gis, ''))) return asMarkdown(x)
+  return rules.length ? bare.replace(/\s*\/?>$/, () => ` style=${quote}${rules.join('; ')};${quote} />`) : bare
 }
 
 const altOf = (path: string) => stem(path).replace(/[[\]]/g, '')

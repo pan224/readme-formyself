@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import type { ExportFormat, ExportRequest } from '../shared/types'
 import { tr } from '../shared/i18n'
 import { imageFolder } from '../shared/image-names'
+import { reason } from './files'
 import { localPath } from './images'
 import { convertFrom, convertTo, importName, requirePandoc } from './pandoc'
 import { PngWriter } from './png'
@@ -141,7 +142,7 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
     else await writeFile(path, rebase(r.html, r.sourcePath, path), 'utf8')
     return { ok: true, path }
   } catch (e) {
-    return { ok: false, message: (e as Error).message }
+    return { ok: false, message: reason(e) }
   }
 }
 

@@ -1,5 +1,5 @@
 import { app, nativeTheme } from 'electron'
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Settings } from '../shared/types'
 import { defaultSettings, migrateSettings, sanitizeSettings, SETTINGS_VERSION } from '../shared/settings'
@@ -15,7 +15,6 @@ export interface AppState {
   lastFolder: string | null
   /** Folder the user opened as such. */
   openedFolder: string | null
-  /** When the last look for an update was, as an ISO date. */
   /** Other computers whose images may be loaded, because the user inserted one from there. */
   trustedServers: string[]
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
@@ -25,6 +24,14 @@ export const userDir = (...p: string[]) => join(app.getPath('userData'), ...p)
 
 function readJson(path: string): unknown {
   try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+}
+
+/** Replaces a file in one step: when the power fails, the old one is there or the new one, but never half of it. */
+function replaceFile(path: string, text: string): void {
+  try {
+    writeFileSync(path + '.new', text, { flush: true })
+    renameSync(path + '.new', path)
+  } catch { writeFileSync(path, text) }
 }
 
 export let settings: Settings = { ...defaultSettings }
@@ -79,13 +86,13 @@ export function loadStore(): void {
 export function patchSettings(patch: Partial<Settings>): Settings {
   settings = sanitizeSettings({ ...settings, ...patch })
   setLocale(locale())
-  writeFileSync(userDir('settings.json'), JSON.stringify({ version: SETTINGS_VERSION, ...settings }, null, 2))
+  replaceFile(userDir('settings.json'), JSON.stringify({ version: SETTINGS_VERSION, ...settings }, null, 2))
   return settings
 }
 
 export function saveState(patch: Partial<AppState> = {}): void {
   Object.assign(state, patch)
-  writeFileSync(userDir('state.json'), JSON.stringify(state, null, 2))
+  replaceFile(userDir('state.json'), JSON.stringify(state, null, 2))
 }
 
 const bump = (list: string[], item: string, max = 20) => [item, ...list.filter((x) => x.toLowerCase() !== item.toLowerCase())].slice(0, max)

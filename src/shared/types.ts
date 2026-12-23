@@ -245,7 +245,7 @@ export interface Bridge {
 
   openFile(path: string, encoding?: string): Promise<DocFile | null>
   openPath(path: string, newWindow: boolean): void
-  save(req: { path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string }): Promise<SaveResult>
+  save(req: { path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string; draftId: string }): Promise<SaveResult>
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
   /** Resolves with the index of the chosen button. Escape chooses `cancelId`, by default the last one. */
   confirm(message: string, detail: string, buttons: string[], defaultId?: number, cancelId?: number): Promise<number>

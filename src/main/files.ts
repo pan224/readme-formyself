@@ -13,6 +13,19 @@ export const isMarkdown = (path: string) => MD_EXT.includes(extname(path).toLowe
 const SKIP_DIRS = new Set(['node_modules', '$RECYCLE.BIN', 'System Volume Information'])
 const MAX_FILES = 5000
 
+/** What went wrong with a file, in words. */
+export function reason(e: unknown): string {
+  const { code = '', message } = e as NodeJS.ErrnoException
+  const denied = () => tr('没有权限，或者文件是只读的。', 'Access was denied, or the file is read-only.')
+  const known: Record<string, () => string> = {
+    EPERM: denied, EACCES: denied,
+    EBUSY: () => tr('文件正被其他程序使用，请先在那个程序里关闭它。', 'Another program is using the file. Close it there first.'),
+    ENOSPC: () => tr('磁盘空间不足。', 'The disk is full.'),
+    ENOENT: () => tr('找不到这个文件或文件夹。', 'The file or folder does not exist.')
+  }
+  return Object.hasOwn(known, code) ? known[code]() : message
+}
+
 const startsWith = (buf: Buffer, ...bytes: number[]) => bytes.every((b, i) => buf[i] === b)
 const bomOf = (buf: Buffer) => (startsWith(buf, 0xef, 0xbb, 0xbf) ? 'utf-8' : startsWith(buf, 0xff, 0xfe) ? 'utf-16le' : startsWith(buf, 0xfe, 0xff) ? 'utf-16be' : null)
 
@@ -233,6 +246,6 @@ export async function fileOp(op: string, path: string, arg = ''): Promise<OpResu
         return { ok: false }
     }
   } catch (e) {
-    return { ok: false, message: (e as Error).message }
+    return { ok: false, message: reason(e) }
   }
 }

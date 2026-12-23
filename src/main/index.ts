@@ -8,14 +8,14 @@ import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, writeDoc } from './files'
+import { fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { changeUpdateSource, checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
-  allWins, attach, createWindow, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  allWins, attach, createWindow, draftsDone, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
   detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, unifiedFrame, watchFolder, windowFor, winOf, type Win
 } from './windows'
 
@@ -187,13 +187,16 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
       const onDisk = await stat(path).then((s) => s.mtimeMs, () => null)
       if (onDisk !== null && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
     }
+    w.writing = true
+    // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
+    if (existsSync(path)) await saveDraft({ id: req.draftId, path, content: req.content, time: Date.now() })
     const file = await writeDoc(path, req)
     attach(w, file)
     refreshMenu()
     return { ok: true, file }
   } catch (e) {
-    return { ok: false, reason: 'error', message: (e as Error).message }
-  }
+    return { ok: false, reason: 'error', message: reason(e) }
+  } finally { w.writing = false }
 }
 
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
@@ -258,7 +261,7 @@ function registerIpc(): void {
       refreshMenu()
       return file
     } catch (e) {
-      dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${(e as Error).message}`)
+      dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${reason(e)}`)
       return null
     }
   })
@@ -274,7 +277,7 @@ function registerIpc(): void {
   handle('confirm', async (w, message: string, detail: string, buttons: string[], defaultId = 0, cancelId = buttons.length - 1) =>
     (await dialog.showMessageBox(w.win, { type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true })).response)
   on('detach-file', (w) => detach(w))
-  on('close-window', (w, force: boolean) => { w.forceClose = force; w.win.close() })
+  on('close-window', (w, force: boolean) => draftsDone().then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
   on('save-draft', (_w, d: Draft) => saveDraft(d))
   on('remove-draft', (_w, id: string) => removeDraft(id))
 
@@ -292,7 +295,8 @@ function registerIpc(): void {
     if (r.ok && images) await moveAlong(images.moves)
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const x of held.files) {
-      if (r.ok && op === 'trash') { if (x !== w || x.path !== path) x.win.webContents.send('file-changed', null); continue }
+      // The window that asked for it knows.
+      if (r.ok && op === 'trash') { if (x !== w) x.win.webContents.send('file-changed', null); continue }
       if (r.ok && r.path) x.path = r.path + x.path!.slice(path.length)
       attach(x, { path: x.path, mtime: x.mtime } as DocFile)
       if (r.ok && x !== w) x.win.webContents.send('cmd', 'pathChanged', x.path)

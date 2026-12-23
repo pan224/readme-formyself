@@ -16,6 +16,8 @@ export interface SidebarHost {
   setFolder(path: string): void
   /** The open file, or a folder containing it, was renamed or moved here. */
   moved(from: string, to: string): void
+  /** The user has deleted this file or folder. */
+  trashed(path: string): void
   focusEditor(): void
 }
 
@@ -312,6 +314,7 @@ export class Sidebar {
     const r = await window.cinnabar.fileOp(op, path, arg)
     if (!r.ok && r.message) toast(r.message)
     if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.moved(path, r.path)
+    if (r.ok && op === 'trash') this.host.trashed(path)
     await this.refresh()
     return r.ok ? r.path ?? path : null
   }

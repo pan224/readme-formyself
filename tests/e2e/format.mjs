@@ -224,5 +224,25 @@ await suite('format', { settings: { onLaunch: 'new' } }, {
     const flow = await html('```flow\nst=>start: Click:>javascript:alert(1)\ne=>end: E\nst->e\n```')
     assert.match(flow, /<svg/)
     assert.doesNotMatch(flow, /javascript/)
+  },
+  'images keep their text, title and other attributes in another size or syntax': async (t) => {
+    const after = async (md, ...cmds) => {
+      await t.load(md + '\n')
+      for (const [id, arg] of cmds) {
+        await t.page.evaluate(() => { const { view } = window.__app.editor; view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, 3))) })
+        await t.cmd(id, arg)
+      }
+      return (await t.text()).trim()
+    }
+    const half = ['imageZoom', 50]
+    const full = ['imageZoom', 100]
+    assert.equal(await after('![say "hi"](a.png "标题")', half), '<img src="a.png" alt="say &quot;hi&quot;" title="标题" style="zoom:50%;" />')
+    for (const md of ['![say "hi"](a.png "标题")', '![图](<my pic.png>)', '![a](b.png)']) {
+      assert.equal(await after(md, half, full), md)
+      assert.equal(await after(md, ['imageSyntax'], ['imageSyntax']), md)
+    }
+    assert.equal(await after('<img src="b.png" width="300" class="k" />', half, ['imageZoom', 80]), '<img src="b.png" width="300" class="k" style="zoom:80%;" />')
+    assert.equal(await after('<img src="b.png" width="300" style="float: left; zoom:50%" />', full), '<img src="b.png" width="300" style="float: left;" />')
+    assert.equal(await after(`<img src="b.png" alt="it's" style="zoom:50%;">`, full), "![it's](b.png)")
   }
 })

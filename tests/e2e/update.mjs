@@ -160,6 +160,14 @@ await step('after another start it goes on where it stopped, also when the line 
   assert.deepEqual(stored(), [next.file])
   slow = 0
 })
+await step('what was downloaded before is offered for installing at once', async () => {
+  const dirs = { dir: t.dir }
+  await t.close({ keep: true })
+  asked.length = 0
+  t = await start({ reuse: dirs, open: 'a.md', settings: null, env })
+  await says('99.0.0 已下载好')
+  assert.deepEqual(asked, ['/latest.yml'])
+})
 await step('mirrors are used as chosen in the preferences, also in the middle of a download', async () => {
   const dirs = { dir: t.dir }
   await t.close({ keep: true })

@@ -91,7 +91,9 @@ async function look(asked: boolean): Promise<void> {
     release = found && isNewer(found.version, state.now) ? found : null
     if (!release) { set({ phase: 'current', done: 0 }); return }
     set({ phase: 'available', done: installed ? await already(wanted(release), folderOf(release)) : 0 })
-    if (!asked) show()
+    // Downloaded before, but the app ended without installing it.
+    if (state.done === release.size) void downloadUpdate()
+    else if (!asked) show()
   } catch (e) {
     set(asked ? { phase: 'failed', failed: 'check', message: (e as Error).message } : { phase: release ? 'available' : 'idle' })
   }

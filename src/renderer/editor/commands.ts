@@ -559,7 +559,7 @@ export function editImage(ctx: LiveContext, fn: (src: { href: string; alt: strin
     const hit = nodesAt(treeAt(state, $p.parent, ctx), $p.parentOffset).find((x) => x.type === 'image' || (x.type === 'htmltag' && x.value === 'img'))
     if (!hit) return false
     const raw = text.slice(hit.from, hit.to)
-    const attr = (k: string) => new RegExp(`\\b${k}\\s*=\\s*["']([^"']*)["']`, 'i').exec(raw)?.[1] ?? ''
+    const attr = (k: string) => new RegExp(`(?<![\\w-])${k}\\s*=\\s*(["'])(.*?)\\1`, 'is').exec(raw)?.[2] ?? ''
     const html = hit.type === 'htmltag'
     const next = fn({ html, raw, href: html ? attr('src') : hit.href!, alt: html ? attr('alt') : text.slice(hit.openEnd, hit.closeStart), title: html ? attr('title') : hit.title! })
     if (next === null || next === raw) return next !== null

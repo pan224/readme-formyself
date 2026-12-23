@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, screen, shell, type ContextMenuParams, type Menu } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
-import { readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
-import { readDoc, showsInSidebar } from './files'
+import { readDoc, reason, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -18,6 +18,8 @@ export interface Win {
   forceClose: boolean
   ready: boolean
   hung: boolean
+  /** Its document is being saved: what the file looks like meanwhile is nobody else's doing. */
+  writing: boolean
   menu: MenuState | null
   ownTitleBar: boolean
   /** The menu its page is showing; clicks refer to this one even if it has been rebuilt since. */
@@ -95,7 +97,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   })
   const file = init.file ?? null
   const w: Win = {
-    win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, hung: false, menu: null, ownTitleBar, shownMenu: null,
+    win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, hung: false, writing: false, menu: null, ownTitleBar, shownMenu: null,
     init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
@@ -175,7 +177,7 @@ function watchFile(w: Win): void {
       if (name && name.toLowerCase() !== basename(path).toLowerCase()) return
       clearTimeout(timer)
       timer = setTimeout(async () => {
-        if (w.path !== path || w.win.isDestroyed()) return
+        if (w.path !== path || w.writing || w.win.isDestroyed()) return
         const mtime = existsSync(path) ? statSync(path).mtimeMs : 0
         if (mtime === w.mtime) return
         w.mtime = mtime
@@ -241,7 +243,7 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
       createWindow({ file })
     }
   } catch (e) {
-    dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${(e as Error).message}`)
+    dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${reason(e)}`)
   }
 }
 
@@ -259,14 +261,21 @@ export async function openDialog(from?: Win): Promise<void> {
 
 // Drafts: unsaved text is mirrored here so a crash or power loss does not lose it.
 const draftPath = (id: string) => userDir('drafts', id.replace(/[^\w-]/g, '') + '.json')
-export async function saveDraft(d: Draft): Promise<void> {
+let drafts: Promise<void> = Promise.resolve()
+/** One after the other, or a draft that is still being written would come back after it was removed. */
+const inTurn = (work: () => Promise<unknown>): Promise<void> => (drafts = drafts.then(work).then(() => {}, () => { /* the text is still in its window */ }))
+export const draftsDone = (): Promise<void> => drafts
+export const saveDraft = (d: Draft): Promise<void> => inTurn(async () => {
+  const path = draftPath(d.id)
   await mkdir(userDir('drafts'), { recursive: true })
-  await writeFile(draftPath(d.id), JSON.stringify(d))
-}
-export const removeDraft = (id: string) => rm(draftPath(id), { force: true })
+  // In one step: a draft can be all there is of a text, and must not be lost while it is brought up to date.
+  await writeFile(path + '.new', JSON.stringify(d), { flush: true })
+  await rename(path + '.new', path)
+})
+export const removeDraft = (id: string): Promise<void> => inTurn(() => rm(draftPath(id), { force: true }))
 
 export async function pendingDrafts(): Promise<Draft[]> {
-  const files = await readdir(userDir('drafts')).catch(() => [] as string[])
+  const files = (await readdir(userDir('drafts')).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))
   const out: Draft[] = []
   for (const f of files) {
     try {
