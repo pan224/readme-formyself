@@ -144,7 +144,7 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     await t.page.locator('.outline-item', { hasText: '丙' }).click()
     assert.equal(await line(), '## 丙')
     assert.ok(await t.page.evaluate(() => window.__app.editor.source), 'stays in source mode')
-    await t.page.waitForFunction(() => /^86 /.test(document.querySelector('#statusbar').lastElementChild.innerText), null, { timeout: 3000 })
+    await t.page.waitForFunction(() => /^86 /.test([...document.querySelectorAll('#statusbar .status-item')].at(-2).innerText), null, { timeout: 3000 })
     await t.cmd('sourceMode')
     await t.page.locator('.outline-item', { hasText: '丁' }).click()
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), '丁')

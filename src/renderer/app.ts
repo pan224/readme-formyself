@@ -26,6 +26,7 @@ import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
 import { emojiSuggest } from './ui/suggest'
+import { UpdateView } from './ui/update'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean }
@@ -46,6 +47,7 @@ export class App {
   private themeDark = false
   private themeReady = false
   private width = ''
+  private update: UpdateView
   private focusMode = false
   private draftId: string = crypto.randomUUID()
   private saving: Promise<boolean> | null = null
@@ -53,6 +55,7 @@ export class App {
 
   constructor(init: InitialState) {
     this.settings = init.settings
+    this.update = new UpdateView(init.update, () => this.editor.focus())
     this.keys = keyTable(init.keys)
     $('titlebar').hidden = !init.ownTitleBar
     if (init.ownTitleBar) this.menuBar = new MenuBar($('titlebar'), (e) => this.keys.has(eventKey(e)))
@@ -91,7 +94,7 @@ export class App {
     })
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
-      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words)
+      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button)
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
 
@@ -212,6 +215,7 @@ export class App {
       this.countSoon()
       this.themePanel?.update()
     })
+    cinnabar.onUpdate((s) => this.update.set(s))
     cinnabar.onLoadFile((f) => this.show(f))
     cinnabar.onFileChanged((f) => void this.externalChange(f))
     cinnabar.onFolderChanged(() => void this.sidebar.refresh())
@@ -498,7 +502,7 @@ export class App {
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
     notice: (text) => toast(String(text)),
-    updateFound: (v) => toast(tr(`有新版本 ${v}`, `Version ${v} is available`), { label: tr('更新…', 'Update…'), run: () => window.cinnabar.mainCommand('checkUpdate') }, 20_000),
+    updateCard: () => this.update.show(),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (p) => this.setPath(String(p)),
     save: () => this.save(),

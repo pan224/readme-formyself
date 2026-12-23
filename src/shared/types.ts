@@ -156,6 +156,25 @@ export interface InitialState {
   keys: Record<string, string>
   /** The page draws the title bar and menu bar itself. */
   ownTitleBar: boolean
+  update: UpdateState
+}
+
+/** How it stands with a newer version of the app. */
+export interface UpdateState {
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'failed'
+  /** The version that is running. */
+  now: string
+  /** Whether it came by the installer, and so can be replaced by one. */
+  installed: boolean
+  /** The newer version and the size of its installer, once they are known. */
+  version?: string
+  size?: number
+  /** Bytes of it that are there, also of a download that was stopped. */
+  done?: number
+  /** Bytes per second. */
+  speed?: number
+  failed?: 'check' | 'download'
+  message?: string
 }
 
 export type ExportFormat =
@@ -210,6 +229,7 @@ export interface Bridge {
   mainCommand(id: string, arg?: unknown): void
   setMenuState(s: MenuState): void
   onFullscreen(cb: (on: boolean) => void): void
+  onUpdate(cb: (s: UpdateState) => void): void
   /** The current application menu, top level first. */
   menu(): Promise<MenuNode[]>
   /** Chooses an entry of the menu last returned by `menu()`, by its index on each level. */

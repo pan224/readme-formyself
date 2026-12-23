@@ -13,6 +13,7 @@ const bridge: Bridge = {
   onFileChanged: listen('file-changed'),
   onFolderChanged: listen('folder-changed'),
   onFullscreen: listen('fullscreen'),
+  onUpdate: listen('update'),
   setSettings: call('set-settings'),
   mainCommand: send('main-command'),
   setMenuState: send('menu-state'),

@@ -53,7 +53,7 @@ const pages: [string, () => HTMLElement[]][] = [
   [tr('通用', 'General'), () => [
     title(tr('启动', 'On Launch')),
     select('onLaunch', tr('启动时', 'When starting'), [['new', tr('打开新文件', 'Open a new file')], ['lastFile', tr('打开上次的文件', 'Reopen the last file')], ['lastFolder', tr('打开上次的文件夹', 'Reopen the last folder')]]),
-    check('checkUpdates', tr('自动检查更新', 'Check for updates'), tr('每天最多一次向 GitHub 查询最新版本，有新版时提示，下载和安装前都会先问。只用于安装版。', 'Asks GitHub for the newest version at most once a day and tells you if there is one. Nothing is downloaded or installed without asking. Only for the installed app.')),
+    check('checkUpdates', tr('自动检查更新', 'Check for updates'), tr('启动时向 GitHub 查询最新版本，一直开着则每天一次，有新版时在右下角提示。下载和安装前都会先问。只用于安装版。', 'Asks GitHub for the newest version at every start, and once a day while the app stays open, and tells you at the lower right if there is one. Nothing is downloaded or installed without asking. Only for the installed app.')),
     title(tr('保存', 'Save')),
     check('autoSave', tr('自动保存', 'Auto save'), tr('停止输入后自动写入已保存过的文件。未保存的内容始终会留有恢复草稿。', 'Writes named files shortly after you stop typing. Unsaved text always keeps a recovery draft.')),
     select('defaultLineEnding', tr('新文件的换行符', 'Line ending for new files'), [['crlf', 'Windows (CRLF)'], ['lf', 'Unix (LF)']]),

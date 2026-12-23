@@ -1,13 +1,14 @@
 /** What `latest.yml` says, the file electron-builder writes beside an installer. */
-export interface Release { version: string; file: string; sha512: string }
+export interface Release { version: string; file: string; sha512: string; size: number }
 
 /** Takes only what has exactly the expected form: the file name ends up on the disk and is started from there. */
 export function parseRelease(yml: string): Release | null {
-  const field = (name: string, form: string) => new RegExp(`^${name}:[ \\t]*(['"]?)(${form})\\1[ \\t]*\\r?$`, 'm').exec(yml)?.[2]
+  const field = (name: string, form: string, before = '') => new RegExp(`^${before}${name}:[ \\t]*(['"]?)(${form})\\1[ \\t]*\\r?$`, 'm').exec(yml)?.[2]
   const version = field('version', '\\d+\\.\\d+\\.\\d+')
   const file = field('path', '[\\w-][\\w.-]*\\.exe')
   const sha512 = field('sha512', '[A-Za-z0-9+/]{86}==')
-  return version && file && sha512 ? { version, file, sha512 } : null
+  const size = Number(field('size', '[1-9]\\d{0,9}', '[ \\t]+'))
+  return version && file && sha512 && size ? { version, file, sha512, size } : null
 }
 
 export function isNewer(version: string, than: string): boolean {

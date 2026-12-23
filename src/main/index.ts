@@ -11,7 +11,7 @@ import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, write
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
-import { checkForUpdate, watchForUpdates } from './update'
+import { checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
@@ -111,6 +111,10 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   openConfig: () => shell.openPath(ensureConfFile()),
   emojiPanel: () => app.showEmojiPanel(),
   checkUpdate: () => checkForUpdate(),
+  updateDownload: () => downloadUpdate(),
+  updatePause: () => pauseUpdate(),
+  updateInstall: () => installUpdate(),
+  updatePage: () => updatePage(),
   about: (w) => dialog.showMessageBox(w!.win, {
     title: 'Cinnabar', message: `Cinnabar ${app.getVersion()}`,
     detail: tr('所见即所得的 Markdown 编辑器。\n独立实现，与 Typora 及其开发者无关。', 'A seamless live-preview Markdown editor.\nAn independent project, not affiliated with Typora.')
@@ -216,7 +220,7 @@ function registerIpc(): void {
   const handle = (channel: string, fn: (w: Win, ...args: any[]) => unknown) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args) => fn(winOf(e.sender.id) as Win, ...args))
 
-  handle('init', (w) => (w ? initialState(w) : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, file: null, folder: null, draft: null }))
+  handle('init', (w) => (w ? { ...initialState(w), update: updateState() } : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, file: null, folder: null, draft: null, update: updateState() }))
   handle('set-settings', (_w, patch: Partial<Settings>) => applySettings(patch))
   // Only commands known here: sending others back would bounce an unknown id between the processes for ever.
   ipcMain.on('main-command', (e, id: string, arg: unknown) => { if (Object.hasOwn(mainCommands, id)) dispatch(id, arg, winOf(e.sender.id)) })

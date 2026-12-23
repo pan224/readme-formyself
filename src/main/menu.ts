@@ -142,7 +142,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
     ]),
     sub(tr('帮助(&H)', '&Help'), [
       cmd('quickStart', tr('快速上手', 'Quick Start')), cmd('markdownReference', tr('Markdown 语法参考', 'Markdown Reference')), sep,
-      cmd('checkUpdate', tr('检查更新…', 'Check for Updates…')), cmd('about', tr('关于', 'About'))
+      cmd('checkUpdate', tr('检查更新', 'Check for Updates')), cmd('about', tr('关于', 'About'))
     ])
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))

@@ -136,7 +136,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   return w
 }
 
-export function initialState(w: Win): InitialState {
+export function initialState(w: Win): Omit<InitialState, 'update'> {
   const { file, folder, draft, asked } = w.init
   w.ready = true
   return {
