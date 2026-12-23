@@ -196,6 +196,8 @@ await suite('safety', { open: 'locked.md', files: { 'locked.md': 'x\n' }, settin
   },
   'a picture whose server never answers does not hold up an export': async (t) => {
     const server = createServer(() => {})
+    // Left open by a step that fails, it would keep this process from ending.
+    server.unref()
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
     await t.load(`文字\n\n![](http://127.0.0.1:${server.address().port}/x.png)\n`)
     await t.saveTo(join(t.work, 'slow.pdf'))

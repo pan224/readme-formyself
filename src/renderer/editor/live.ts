@@ -8,7 +8,7 @@ import { Mapping, StepMap } from 'prosemirror-transform'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from './inline'
-import { hasInline, n } from './schema'
+import { hasInline, isSourceBlock, n } from './schema'
 import { parseLinkDef } from './parse'
 import { renderMath, safeStyle } from './render'
 import { STYLE_TAGS, styleAttrs } from './html'
@@ -315,11 +315,13 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
 export const focusMarks = (): Plugin => new Plugin({
   props: {
     decorations(state) {
-      const { $head } = state.selection
+      const { $anchor, $head, from, to } = state.selection
       const out: Decoration[] = []
+      // Blocks shown by an editor of their own do not take part in the browser's selection reliably.
+      if (!$anchor.sameParent($head)) state.doc.nodesBetween(from, to, (x, pos) => { if (isSourceBlock(x)) out.push(Decoration.node(pos, pos + x.nodeSize, { class: 'md-selected' })); return !x.isTextblock })
       const node = state.selection as unknown as { node?: PMNode }
       if (node.node) out.push(Decoration.node(state.selection.from, state.selection.to, { class: 'md-focus' }, { focus: true }))
-      else if ($head.depth > 0) {
+      else if ($head.depth > 0 && !(isSourceBlock($head.parent) && !$anchor.sameParent($head))) {
         out.push(Decoration.node($head.before(), $head.after(), { class: 'md-focus' }, { focus: true }))
         if ($head.depth > 1) out.push(Decoration.node($head.before(1), $head.after(1), { class: 'md-focus-container' }))
       }

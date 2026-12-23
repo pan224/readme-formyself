@@ -20,7 +20,7 @@ import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
-import { renderDoc, type HtmlOptions } from './html'
+import { forOtherPrograms, renderDoc, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
 import { focusMarks, inlineOptions, livePreview, type LiveContext } from './live'
 import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
@@ -207,7 +207,7 @@ export class Editor implements LiveContext {
         clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
-          toHtml: (d) => renderDoc(d, this.htmlOptions(false)),
+          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))),
           pasteImages: (files) => this.host.pasteImages(files)
         }),
         ...editorKeymaps(this, settings),

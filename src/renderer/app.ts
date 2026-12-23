@@ -8,7 +8,7 @@ import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor } from './editor/editor'
-import { docToHtml, renderInline } from './editor/html'
+import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode } from './editor/inline'
 import { refreshTocs } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
@@ -666,7 +666,7 @@ export class App {
 
   private async writeRich(doc: Parameters<typeof docToHtml>[0]): Promise<void> {
     const { Serializer } = await import('./editor/serialize')
-    window.mojian.writeClipboard({ text: new Serializer(this.editor.serializeOptions()).blocks(doc), html: await docToHtml(doc, this.editor.htmlOptions(false)) })
+    window.mojian.writeClipboard({ text: new Serializer(this.editor.serializeOptions()).blocks(doc), html: forOtherPrograms(await docToHtml(doc, this.editor.htmlOptions(false))) })
   }
 
   private async insertTable(): Promise<void> {

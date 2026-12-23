@@ -30,6 +30,8 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     env: { ...process.env, MOJIAN_USER_DATA: profile, MOJIAN_E2E: '1', ...env }
   })
   const child = app.process()
+  // A step can wait for ever, for example on an app that has gone. Ends below the limit in run.mjs, and takes the app along.
+  const watchdog = setTimeout(() => { console.log('  FAIL  the suite did not end in time'); child.kill(); process.exit(1) }, 85_000).unref()
   const errors = []
   const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
   app.on('window', watch)
@@ -73,6 +75,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     answer: (...responses) => app.evaluate(({ dialog }, r) => { dialog.showMessageBox = async () => ({ response: r.length > 1 ? r.shift() : r[0], checkboxChecked: false }) }, responses),
     saveTo: (path) => app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }) }, path),
     close: async () => {
+      clearTimeout(watchdog)
       // Skip the unsaved-changes prompt: end the process this harness started.
       const gone = new Promise((r) => child.once('exit', r))
       app.evaluate(({ app: a }) => a.exit(0)).catch(() => {})

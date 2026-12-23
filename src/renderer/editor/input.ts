@@ -232,6 +232,24 @@ const intoSource = (dir: 'left' | 'right' | 'up' | 'down'): Command => (state, d
   dispatch?.(state.tr.setSelection(next).scrollIntoView())
   return true
 }
+/** Shift with an arrow key next to a code block: selects the block as a whole and goes on behind it, where the browser would stop. */
+const selectOver = (dir: 'left' | 'right' | 'up' | 'down'): Command => (state, dispatch, view) => {
+  const { selection: { $anchor, $head }, doc } = state
+  if (!(state.selection instanceof TextSelection) || !view || isInTable(state) || isSourceBlock($anchor.parent)) return false
+  const side = dir === 'left' || dir === 'up' ? -1 : 1
+  const edge = side < 0 ? $head.start() : $head.end()
+  if (dir === 'left' || dir === 'right') { if ($head.pos !== edge) return false } else {
+    const [here, last] = [view.coordsAtPos($head.pos), view.coordsAtPos(edge)]
+    if (side < 0 ? here.top >= last.bottom : here.bottom <= last.top) return false
+  }
+  const beyond = ($p: typeof $head) => Selection.findFrom(doc.resolve(side < 0 ? $p.before() : $p.after()), side, true)
+  let next = beyond($head)
+  if (!next || !isSourceBlock(next.$head.parent)) return false
+  let head = side < 0 ? next.$head.start() : next.$head.end()
+  while (next && isSourceBlock(next.$head.parent)) { head = side < 0 ? next.$head.start() : next.$head.end(); next = beyond(next.$head) }
+  dispatch?.(state.tr.setSelection(TextSelection.create(doc, $anchor.pos, next ? next.head : head)).scrollIntoView())
+  return true
+}
 /** Down from the last block, when nothing editable follows a table or similar, adds a paragraph. */
 const downPastEnd: Command = (state, dispatch, view) => {
   const { $head } = state.selection
@@ -287,7 +305,11 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
       ArrowLeft: intoSource('left'),
       ArrowRight: intoSource('right'),
       ArrowUp: intoSource('up'),
-      ArrowDown: chainCommands(intoSource('down'), downPastEnd)
+      ArrowDown: chainCommands(intoSource('down'), downPastEnd),
+      'Shift-ArrowLeft': selectOver('left'),
+      'Shift-ArrowRight': selectOver('right'),
+      'Shift-ArrowUp': selectOver('up'),
+      'Shift-ArrowDown': selectOver('down')
     }),
     keymap(baseKeymap)
   ]

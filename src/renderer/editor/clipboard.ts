@@ -1,11 +1,11 @@
 /** Copy, cut and paste. Plain text is Markdown, HTML is rendered output, and a private type keeps structure. */
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, type EditorState } from 'prosemirror-state'
+import { Plugin, TextSelection, type EditorState } from 'prosemirror-state'
 import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
 import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
-import { inlineText, parseInline, type InlineOptions } from './inline'
+import { inlineText, parseInline, type InlineNode, type InlineOptions } from './inline'
 import { parseMarkdown } from './parse'
 import { Serializer, type SerializeOptions } from './serialize'
 import { hasInline, n, schema } from './schema'
@@ -35,10 +35,12 @@ export function htmlToMarkdown(html: string): string {
     turndown.addRule('mark', { filter: ['mark'], replacement: (c) => (c ? `==${c}==` : '') })
     // KaTeX and Wikipedia-style math carry their TeX source in an annotation.
     turndown.addRule('math', {
-      filter: (el) => el.classList?.contains('katex') || el.nodeName === 'MATH',
+      filter: (el) => el.classList?.contains('katex') || el.nodeName.toLowerCase() === 'math',
       replacement: (_c, el) => {
-        const tex = (el as HTMLElement).querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
-        return tex ? `$${tex}$` : (el.textContent ?? '')
+        const x = el as HTMLElement
+        const tex = x.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
+        if (!tex) return x.textContent ?? ''
+        return x.closest('.katex-display') || (x.nodeName.toLowerCase() === 'math' ? x : x.querySelector('math'))?.getAttribute('display') === 'block' ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`
       }
     })
     turndown.addRule('pre', {
@@ -52,7 +54,10 @@ export function htmlToMarkdown(html: string): string {
       }
     })
   }
-  return turndown.turndown(html).replace(/\u00a0/g, ' ')
+  const { body } = new DOMParser().parseFromString(html, 'text/html')
+  // Excel marks no header; a Markdown table needs one, and the first row is what people mean by it.
+  for (const table of body.querySelectorAll('table')) if (!table.tHead && table.rows.length > 1) table.createTHead().append(table.rows[0])
+  return turndown.turndown(body).replace(/\u00a0/g, ' ')
 }
 
 /** Text of a <pre>, where lines may be separated by <br> or be elements of their own. */
@@ -105,6 +110,28 @@ function pasteCells(view: EditorView, slice: Slice): boolean {
 
 /** What the private clipboard type holds. */
 interface Own { slice: unknown; markdown: string }
+
+/** An address pasted over selected words links them. False when the selection is more, or less, than plain words. */
+function linkSelection(view: EditorView, text: string, opts: InlineOptions): boolean {
+  const url = text.trim()
+  const { state } = view
+  const { $from, $to, empty } = state.selection
+  if (empty || !/^(?:https?:\/\/|mailto:)\S+$/i.test(url) || !(state.selection instanceof TextSelection) || !$from.sameParent($to) || !hasInline($from.parent)) return false
+  const words = state.doc.textBetween($from.pos, $to.pos)
+  if (!words.trim() || /[\n[\]]/.test(words)) return false
+  const [from, to] = [$from.parentOffset, $to.parentOffset]
+  const fits = (nodes: InlineNode[]): boolean => nodes.every((x) => {
+    if (x.to <= from || x.from >= to) return true
+    const within = x.openEnd <= from && to <= x.closeStart
+    const around = from <= x.from && x.to <= to
+    return /^(?:strong|em|del|mark|sub|sup|html)$/.test(x.type) ? (within || around) && fits(x.children) : (x.type === 'code' || x.type === 'emoji' || x.type === 'entity' || x.type === 'escape') && around
+  })
+  if (!fits(parseInline($from.parent.textContent, opts))) return false
+  const link = `[${words}](${url.replace(/[()<>]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())})`
+  const tr = state.tr.insertText(link, $from.pos, $to.pos)
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, $from.pos + link.length)).scrollIntoView())
+  return true
+}
 
 export function pasteMarkdown(view: EditorView, markdown: string): void {
   const text = markdown.replace(/\r\n?/g, '\n')
@@ -177,6 +204,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
             else view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
             return true
           }
+          if (linkSelection(view, text, ctx.inline())) return true
           // Editors such as VS Code offer HTML that is only syntax colouring; prefer their text.
           const useHtml = html && !/data-vscode|vscode-|monaco|cm-line/i.test(html) && /<(?:h\d|p|ul|ol|table|pre|a|strong|b|em|i|img|blockquote|code)\b/i.test(html)
           pasteMarkdown(view, useHtml ? htmlToMarkdown(html) || text : text)

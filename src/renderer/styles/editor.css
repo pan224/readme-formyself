@@ -81,6 +81,7 @@
 .md-alert::before { display: block; margin: .4em 0; color: var(--alert-color); font-weight: 600; content: attr(data-alert); text-transform: capitalize; user-select: none; }
 :lang(zh-CN) .md-alert-note::before { content: '备注'; } :lang(zh-CN) .md-alert-tip::before { content: '提示'; } :lang(zh-CN) .md-alert-important::before { content: '重要'; }
 :lang(zh-CN) .md-alert-warning::before { content: '警告'; } :lang(zh-CN) .md-alert-caution::before { content: '注意'; }
+#write .md-selected { background: var(--select-text-bg-color); }
 #write .ProseMirror-selectednode { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 3px; }
 #write .tight > li > p, #write .tight > li > .task-list-content > p { margin: 0; }
 .md-dropcursor { background: var(--primary-color); }

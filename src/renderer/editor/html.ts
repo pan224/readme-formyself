@@ -106,6 +106,21 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
   return run(parseInline(text, o.inline), 0, text.length)
 }
 
+const PLAIN_STYLES: [string, string][] = [
+  ['table', 'border-collapse:collapse'], ['th, td', 'border:1px solid #bbb;padding:4px 10px'], ['th', 'background:#f3f3f3'],
+  ['pre', 'background:#f5f5f5;padding:8px 12px;font-family:Consolas,monospace;white-space:pre-wrap'], ['code', 'font-family:Consolas,monospace'], ['p code, li code, td code, th code', 'background:#f0f0f0'],
+  ['blockquote', 'border-left:3px solid #ccc;margin-left:0;padding-left:12px;color:#555'], ['mark', 'background:#fff2a8']
+]
+/** Copied text goes to programs that have neither the theme nor KaTeX's styles, so what it takes to read it is written into the elements. */
+export function forOtherPrograms(html: string): string {
+  const box = document.createElement('template')
+  box.innerHTML = html
+  // KaTeX writes each formula twice and hides one by its styles; without them both would show.
+  for (const x of box.content.querySelectorAll('.katex')) { const math = x.querySelector('math'); if (math) x.replaceWith(math) }
+  for (const [selector, style] of PLAIN_STYLES) for (const el of box.content.querySelectorAll<HTMLElement>(selector)) el.setAttribute('style', [el.getAttribute('style'), style].filter(Boolean).join(';'))
+  return box.innerHTML
+}
+
 /** Nests headings by level, tolerating skipped levels. */
 export function tocHtml(headings: Heading[]): string {
   const min = Math.min(...headings.map((h) => h.level))
