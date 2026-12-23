@@ -17,6 +17,7 @@ let ranges = true
 let breaks = 0
 let wait = 0
 let dead = 0
+let fromMirror = 0
 const asked = []
 const server = createServer(async (req, res) => {
   asked.push(req.url + (req.headers.range ? ' ' + req.headers.range : ''))
@@ -27,7 +28,10 @@ const server = createServer(async (req, res) => {
     res.end(`version: ${release.version}\nfiles:\n  - url: x\n    sha512: ${release.sha512}\n    size: ${installer.length}\npath: ${release.file}\nsha512: ${release.sha512}\n`)
     return
   }
-  if (!release || req.url !== '/' + release.file) { res.statusCode = 404; res.end(); return }
+  // A mirror gets the whole address after its own.
+  const [, mirror, name] = /^\/(?:(mirror)\/http:\/\/[\d.:]+\/)?([^/]+)$/.exec(req.url) ?? []
+  if (!release || name !== release.file) { res.statusCode = 404; res.end(); return }
+  if (mirror) fromMirror++
   const m = ranges && /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')
   const [from, to] = m ? [+m[1], +m[2] + 1] : [0, served.length]
   if (m) { res.statusCode = 206; res.setHeader('content-range', `bytes ${from}-${to - 1}/${served.length}`) }
@@ -123,17 +127,17 @@ await step('a server that sends rubbish does no harm', async () => {
   assert.deepEqual(stored(), [])
 })
 await step('the download shows how far it is, in every window, and can be paused', async () => {
-  slow = 60
+  slow = 120
   await taskbar()
   await press('下载')
   await labelled('正在下载')
   await t.page.waitForFunction(() => { const n = Number(/(\d+)%/.exec(document.querySelector('.status-update').innerText)?.[1]); const w = parseFloat(document.querySelector('.status-update .md-bar > span').style.width); return n >= 20 && n < 100 && Math.abs(w - n) <= 2 })
-  await t.page.waitForFunction(() => /\d\.\d \/ 2\.9 MB.*MB\/s，不到 1 分钟/s.test(document.getElementById('update-card').innerText))
+  await t.page.waitForFunction(() => /\d\.\d \/ 2\.9 MB.*MB\/s，不到 1 分钟.*4 个线程：官方线路 4/s.test(document.getElementById('update-card').innerText))
   assert.ok((await taskbar()).some((x) => x > 0 && x < 1))
   await press('暂停')
   await says('继续下载')
   assert.equal((await taskbar()).at(-1), -1)
-  assert.deepEqual(stored().sort(), [0, 1, 2, 3].map((i) => `${next.file}.part${i}`))
+  assert.deepEqual(stored().sort(), [`${next.file}.map`, `${next.file}.part`])
   const files = asked.length
   await t.page.waitForTimeout(400)
   assert.equal(asked.length, files)
@@ -150,10 +154,32 @@ await step('after another start it goes on where it stopped, also when the line 
   await says('99.0.0 已下载好')
   assert.equal(await label(), '99.0.0 可以安装了')
   const parts = asked.filter((x) => x.includes('bytes=')).map((x) => +/=(\d+)-/.exec(x)[1])
-  // Four parts, three of which had to be asked for again; none starts from its beginning.
+  // Four pieces, three of which had to be asked for again; none starts from its beginning.
   assert.ok(parts.length >= 7 && parts.every((x) => x % 750_000 > 0), parts.join())
   assert.deepEqual(stored(), [next.file])
   slow = 0
+})
+await step('mirrors are used as chosen in the preferences, also in the middle of a download', async () => {
+  const dirs = { dir: t.dir }
+  await t.close({ keep: true })
+  asked.length = 0
+  release = { ...next, version: '99.0.5', file: 'Cinnabar-Setup-99.0.5.exe' }
+  t = await start({ reuse: dirs, open: 'a.md', settings: { updateSource: 'official' }, env: { ...env, CINNABAR_UPDATE_MIRRORS: `${env.CINNABAR_UPDATE_FROM}/mirror/` } })
+  await says('有新版本 99.0.5')
+  slow = 60
+  await press('下载')
+  await t.page.waitForFunction(() => /官方线路 \d/.test(document.getElementById('update-card').innerText))
+  assert.equal(fromMirror, 0)
+  await t.page.evaluate(() => window.cinnabar.setSettings({ updateSource: 'mirror' }))
+  await t.page.waitForFunction(() => /个线程：镜像 \d/.test(document.getElementById('update-card').innerText), null, { timeout: 8000 })
+  const before = asked.filter((x) => x.startsWith('/Cinnabar')).length
+  slow = 0
+  await says('99.0.5 已下载好')
+  assert.ok(fromMirror > 0)
+  assert.equal(asked.filter((x) => x.startsWith('/Cinnabar')).length, before)
+  // What is new is never asked of a mirror.
+  assert.deepEqual(asked.filter((x) => x.includes('latest.yml')), ['/latest.yml'])
+  await t.page.evaluate(() => window.cinnabar.setSettings({ updateSource: 'auto' }))
 })
 await step('a changed installer is thrown away, and so is one for a release that is no longer the newest', async () => {
   const dirs = { dir: t.dir }

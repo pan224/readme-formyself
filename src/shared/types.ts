@@ -7,6 +7,8 @@ export interface Settings {
   // General
   onLaunch: 'new' | 'lastFile' | 'lastFolder'
   checkUpdates: boolean
+  /** Where installers come from: GitHub, mirrors of it, or whatever is fastest. */
+  updateSource: 'auto' | 'official' | 'mirror'
   autoSave: boolean
   // Appearance
   colorMode: 'light' | 'dark' | 'system'
@@ -173,6 +175,9 @@ export interface UpdateState {
   done?: number
   /** Bytes per second. */
   speed?: number
+  /** Connections to GitHub and to mirrors. */
+  official?: number
+  mirrors?: number
   failed?: 'check' | 'download'
   message?: string
 }

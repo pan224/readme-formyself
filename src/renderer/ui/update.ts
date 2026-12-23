@@ -103,6 +103,9 @@ export class UpdateView {
     size.textContent = `${inMB(s.done ?? 0)} / ${inMB(s.size ?? 0)} MB`
     const { speed } = s
     time.textContent = s.phase !== 'downloading' ? '' : speed ? `${(speed / MB).toFixed(speed < MB ? 2 : 1)} MB/s${tr('，', ', ')}${timeLeft(((s.size ?? 0) - (s.done ?? 0)) / speed)}` : tr('正在连接…', 'Connecting…')
+    const { official = 0, mirrors = 0 } = s
+    const from = [official && tr(`官方线路 ${official}`, `${official} to GitHub`), mirrors && tr(`镜像 ${mirrors}`, `${mirrors} to mirrors`)].filter(Boolean).join(tr('，', ', '))
+    this.card.querySelector('.update-lines')!.textContent = s.phase === 'downloading' && from ? tr(`${official + mirrors} 个线程：${from}`, `${official + mirrors} connections: ${from}`) : s.phase === 'downloading' ? '\u00a0' : ''
   }
 
   private content(s: UpdateState): HTMLElement[] {
@@ -111,7 +114,7 @@ export class UpdateView {
     const later = (label: string) => button(label, () => this.hide())
     const page = button(tr('更新内容', 'What’s new'), run('updatePage'))
     const text = (t: string) => h('p', null, t)
-    const progress = () => [this.bar(), h('div', { className: 'update-numbers' }, h('span'), h('span'))]
+    const progress = () => [this.bar(), h('div', { className: 'update-numbers' }, h('span'), h('span')), h('p', { className: 'update-why update-lines' })]
     const frame = (title: string, ...rest: HTMLElement[]) => [
       h('header', null, h('h3', null, title), h('button', { type: 'button', className: 'update-close', title: tr('关闭', 'Close'), onclick: () => this.hide() }, icon('close'))), ...rest]
     const buttons = (...all: HTMLElement[]) => h('div', { className: 'update-buttons' }, ...all)

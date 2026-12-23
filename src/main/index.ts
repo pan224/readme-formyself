@@ -11,7 +11,7 @@ import { fileOp, isMarkdown, listFiles, readDoc, readFolder, searchFolder, write
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
-import { checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
+import { changeUpdateSource, checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
@@ -221,7 +221,12 @@ function registerIpc(): void {
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args) => fn(winOf(e.sender.id) as Win, ...args))
 
   handle('init', (w) => (w ? { ...initialState(w), update: updateState() } : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, file: null, folder: null, draft: null, update: updateState() }))
-  handle('set-settings', (_w, patch: Partial<Settings>) => applySettings(patch))
+  handle('set-settings', (_w, patch: Partial<Settings>) => {
+    const { updateSource } = settings
+    const all = applySettings(patch)
+    if (settings.updateSource !== updateSource) changeUpdateSource()
+    return all
+  })
   // Only commands known here: sending others back would bounce an unknown id between the processes for ever.
   ipcMain.on('main-command', (e, id: string, arg: unknown) => { if (Object.hasOwn(mainCommands, id)) dispatch(id, arg, winOf(e.sender.id)) })
   on('menu-state', (w, s: MenuState) => { w.menu = s; if (focused() === w) refreshMenu() })

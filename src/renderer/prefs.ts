@@ -54,6 +54,7 @@ const pages: [string, () => HTMLElement[]][] = [
     title(tr('启动', 'On Launch')),
     select('onLaunch', tr('启动时', 'When starting'), [['new', tr('打开新文件', 'Open a new file')], ['lastFile', tr('打开上次的文件', 'Reopen the last file')], ['lastFolder', tr('打开上次的文件夹', 'Reopen the last folder')]]),
     check('checkUpdates', tr('自动检查更新', 'Check for updates'), tr('启动时向 GitHub 查询最新版本，一直开着则每天一次，有新版时在右下角提示。下载和安装前都会先问。只用于安装版。', 'Asks GitHub for the newest version at every start, and once a day while the app stays open, and tells you at the lower right if there is one. Nothing is downloaded or installed without asking. Only for the installed app.')),
+    select('updateSource', tr('下载线路', 'Download from'), [['auto', tr('自动选最快的', 'Whatever is fastest')], ['official', tr('官方线路 (GitHub)', 'GitHub')], ['mirror', tr('镜像源', 'Mirrors')]], tr('自动会同时用官方线路和镜像，哪条快就多用哪条。镜像是第三方的加速服务，只用来下载安装包；新版信息和校验值始终来自 GitHub，对不上就不会安装。', 'The first uses GitHub and mirrors side by side, and more of whichever is faster. Mirrors are services of others and only send the installer; what is new and its checksum always come from GitHub, and a file that does not match is never installed.')),
     title(tr('保存', 'Save')),
     check('autoSave', tr('自动保存', 'Auto save'), tr('停止输入后自动写入已保存过的文件。未保存的内容始终会留有恢复草稿。', 'Writes named files shortly after you stop typing. Unsaved text always keeps a recovery draft.')),
     select('defaultLineEnding', tr('新文件的换行符', 'Line ending for new files'), [['crlf', 'Windows (CRLF)'], ['lf', 'Unix (LF)']]),
