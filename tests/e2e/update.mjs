@@ -1,4 +1,4 @@
-/** Updating, against a server on this computer. The installer that gets started is replaced by a note of the call. */
+/** Updating with the installer, against a server on this computer. What gets started is replaced by a note of the call. See restart.mjs for updates without it. */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'

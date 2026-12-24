@@ -49,6 +49,43 @@
   System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
 !macroend
 
+; An update goes where the app is, for whom it was installed: there is nothing to choose, so only the progress is shown.
+!ifndef BUILD_UNINSTALLER
+  !macro customInstallMode
+    ${If} ${isUpdated}
+      ${If} $hasPerMachineInstallation == "1"
+      ${AndIf} $hasPerUserInstallation == "0"
+        StrCpy $isForceMachineInstall "1"
+      ${Else}
+        StrCpy $isForceCurrentInstall "1"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  ; Nor to confirm: the app comes back by itself if the user chose to install now.
+  !macro customFinishPage
+    Function StartApp
+      StrCpy $1 ""
+      ${If} ${isUpdated}
+        StrCpy $1 "--updated"
+      ${EndIf}
+      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+    FunctionEnd
+    Function cinnabarFinish
+      ${If} ${isUpdated}
+        ${If} ${isForceRun}
+          Call StartApp
+        ${EndIf}
+        Abort
+      ${EndIf}
+    FunctionEnd
+    !define MUI_FINISHPAGE_RUN
+    !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE cinnabarFinish
+    !insertmacro MUI_PAGE_FINISH
+  !macroend
+!endif
+
 !macro customInstall
   Push $0
   Push $1

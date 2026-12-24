@@ -12,7 +12,7 @@ import { fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, 
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
-import { changeUpdateSource, checkForUpdate, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
+import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
   allWins, attach, createWindow, draftsDone, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
@@ -117,6 +117,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   updateDownload: () => downloadUpdate(),
   updatePause: () => pauseUpdate(),
   updateInstall: () => installUpdate(),
+  closeCancelled: () => closeCancelled(),
   updatePage: () => updatePage(),
   about: (w) => dialog.showMessageBox(w!.win, {
     title: 'Cinnabar', message: `Cinnabar ${shownVersion(app.getVersion())}`,
@@ -383,7 +384,9 @@ async function launch(argv: string[]): Promise<void> {
     const file = draft.path && existsSync(draft.path) ? await readDoc(draft.path).catch(() => null) : null
     createWindow({ draft, file, folder: draft.path ? null : await startFolder() })
   }
-  const paths = pathArgs(argv)
+  const before = state.reopen
+  if (before.length) saveState({ reopen: [] })
+  const paths = [...pathArgs(argv), ...(argv.includes('--updated') ? before.filter((p) => existsSync(p)) : [])]
   for (const p of paths) await openPath(p)
   if (allWins().length) return
   if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)

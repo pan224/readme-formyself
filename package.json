@@ -1,7 +1,7 @@
 {
   "name": "cinnabar",
   "productName": "Cinnabar",
-  "version": "0.7.0",
+  "version": "0.7.0+1",
   "description": "Cinnabar — a seamless live-preview Markdown editor for Windows",
   "main": "out/main/index.js",
   "type": "module",
@@ -17,7 +17,7 @@
     "test:watch": "vitest",
     "test:e2e": "electron-vite build && node tests/e2e/run.mjs",
     "pack": "electron-vite build && electron-builder --win dir --publish never",
-    "dist": "electron-vite build && electron-builder --win nsis --publish never"
+    "dist": "electron-vite build && electron-builder --win nsis --publish never && node build/soft.mjs release"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",

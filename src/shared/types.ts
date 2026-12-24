@@ -180,7 +180,9 @@ export interface UpdateState {
   now: string
   /** Whether it came by the installer, and so can be replaced by one. */
   installed: boolean
-  /** The newer version and the size of its installer, once they are known. */
+  /** Whether only the program is replaced, which takes a restart instead of the installer. */
+  soft?: boolean
+  /** The newer version and the size of its download, once they are known. */
   version?: string
   size?: number
   /** Bytes of it that are there, also of a download that was stopped. */

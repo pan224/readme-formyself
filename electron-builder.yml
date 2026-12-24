@@ -12,6 +12,9 @@ extraResources:
   # The icon of Markdown files in the Explorer, see build/installer.nsh.
   - from: build/document.ico
     to: document.ico
+  # Puts updates in place, see src/main/update.ts.
+  - from: resources/swap.cjs
+    to: swap.cjs
 asar: true
 win:
   icon: build/icon.ico

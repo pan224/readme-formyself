@@ -17,6 +17,8 @@ export interface AppState {
   openedFolder: string | null
   /** Other computers whose images may be loaded, because the user inserted one from there. */
   trustedServers: string[]
+  /** Files that were open when the app ended for an update. */
+  reopen: string[]
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
 }
 
@@ -36,7 +38,7 @@ function replaceFile(path: string, text: string): void {
 
 export let settings: Settings = { ...defaultSettings }
 export let state: AppState = {
-  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], bounds: { width: 1000, height: 720 }
+  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], reopen: [], bounds: { width: 1000, height: 720 }
 }
 /** Keeps what has the right form: the app must start whatever the file holds. */
 function sanitizeState(raw: Record<string, unknown>): AppState {

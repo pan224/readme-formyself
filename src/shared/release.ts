@@ -1,5 +1,9 @@
-/** What `latest.yml` says, the file electron-builder writes beside an installer. */
-export interface Release { version: string; file: string; sha512: string; size: number }
+export interface Package { file: string; sha512: string; size: number }
+/**
+ * What `latest.yml` says, the file electron-builder writes beside an installer. `soft` is the program alone, added by
+ * `build/soft.mjs`; it only fits where everything around the program is that of the same `runtime`.
+ */
+export interface Release extends Package { version: string; soft?: Package & { runtime: string } }
 
 /** Takes only what has exactly the expected form: the file name ends up on the disk and is started from there. */
 export function parseRelease(yml: string): Release | null {
@@ -8,7 +12,9 @@ export function parseRelease(yml: string): Release | null {
   const file = field('path', '[\\w-][\\w.-]*\\.exe')
   const sha512 = field('sha512', '[A-Za-z0-9+/]{86}==')
   const size = Number(field('size', '[1-9]\\d{0,9}', '[ \\t]+'))
-  return version && file && sha512 && size ? { version, file, sha512, size } : null
+  if (!version || !file || !sha512 || !size) return null
+  const soft = { file: field('softPath', '[\\w-][\\w.-]*\\.br'), sha512: field('softSha512', '[A-Za-z0-9+/]{86}=='), size: Number(field('softSize', '[1-9]\\d{0,9}')), runtime: field('softRuntime', 'runtime-[0-9a-f]{12}') }
+  return { version, file, sha512, size, ...(soft.file && soft.sha512 && soft.size && soft.runtime ? { soft: soft as Release['soft'] } : {}) }
 }
 
 /**

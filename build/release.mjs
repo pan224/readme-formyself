@@ -15,11 +15,17 @@ const latest = rest.includes('--latest')
 const files = rest.filter((x) => x !== '--latest')
 const fail = (m) => { console.error(m); process.exit(1) }
 if (!/^\d+\.\d+\.\d+$/.test(version ?? '') || !files.length) fail('usage: node build/release.mjs <version> [--latest] <files…>')
-if (latest && !files.some((f) => basename(f) === 'latest.yml')) fail('the latest version needs latest.yml, or the app cannot find the update')
+if (latest) {
+  const yml = files.find((f) => basename(f) === 'latest.yml')
+  if (!yml) fail('the latest version needs latest.yml, or the app cannot find the update')
+  const small = /^softPath: (.+)$/m.exec(readFileSync(yml, 'utf8'))?.[1].trim()
+  if (!small) fail('latest.yml says nothing about the small package: run build/soft.mjs')
+  if (!files.some((f) => basename(f) === small)) fail(`the latest version needs ${small}, too`)
+}
 
 const section = readFileSync(join(import.meta.dirname, '../CHANGELOG.md'), 'utf8').split(/^## /m).find((s) => s.startsWith(version + '（'))
 if (!section) fail(`CHANGELOG.md says nothing about ${version}`)
-const notes = section.replace(/^.*\n+/, '').trim() + `\n\n---\n\n下载 \`.exe\` 安装，需要 64 位 Windows 10 或 11。安装包没有代码签名，Windows 可能提示“未知发布者”。${latest ? '`latest.yml` 供“检查更新”使用，不用下载。' : '这是旧版本，建议使用[最新版](https://github.com/' + REPO + '/releases/latest)。'}`
+const notes = section.replace(/^.*\n+/, '').trim() + `\n\n---\n\n下载 \`.exe\` 安装，需要 64 位 Windows 10 或 11。安装包没有代码签名，Windows 可能提示“未知发布者”。${latest ? '`.br` 和 `latest.yml` 供软件自己更新时使用，不用下载。' : '这是旧版本，建议使用[最新版](https://github.com/' + REPO + '/releases/latest)。'}`
 
 const token = process.env.GH_TOKEN || /^password=(.*)$/m.exec(spawnSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).stdout)?.[1]
 if (!token) fail('no login for GitHub found')

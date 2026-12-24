@@ -1,19 +1,27 @@
 /**
  * Updates from the releases on GitHub. The windows show how it stands at the right end of the status bar and in a card
- * above it (`ui/update.ts`). Nothing is downloaded or installed without being asked for. The installer is checked
+ * above it (`ui/update.ts`). Nothing is downloaded or installed without being asked for. What is downloaded is checked
  * against the SHA-512 in `latest.yml`, which electron-builder writes and which must be uploaded with it.
+ *
+ * Mostly only the program changes, the files in `resources`, and not Electron around it. Then these alone are
+ * downloaded and laid ready, and `resources/swap.cjs` puts them in place when the app has ended. The installer is for
+ * everything else: another Electron, a folder that only administrators may write to, or two failures of the above.
  */
 import { app, session, shell } from 'electron'
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { existsSync, writeFileSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { brotliDecompress } from 'node:zlib'
 import { tr } from '../shared/i18n'
-import { isNewer, parseRelease, shownVersion, type Release } from '../shared/release'
+import { isNewer, type Package, parseRelease, shownVersion, type Release } from '../shared/release'
 import type { UpdateState } from '../shared/types'
 import { already, DamagedFile, download, type Fetch, NoSource, type Progress, type Source, type Wanted } from './download'
-import { settings, userDir } from './store'
-import { allWins, focused, tell } from './windows'
+import { saveState, settings, userDir } from './store'
+import { allWins, focused, tell, type Win } from './windows'
+
+declare const __RUNTIME__: string
 
 const PAGE = 'https://github.com/pan224/readme-formyself/releases'
 const test = process.env.CINNABAR_E2E ? process.env.CINNABAR_UPDATE_FROM : undefined
@@ -30,9 +38,16 @@ const installed = !!test || (app.isPackaged && existsSync(join(dirname(app.getPa
 let state: UpdateState = { phase: 'idle', now: shownVersion(app.getVersion()), installed }
 export const updateState = (): UpdateState => state
 
+/** The folder with the program, where an update puts the new one. Tests name one of their own. */
+const into = test ? process.env.CINNABAR_UPDATE_INTO : process.resourcesPath
+
 let release: Release | null = null
-/** A checked installer, started when the app ends. */
-let ready: string | null = null
+/** Whether the program alone is enough. */
+let soft = false
+/** What happens when the app has ended: a checked installer is started, or files laid ready are put in place. */
+let ready: { installer: string } | { files: string[] } | null = null
+/** The windows that were there when the user chose to install now; the app comes back with their files. */
+let restart: Win[] | null = null
 let stop: AbortController | null = null
 /** The user has chosen other sources while a download was running. */
 let anew = false
@@ -40,7 +55,7 @@ let anew = false
 let answered = 0
 
 function set(next: Partial<UpdateState> & Pick<UpdateState, 'phase'>): void {
-  state = { now: state.now, installed, version: release?.version, size: release?.size, done: state.done, ...next }
+  state = { now: state.now, installed, soft, version: release?.version, size: release ? packageOf(release).size : undefined, done: state.done, ...next }
   for (const { win } of allWins()) {
     if (win.isDestroyed()) continue
     win.webContents.send('update', state)
@@ -52,10 +67,35 @@ const show = () => tell(focused(), 'cmd', 'updateCard')
 
 /** A folder for each release, so that parts of different files never meet. */
 const folder = () => userDir('update')
-const folderOf = (r: Release) => join(folder(), `${r.version}-${r.sha512.replace(/\W/g, '').slice(0, 16)}`)
-const wanted = (r: Release): Wanted => ({ name: r.file, size: r.size, sha512: r.sha512 })
+const packageOf = (r: Release): Package => (soft ? r.soft! : r)
+const folderOf = (r: Release) => join(folder(), `${r.version}-${packageOf(r).sha512.replace(/\W/g, '').slice(0, 16)}`)
+const wanted = (r: Release): Wanted => { const { file, size, sha512 } = packageOf(r); return { name: file, size, sha512 } }
+/** Grows by a byte each time the program could not be put in place. */
+const failures = (r: Release) => join(folder(), `${r.version}-failed`)
+
+async function softFits(r: Release): Promise<boolean> {
+  if (!installed || !into || r.soft?.runtime !== __RUNTIME__) return false
+  if (((await stat(failures(r)).catch(() => null))?.size ?? 0) >= 2) return false
+  const probe = join(into, `probe-${process.pid}`)
+  try { await writeFile(probe, ''); await rm(probe); return true } catch { return false }
+}
+
+const beside = () => join(into!, 'new')
+/** Lays the new program beside the old one. The files have numbers for names: to Electron, a path with `.asar` in it is an archive. */
+async function layReady(file: string): Promise<string[]> {
+  const all = await promisify(brotliDecompress)(await readFile(file))
+  let at = 4 + all.readUInt32LE(0)
+  const list = JSON.parse(all.toString('utf8', 4, at)) as { path: string; size: number }[]
+  if (list.some((f) => !/^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/.test(f.path)) || list.at(-1)?.path !== 'app.asar') throw new DamagedFile()
+  await rm(beside(), { recursive: true, force: true })
+  await mkdir(beside())
+  for (const [i, { size }] of list.entries()) { await writeFile(join(beside(), String(i)), all.subarray(at, at + size), { flush: true }); at += size }
+  if (at !== all.length) throw new DamagedFile()
+  return list.map((f) => f.path)
+}
 function sourcesOf(r: Release): Source[] {
-  const url = test ? `${test}/${r.file}` : `${PAGE}/download/v${r.version}/${r.file}`
+  const { file } = packageOf(r)
+  const url = test ? `${test}/${file}` : `${PAGE}/download/v${r.version}/${file}`
   return [...(settings.updateSource === 'mirror' ? [] : [{ url, official: true }]), ...(settings.updateSource === 'official' ? [] : MIRRORS.map((m) => ({ url: m + url, official: false })))]
 }
 
@@ -89,10 +129,11 @@ async function look(asked: boolean): Promise<void> {
     const found = await latest()
     answered = Date.now()
     release = found && isNewer(found.version, state.now) ? found : null
+    soft = !!release && await softFits(release)
     if (!release) { set({ phase: 'current', done: 0 }); return }
     set({ phase: 'available', done: installed ? await already(wanted(release), folderOf(release)) : 0 })
     // Downloaded before, but the app ended without installing it.
-    if (state.done === release.size) void downloadUpdate()
+    if (state.done === packageOf(release).size) void downloadUpdate()
     else if (!asked) show()
   } catch (e) {
     set(asked ? { phase: 'failed', failed: 'check', message: (e as Error).message } : { phase: release ? 'available' : 'idle' })
@@ -129,9 +170,10 @@ export async function downloadUpdate(): Promise<void> {
   set({ phase: 'downloading' })
   try {
     const mine = folderOf(r)
-    for (const f of await readdir(folder()).catch(() => [])) if (join(folder(), f) !== mine) await rm(join(folder(), f), { recursive: true, force: true })
-    ready = await download(wanted(r), mine, sourcesOf(r), freshFetch, signal, progress)
-    set({ phase: 'ready', done: r.size })
+    for (const f of await readdir(folder()).catch(() => [])) if (join(folder(), f) !== mine && !f.endsWith('-failed')) await rm(join(folder(), f), { recursive: true, force: true })
+    const file = await download(wanted(r), mine, sourcesOf(r), freshFetch, signal, progress)
+    ready = soft ? { files: await layReady(file) } : { installer: file }
+    set({ phase: 'ready', done: packageOf(r).size })
     show()
   } catch (e) {
     const done = await already(wanted(r), folderOf(r))
@@ -145,12 +187,33 @@ export const pauseUpdate = (): void => { anew = false; stop?.abort() }
 /** Goes on from the sources that are chosen now. */
 export const changeUpdateSource = (): void => { if (stop) { anew = true; stop.abort() } }
 
-/** Ends the app, which asks about unsaved text first; the installer starts when it has ended. */
-export function installUpdate(): void { if (ready) app.quit() }
+/** Ends the app, which asks about unsaved text first, and brings it back in the new version. */
+export function installUpdate(): void {
+  if (!ready) return
+  const front = focused()
+  restart = allWins().sort((a, b) => Number(a === front) - Number(b === front))
+  app.quit()
+}
+/** Somebody wants to go on writing after all. The update waits until the app ends the next time. */
+export const closeCancelled = (): void => { restart = null }
+
+function finish(): void {
+  if (!ready || !release) return
+  if (restart) saveState({ reopen: restart.flatMap((w) => w.path ?? []) })
+  const how = { detached: true, stdio: 'ignore', windowsHide: true } as const
+  if ('installer' in ready) { spawn(ready.installer, ['--updated', ...(restart ? ['--force-run'] : [])], how).unref(); return }
+  const job = join(beside(), 'job.json')
+  writeFileSync(job, JSON.stringify({
+    pid: process.pid, into, from: beside(), files: ready.files, version: release.version, failed: failures(release), register: !test,
+    start: restart && [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), '--updated']
+  }))
+  const script = app.isPackaged ? join(process.resourcesPath, 'swap.cjs') : join(app.getAppPath(), 'resources/swap.cjs')
+  spawn(process.execPath, [script, job], { ...how, cwd: dirname(process.execPath), env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).unref()
+}
 export const updatePage = (): Promise<void> => shell.openExternal(release ? `${PAGE}/tag/v${release.version}` : PAGE)
 
 export function watchForUpdates(): void {
-  app.on('will-quit', () => { if (ready) spawn(ready, ['--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref() })
+  app.on('will-quit', finish)
   if (!installed) return
   // Installers of updates that are done. One that is still running cannot be removed yet and goes the next time.
   const clear = (dir: string, old: (name: string) => boolean) => void readdir(dir).then((all) => Promise.all(all.filter(old).map((f) => rm(join(dir, f), { recursive: true, force: true })))).catch(() => {})

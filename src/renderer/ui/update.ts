@@ -77,7 +77,7 @@ export class UpdateView {
       current: this.news ? tr(`v${s.now} 已是最新`, `v${s.now} is up to date`) : `v${s.now}`,
       available: tr(`v${s.now} 可更新到 ${s.version}`, `v${s.now}, ${s.version} is available`),
       downloading: tr(`正在下载 ${percent(s)}%`, `Downloading ${percent(s)}%`),
-      ready: tr(`${s.version} 可以安装了`, `${s.version} is ready to install`),
+      ready: s.soft ? tr(`重启后更新到 ${s.version}`, `Restart to get ${s.version}`) : tr(`${s.version} 可以安装了`, `${s.version} is ready to install`),
       failed: s.failed === 'download' ? tr('下载中断', 'Download interrupted') : tr('没能检查更新', 'Could not check for updates')
     }
     button.classList.toggle('on', ['available', 'downloading', 'ready'].includes(s.phase))
@@ -125,10 +125,13 @@ export class UpdateView {
       case 'checking': return frame(tr('正在检查更新…', 'Checking for updates…'), text(now))
       case 'available':
         if (!s.installed) return frame(tr(`有新版本 ${s.version}`, `Version ${s.version} is available`), text(now + tr('。这一份不是用安装包装的，请到下载页获取新版。', '. This copy was not installed with the installer, so get the new one from the download page.')), buttons(later(tr('以后再说', 'Later')), button(tr('打开下载页', 'Open download page'), run('updatePage'), true)))
-        return frame(tr(`有新版本 ${s.version}`, `Version ${s.version} is available`), text(now + tr(`，安装包 ${inMB(s.size!)} MB`, `. The installer has ${inMB(s.size!)} MB`)), ...(begun ? progress() : []),
+        return frame(tr(`有新版本 ${s.version}`, `Version ${s.version} is available`), text(now + (s.soft ? tr(`，只需下载 ${inMB(s.size!)} MB`, `. Only ${inMB(s.size!)} MB to download`) : tr(`，安装包 ${inMB(s.size!)} MB`, `. The installer has ${inMB(s.size!)} MB`))), ...(begun ? progress() : []),
           buttons(page, later(tr('以后再说', 'Later')), button(begun ? tr('继续下载', 'Resume') : tr('下载', 'Download'), run('updateDownload'), true)))
       case 'downloading': return frame(tr(`正在下载 ${s.version}`, `Downloading ${s.version}`), ...progress(), buttons(page, button(tr('暂停', 'Pause'), run('updatePause')), later(tr('收起', 'Hide'))))
-      case 'ready': return frame(tr(`${s.version} 已下载好`, `${s.version} is ready`), text(tr('安装时会关闭 Cinnabar，没有保存的内容会先询问。现在不装，退出时会自动安装。', 'Cinnabar closes for this and asks about unsaved text first. Otherwise it is installed when you quit.')),
+      case 'ready':
+        if (s.soft) return frame(tr(`${s.version} 已下载好`, `${s.version} is ready`), text(tr('重启一下就好，打开的文档会重新打开，没有保存的内容会先询问。现在不重启，下次打开时就是新版。', 'It takes a restart, which brings back the files you have open and asks about unsaved text first. Otherwise you get it the next time you start Cinnabar.')),
+          buttons(page, later(tr('以后再说', 'Later')), button(tr('现在重启', 'Restart now'), run('updateInstall'), true)))
+        return frame(tr(`${s.version} 已下载好`, `${s.version} is ready`), text(tr('安装时会关闭 Cinnabar，没有保存的内容会先询问，装好后自动打开。现在不装，退出时会自动安装。', 'Cinnabar closes for this, asks about unsaved text first and opens again afterwards. Otherwise it is installed when you quit.')),
         buttons(page, later(tr('退出时安装', 'When I quit')), button(tr('现在安装', 'Install now'), run('updateInstall'), true)))
       case 'failed':
         if (s.failed === 'download') return frame(tr('下载没有完成', 'The download did not finish'), text(begun ? tr('已经下载的部分留着，可以接着下。', 'What has arrived is kept, so it can go on from there.') : ''), h('p', { className: 'update-why' }, s.message ?? ''), ...(begun ? progress() : []),

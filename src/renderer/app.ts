@@ -578,7 +578,7 @@ export class App {
   private html = (...tags: string[]) => this.wrap(`<${tags[0]}>`, `</${tags[0]}>`, tagged(...tags))
 
   private handlers: Record<string, Handler> = {
-    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.cinnabar.closeWindow(true) } },
+    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.cinnabar.closeWindow(true) } else window.cinnabar.mainCommand('closeCancelled') },
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
     notice: (text) => toast(String(text)),

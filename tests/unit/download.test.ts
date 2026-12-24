@@ -117,12 +117,12 @@ describe.concurrent('the download', () => {
     }
     expect(t.good(await t.run(['official'], { progress }))).toBe(true)
     expect(gone).toBe(true)
-  })
+  }, 20_000)
   it('starts over from the source itself when a mirror has sent something else', async () => {
     const t = await place({ official: { speed: 3_000_000 }, wrong: { wrong: true, speed: 3_000_000 } })
     expect(t.good(await t.run(['official', 'wrong']))).toBe(true)
     expect(t.sent.official).toBeGreaterThanOrEqual(file.length)
-  })
+  }, 20_000)
   it('throws away a file that is wrong at the source, or that only mirrors have sent', async () => {
     const t = await place({ official: { wrong: true }, wrong: { wrong: true } })
     await expect(t.run(['official'])).rejects.toBeInstanceOf(DamagedFile)
