@@ -53,9 +53,10 @@ await suite('documents', {
     await t.page.evaluate(() => { document.getElementById('content').scrollTop = 0 })
     // The paragraph is drawn anew once the caret has left it, which can turn the element to be clicked into the other link.
     await wait(t, () => document.querySelector('#write p').innerText === 'down file')
-    const [win] = await Promise.all([t.app.waitForEvent('window', { timeout: 5000 }), ctrlClick('file')])
-    await win.waitForFunction(() => window.__app?.name === 'other.md')
-    await win.evaluate(() => window.__app.run('close'))
+    await ctrlClick('file')
+    await wait(t, () => window.__app.name === 'other.md' && document.querySelectorAll('.tab').length === 2)
+    await t.press('Control+w')
+    await wait(t, () => window.__app.name === 'a.md' && document.getElementById('tabs').hidden)
   },
   ...(hasPandoc ? {
     'exports Word and EPUB through Pandoc': async (t) => {
@@ -75,6 +76,7 @@ await suite('documents', {
     }
   } : {}),
   'closing after choosing Save writes the file': async (t) => {
+    await t.page.evaluate(async () => { const a = window.__app; for (const tab of a.tabs.filter((x) => x !== a.tab)) await a.closeNow(tab, true) })
     await t.load('')
     await t.type('final')
     await t.saveTo(join(t.work, 'closed.md'))

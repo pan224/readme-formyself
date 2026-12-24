@@ -48,6 +48,7 @@ function greet(name) {
 | 侧边栏   | Ctrl+Shift+L | 文件与大纲 |
 | 工具箱   | Ctrl+Shift+B | 格式与图片 |
 | 快速打开 | Ctrl+P       | 模糊搜索   |
+| 切换标签 | Ctrl+Tab     | 关闭用 Ctrl+W |
 | 查找     | Ctrl+F       | 支持正则   |
 
 ## 公式与图表

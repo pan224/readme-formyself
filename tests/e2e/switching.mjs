@@ -14,7 +14,8 @@ await suite('switching', { files: { 'long.md': text }, open: 'long.md', settings
       await wait(t, (x) => window.__app.name === x, name)
       await frames(t)
       assert.equal(await t.page.evaluate(() => document.querySelectorAll('#write').length), 1)
-      assert.equal(await t.text(), readFileSync(join(t.work, name), 'utf8'))
+      // What another program wrote meanwhile comes a moment later.
+      await wait(t, (x) => window.__app.editor.getText() === x, readFileSync(join(t.work, name), 'utf8'))
     }
     const mark = () => t.page.evaluate(() => { document.querySelector('#write').marked = true })
     const marked = () => t.page.evaluate(() => !!document.querySelector('#write').marked)
@@ -37,11 +38,17 @@ await suite('switching', { files: { 'long.md': text }, open: 'long.md', settings
     await t.page.evaluate(() => document.getElementById('content').classList.remove('md-long'))
     assert.deepEqual((await boxes(t)).filter((x, i) => x !== skipped[i]).slice(0, 5), [])
     await t.page.evaluate(() => document.getElementById('content').classList.add('md-long'))
-    // Undo ends where the document was opened; what is typed goes into the right file.
+    // Nothing was typed that could be undone; what is typed goes into the right file, and can be undone after a while in the other.
     await t.press('Control+z')
     assert.equal(await t.text(), text)
     await t.caret('目标31号', 4)
     await t.type('改')
+    await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, 'second.md'))
+    await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, 'long.md'))
+    assert.ok(await marked(), 'drawn anew')
+    await t.press('Control+z')
+    assert.equal(await t.text(), text)
+    await t.press('Control+y')
     await t.page.evaluate(() => window.__app.save())
     assert.equal(readFileSync(join(t.work, 'long.md'), 'utf8'), text.replace('目标31号', '目标31改号'))
     assert.equal(readFileSync(join(t.work, 'second.md'), 'utf8'), second)
@@ -67,5 +74,27 @@ await suite('switching', { files: { 'long.md': text }, open: 'long.md', settings
     await wait(t, () => document.querySelectorAll('#write > p .katex').length > 100)
     writeFileSync(join(t.work, 'long.md'), text)
     await wait(t, (x) => window.__app.editor.getText() === x, text)
+  },
+  'one that is clicked again after another took its place': async (t) => {
+    const second = readFileSync(join(t.work, 'second.md'), 'utf8')
+    writeFileSync(join(t.work, 'third.md'), second.replace('# 第二篇', '# 第三篇'))
+    const click = async (name) => {
+      await t.page.evaluate((p) => { window.__app.openPath(p, { temp: true }) }, join(t.work, name))
+      await wait(t, (x) => window.__app.name === x, name)
+      await frames(t)
+      assert.equal(await t.text(), readFileSync(join(t.work, name), 'utf8'))
+    }
+    await t.page.evaluate(async () => { const a = window.__app; for (const x of a.tabs.filter((y) => y.file.path.endsWith('second.md'))) await a.closeNow(x) })
+    await click('third.md')
+    const tabs = await t.page.locator('.tab').count()
+    await t.page.evaluate(() => { document.querySelector('#write').marked = true; [...document.querySelectorAll('#write > h2')][44].scrollIntoView() })
+    const place = await topOf(t, '第 45 节')
+    await click('second.md')
+    writeFileSync(join(t.work, 'third.md'), readFileSync(join(t.work, 'third.md'), 'utf8').replace('这一段讲第 47 个量', '这一段现在讲别的'))
+    await click('third.md')
+    assert.equal(await t.page.locator('.tab').count(), tabs)
+    assert.ok(await t.page.evaluate(() => document.querySelector('#write').marked), 'drawn anew')
+    assert.ok(Math.abs(await topOf(t, '第 45 节') - place) <= 3)
+    assert.ok(await t.page.evaluate(() => { const { view } = window.__app.editor; return view.dom.textContent.includes('这一段现在讲别的') && [...view.dom.children].every((e, i) => view.nodeDOM(view.state.doc.resolve(0).posAtIndex(i)) === e) }))
   }
 })

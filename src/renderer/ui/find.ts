@@ -2,7 +2,7 @@
 import { openSearchPanel, searchPanelOpen, findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
 import { SearchQuery } from 'prosemirror-search'
 import type { Editor } from '../editor/editor'
-import { allMatches, findMatch, replaceMatches, setQuery } from '../editor/search'
+import { allMatches, findMatch, replaceMatches, searching, setQuery } from '../editor/search'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon } from './dom'
 
@@ -73,6 +73,12 @@ export class FindBar {
   apply(): void {
     this.setQuery(this.input.value)
     this.updateCount()
+  }
+
+  /** Another document is in view. One that was left while the bar was open still has its matches marked. */
+  reapply(): void {
+    if (this.isOpen) this.apply()
+    else if (searching(this.editor.view.state)) this.setQuery('')
   }
 
   updateCount(): void {

@@ -158,14 +158,27 @@ export interface Draft {
   time: number
 }
 
+/** A document for a window to show. */
+export interface OpenDoc {
+  /** What page and main process call it as long as it is open there; its draft has the same name. */
+  id: string
+  /** Null for a text that has no file yet. */
+  file: DocFile | null
+  /** Unsaved text that takes the place of what is in the file. */
+  draft?: Draft | null
+  /** It comes from another window, not from a crash. */
+  moved?: boolean
+}
+
 export interface InitialState {
   settings: Settings
   locale: 'zh' | 'en'
-  file: DocFile | null
+  /** One for each tab, and which of them is in view. */
+  docs: OpenDoc[]
+  shown: number
   folder: string | null
   /** The window is about the folder: show it, whatever the side bar showed last. */
   showFolder: boolean
-  draft: Draft | null
   theme: string
   keys: Record<string, string>
   /** The page draws the title bar and menu bar itself. */
@@ -239,10 +252,10 @@ export interface Bridge {
   init(): Promise<InitialState>
   onCommand(cb: (id: string, arg?: unknown) => void): void
   onSettings(cb: (s: Settings, theme: string) => void): void
-  /** A file to show in this window, sent when another part of the app opens one here. */
-  onLoadFile(cb: (f: DocFile) => void): void
-  /** The open file changed on disk; null when it was deleted. */
-  onFileChanged(cb: (f: DocFile | null) => void): void
+  /** A document to show in this window, sent when another part of the app opens one here. */
+  onLoadFile(cb: (d: OpenDoc) => void): void
+  /** The file of an open document changed on disk; null when it was deleted. */
+  onFileChanged(cb: (id: string, f: DocFile | null) => void): void
   /** `moved` is false if files were only written, and none came or went. */
   onFolderChanged(cb: (moved: boolean) => void): void
   setSettings(patch: Partial<Settings>): Promise<Settings>
@@ -257,16 +270,20 @@ export interface Bridge {
   menuClick(path: number[]): void
   /** Reports the colours of the loaded theme so window buttons and native menus can match. */
   setFrame(f: { dark: boolean; color: string; symbol: string }): void
-  setDocState(s: { dirty: boolean; title: string }): void
+  /** The document in view. */
+  setDocState(s: { id: string; dirty: boolean; title: string }): void
 
-  openFile(path: string, encoding?: string): Promise<DocFile | null>
+  /** Reads a file for the document `id`. Null if it cannot be read, or is open in another tab or window, which then comes to the front. */
+  openFile(id: string, path: string, encoding?: string): Promise<DocFile | null>
   openPath(path: string, newWindow: boolean): void
-  save(req: { path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string; draftId: string }): Promise<SaveResult>
+  save(req: { id: string; path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string }): Promise<SaveResult>
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
   /** Resolves with the index of the chosen button. Escape chooses `cancelId`, by default the last one. */
   confirm(message: string, detail: string, buttons: string[], defaultId?: number, cancelId?: number): Promise<number>
-  /** This window no longer shows the file it had open. */
-  detachFile(): void
+  /** This window no longer has the document open. With `remember`, "Reopen Closed File" brings its file back. */
+  closeDoc(id: string, remember: boolean): void
+  /** Takes the document to a window of its own, with its unsaved text if there is any. */
+  moveDoc(id: string, unsaved: { content: string } | null): void
   closeWindow(force: boolean): void
   saveDraft(d: Draft): void
   removeDraft(id: string): void

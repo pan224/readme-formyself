@@ -177,7 +177,7 @@ await suite('chrome', { open: 'a.md', files }, {
     await prefs.locator('#pref-textWidth').selectOption('0')
     await prefs.locator('#pref-windowStyle').selectOption('classic')
     await prefs.close()
-    const [win] = await Promise.all([t.app.waitForEvent('window'), t.cmd('new')])
+    const [win] = await Promise.all([t.app.waitForEvent('window'), t.cmd('newWindow')])
     await win.waitForFunction(() => window.__app)
     assert.equal(await win.locator('#titlebar').isVisible(), false)
     assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('.md-empty-doc'), '::before').content), '"从这里开始写"')

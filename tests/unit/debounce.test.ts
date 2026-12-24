@@ -25,3 +25,12 @@ test('without a longest wait only a pause counts', () => {
   expect(done).toHaveBeenCalledTimes(0)
   vi.advanceTimersByTime(1); expect(done).toHaveBeenCalledTimes(1)
 })
+
+test('what is still to come can be done at once, and only once', () => {
+  const done = vi.fn()
+  const run = debounce(done, 100)
+  run.flush(); expect(done).toHaveBeenCalledTimes(0)
+  run(); run.flush(); expect(done).toHaveBeenCalledTimes(1)
+  run.flush(); vi.advanceTimersByTime(1000); expect(done).toHaveBeenCalledTimes(1)
+  run(); run.cancel(); run.flush(); expect(done).toHaveBeenCalledTimes(1)
+})

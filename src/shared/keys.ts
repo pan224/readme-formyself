@@ -14,6 +14,7 @@ export const defaultKeys: Record<string, string> = {
   print: 'Alt+Shift+P',
   preferences: 'Ctrl+,',
   close: 'Ctrl+W',
+  closeWindow: 'Ctrl+Shift+W',
 
   undo: 'Ctrl+Z',
   redo: 'Ctrl+Y',
@@ -79,6 +80,7 @@ export const defaultKeys: Record<string, string> = {
   zoomReset: 'Ctrl+Shift+0',
   zoomIn: 'Ctrl+Shift+=',
   zoomOut: 'Ctrl+Shift+-',
-  nextWindow: 'Ctrl+Tab',
+  nextTab: 'Ctrl+Tab',
+  prevTab: 'Ctrl+Shift+Tab',
   devTools: 'Shift+F12'
 }

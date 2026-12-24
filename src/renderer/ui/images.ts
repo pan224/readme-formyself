@@ -13,6 +13,8 @@ import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
 import { toast } from './dom'
 
 type Source = { source: string } | { data: ArrayBuffer; mime: string }
+/** What is known about the images of one document, to be put back when it is shown again. */
+export type Pictures = ReturnType<ImageActions['take']>
 
 /**
  * Copied images are named after the chapter they stand in and their number there. When the text changes, the
@@ -26,6 +28,9 @@ export class ImageActions {
 
   constructor(private editor: Editor, private docPath: () => string | null, private settings: () => Settings) {}
 
+  take() { const { managed, waiting } = this; return { managed, waiting } }
+  put({ managed, waiting }: Pictures): void { this.managed = managed; this.waiting = waiting }
+
   private get copyTo() { return this.editor.frontMatter('typora-copy-images-to') }
   private file(src: string): string | null { return localFile(src, this.editor.paths()) }
   private get docStem(): string { const p = this.docPath(); return p ? stem(p) : '' }
@@ -38,7 +43,7 @@ export class ImageActions {
 
   /** For a newly loaded document: finds the images whose names fit where they stand in `doc`. Any other name is the user's own. */
   adopt(fresh = true, doc = this.editor.view.state.doc): void {
-    if (fresh) { this.managed.clear(); this.waiting.clear(); this.editor.addresses.clear() }
+    if (fresh) { this.managed = new Map(); this.waiting = new Set(); this.editor.addresses.clear() }
     const folder = this.folder()
     if (!folder || this.editor.source) return
     const opts = this.editor.inlineOptions()

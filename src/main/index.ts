@@ -1,9 +1,10 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Bridge, DocFile, Draft, ExportRequest, ImageMove, MenuState, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
@@ -15,8 +16,8 @@ import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
-  allWins, attach, createWindow, draftsDone, focused, initialState, loadPage, lockDown, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
-  detach, reachable, release, removeDraft, reveal, saveDraft, setFocusHook, tell, unifiedFrame, watchFolder, windowFor, winOf, type Win
+  allWins, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, loadPage, lockDown, moveDoc, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  reachable, release, removeDraft, reveal, revealDoc, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
 } from './windows'
 
 // Tests run against a throwaway profile.
@@ -68,7 +69,6 @@ function openPreferences(): void {
 
 /** Commands implemented here; anything else goes to the focused window's renderer. */
 const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown> = {
-  new: () => createWindow(),
   newWindow: () => createWindow(),
   open: (w) => openDialog(w),
   openFolder: async (w) => {
@@ -85,14 +85,15 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     refreshMenu()
   },
   reopenClosed: async (w) => {
-    const [path, ...rest] = state.closedFiles.filter((p) => existsSync(p) && !windowFor(p))
+    const [path, ...rest] = state.closedFiles.filter((p) => existsSync(p) && !whereOpen(p))
     if (!path) return
     saveState({ closedFiles: rest })
     await openPath(path, { from: w })
   },
-  saveAll: () => { for (const w of allWins()) if (w.dirty) w.win.webContents.send('cmd', 'save') },
+  saveAll: () => { for (const w of allWins()) tell(w, 'cmd', 'saveTabs') },
   preferences: () => openPreferences(),
-  close: (w) => (prefs?.isFocused() ? prefs.close() : w?.win.close()),
+  close: (w) => (prefs?.isFocused() ? prefs.close() : tell(w, 'cmd', 'close')),
+  closeWindow: (w) => (prefs?.isFocused() ? prefs.close() : w?.win.close()),
   fullscreen: (w) => w?.win.setFullScreen(!w.win.isFullScreen()),
   alwaysOnTop: (w) => { w?.win.setAlwaysOnTop(!w.win.isAlwaysOnTop()); refreshMenu() },
   zoomIn: () => applySettings({ zoom: Math.min(3, Math.round((settings.zoom + 0.1) * 10) / 10) }),
@@ -169,20 +170,21 @@ async function openExternal(w: Win | undefined, url: string, base: string | null
     if (response !== 0) return
     if (!extname(path)) path += '.md'
     await writeDoc(path, { content: '', encoding: 'utf-8', bom: false, lineEnding: settings.defaultLineEnding })
-    return openPath(path, { newWindow: true })
+    return openPath(path, { from: w })
   }
   if (info.isDirectory()) await shell.openPath(path)
-  else if (isMarkdown(path)) await openPath(path, { newWindow: true })
+  else if (isMarkdown(path)) await openPath(path, { from: w })
   else if (SAFE_TO_OPEN.has(extname(path).slice(1).toLowerCase())) await shell.openPath(path)
   else shell.showItemInFolder(path)
 }
 
 async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveResult> {
   let { path } = req
+  const doc = docOf(w, req.id)
   try {
     if (!path || req.saveAs) {
       const r = await dialog.showSaveDialog(w.win, {
-        defaultPath: path ?? (w.init.folder ? join(w.init.folder, `${req.suggestedName}.md`) : `${req.suggestedName}.md`),
+        defaultPath: path ?? (w.folder ? join(w.folder, `${req.suggestedName}.md`) : `${req.suggestedName}.md`),
         filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }, { name: tr('纯文本', 'Plain text'), extensions: ['txt'] }, { name: tr('所有文件', 'All files'), extensions: ['*'] }]
       })
       if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' }
@@ -191,16 +193,16 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
       const onDisk = await stat(path).then((s) => s.mtimeMs, () => null)
       if (onDisk !== null && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
     }
-    w.writing = true
+    doc.writing = true
     // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
-    if (existsSync(path)) await saveDraft({ id: req.draftId, path, content: req.content, time: Date.now() })
+    if (existsSync(path)) await saveDraft({ id: req.id, path, content: req.content, time: Date.now() })
     const file = await writeDoc(path, req)
-    attach(w, file)
+    attach(w, doc, file)
     refreshMenu()
     return { ok: true, file }
   } catch (e) {
     return { ok: false, reason: 'error', message: reason(e) }
-  } finally { w.writing = false }
+  } finally { doc.writing = false }
 }
 
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
@@ -228,7 +230,7 @@ function registerIpc(): void {
   const handle = (channel: string, fn: (w: Win, ...args: any[]) => unknown) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args) => fn(winOf(e.sender.id) as Win, ...args))
 
-  handle('init', (w) => (w ? { ...initialState(w), update: updateState() } : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, file: null, folder: null, draft: null, update: updateState() }))
+  handle('init', (w) => (w ? { ...initialState(w), update: updateState() } : { settings, locale: locale(), theme: activeTheme(), ownTitleBar: true, keys: {}, docs: [], shown: 0, folder: null, update: updateState() }))
   handle('set-settings', (_w, patch: Partial<Settings>) => {
     const { updateSource } = settings
     const all = applySettings(patch)
@@ -254,14 +256,15 @@ function registerIpc(): void {
     const item = path.reduce<{ submenu?: Menu; enabled?: boolean; click?: MenuItem['click'] } | undefined>((at, i) => at?.submenu?.items[i], { submenu: w.shownMenu ?? undefined })
     if (item?.enabled && item.click) item.click(undefined as never, w.win, w.win.webContents)
   })
-  on('doc-state', (w, s: { dirty: boolean; title: string }) => { w.dirty = s.dirty; w.win.setTitle(s.title) })
+  on('doc-state', (w, s: { id: string; dirty: boolean; title: string }) => { w.shown = s.id; docOf(w, s.id).dirty = s.dirty; w.win.setTitle(s.title) })
 
-  handle('open-file', async (w, path: string, encoding?: string): Promise<DocFile | null> => {
-    const other = windowFor(path)
-    if (other && other !== w) { reveal(other); return null }
+  handle('open-file', async (w, id: string, path: string, encoding?: string): Promise<DocFile | null> => {
+    const elsewhere = () => { const open = whereOpen(path); if (!open || open.doc.id === id) return false; revealDoc(open); return true }
+    if (elsewhere()) return null
     try {
       const file = await readDoc(path, encoding)
-      attach(w, file)
+      if (elsewhere()) return null
+      attach(w, docOf(w, id), file)
       refreshMenu()
       return file
     } catch (e) {
@@ -280,7 +283,8 @@ function registerIpc(): void {
   })
   handle('confirm', async (w, message: string, detail: string, buttons: string[], defaultId = 0, cancelId = buttons.length - 1) =>
     (await dialog.showMessageBox(w.win, { type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true })).response)
-  on('detach-file', (w) => detach(w))
+  on('close-doc', (w, id: string, remember: boolean) => closeDoc(w, id, remember))
+  on('move-doc', (w, id: string, unsaved: { content: string } | null) => moveDoc(w, id, unsaved))
   on('close-window', (w, force: boolean) => draftsDone().then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
   on('save-draft', (_w, d: Draft) => saveDraft(d))
   on('remove-draft', (_w, id: string) => removeDraft(id))
@@ -303,12 +307,12 @@ function registerIpc(): void {
     const r = await fileOp(op, path, arg)
     if (r.ok && images) await moveAlong(images.moves)
     // Keep every window pointing at its file and folder when they or a parent folder moved.
-    for (const x of held.files) {
+    for (const { w: x, doc } of held.files) {
       // The window that asked for it knows.
-      if (r.ok && op === 'trash') { if (x !== w) tell(x, 'file-changed', null); continue }
-      if (r.ok && r.path) x.path = r.path + x.path!.slice(path.length)
-      attach(x, { path: x.path, mtime: x.mtime } as DocFile)
-      if (r.ok && x !== w) tell(x, 'cmd', 'pathChanged', x.path)
+      if (r.ok && op === 'trash') { if (x !== w) tell(x, 'file-changed', doc.id, null); continue }
+      if (r.ok && r.path) doc.path = r.path + doc.path!.slice(path.length)
+      attach(x, doc, { path: doc.path!, mtime: doc.mtime })
+      if (r.ok && x !== w) tell(x, 'cmd', 'pathChanged', { id: doc.id, path: doc.path })
     }
     for (const x of held.folders) {
       if (!r.ok) watchFolder(x, x.folder)
@@ -332,7 +336,7 @@ function registerIpc(): void {
     const found = await unusedImages(req, w.folder)
     if ('message' in found) return { removed: [], message: found.message }
     const { unused, folder } = found
-    if (!unused.length) return { removed: [], message: w.dirty ? tr('没有多余的图片。刚从文中删掉的，保存文档后才会清理。', 'No unused images. Those just taken out of the text count once the document is saved.') : tr('没有多余的图片', 'No unused images') }
+    if (!unused.length) return { removed: [], message: shownDoc(w)?.dirty ? tr('没有多余的图片。刚从文中删掉的，保存文档后才会清理。', 'No unused images. Those just taken out of the text count once the document is saved.') : tr('没有多余的图片', 'No unused images') }
     const names = unused.slice(0, 12).map((p) => basename(p))
     const { response } = await dialog.showMessageBox(w.win, {
       type: 'question', message: tr(`把 ${unused.length} 张没有用到的图片移到回收站？`, `Move ${unused.length} unused images to the Recycle Bin?`),
@@ -380,15 +384,18 @@ async function startFolder(): Promise<string | null> {
 }
 
 async function launch(argv: string[]): Promise<void> {
-  const drafts = await pendingDrafts()
-  for (const draft of drafts) {
-    const file = draft.path && existsSync(draft.path) ? await readDoc(draft.path).catch(() => null) : null
-    createWindow({ draft, file, folder: draft.path ? null : await startFolder() })
-  }
+  const read = async (path: string | null) => (path && existsSync(path) ? await readDoc(path).catch(() => null) : null)
+  const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => ({ id: draft.id, draft, file: await read(draft.path) })))
+  if (drafts.length) createWindow({ docs: drafts, folder: drafts[0].draft!.path ? null : await startFolder() })
   const before = state.reopen
   if (before.length) saveState({ reopen: [] })
-  const paths = [...pathArgs(argv), ...(argv.includes('--updated') ? before.filter((p) => existsSync(p)) : [])]
-  for (const p of paths) await openPath(p)
+  if (argv.includes('--updated')) {
+    for (const { files, shown } of before) {
+      const docs = (await Promise.all(files.filter((p) => !whereOpen(p)).map(read))).flatMap((file): OpenDoc[] => (file ? [{ id: randomUUID(), file }] : []))
+      if (docs.length) createWindow({ docs, shown: (docs.find((d) => d.file!.path === shown) ?? docs[0]).id })
+    }
+  }
+  for (const p of pathArgs(argv)) await openPath(p)
   if (allWins().length) return
   if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)
   else createWindow({ folder: await startFolder() })

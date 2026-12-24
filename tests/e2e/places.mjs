@@ -80,7 +80,7 @@ const steps = {
   },
   'under a new name': async () => {
     await goTo(t, 55)
-    await t.page.evaluate((p) => { window.__app.keepPlace(); window.__app.setPath(p) }, join(t.work, 'other.md'))
+    await t.page.evaluate((p) => { window.__app.keepPlace(); window.__app.setPath(window.__app.tab, p) }, join(t.work, 'other.md'))
     assert.deepEqual(await t.page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('places'))).map((p) => p.split('\\').at(-1))), ['other.md'])
     assert.equal(readFileSync(join(t.work, 'long.md'), 'utf8'), text)
   }

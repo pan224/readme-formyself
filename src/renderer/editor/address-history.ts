@@ -6,6 +6,9 @@
 import { redoDepth, undoDepth } from 'prosemirror-history'
 import type { EditorState, Transaction } from 'prosemirror-state'
 
+/** What belongs to one document, to be put back when it is shown again. */
+export interface Renames { renames: ReadonlyMap<string, string>[]; undoAt: number[]; redoAt: number[] }
+
 export interface Returned { at: number; ranges: [number, number][] }
 
 export class AddressHistory {
@@ -28,7 +31,10 @@ export class AddressHistory {
     }, true)
   }
 
-  clear(): void { this.renames = []; this.undoAt = []; this.redoAt = []; this.copied = { text: '', at: 0 } }
+  clear(): void { this.put({ renames: [], undoAt: [], redoAt: [] }) }
+  take(): Renames { const { renames, undoAt, redoAt } = this; return { renames, undoAt, redoAt } }
+  /** What was copied before comes from another document, or from before the text was loaded anew. */
+  put(r: Renames): void { Object.assign(this, r); this.copied = { text: '', at: 0 } }
   rename(batch: ReadonlyMap<string, string>): void { this.renames.push(batch) }
 
   /** Follows the undo history. Resolves with the text a transaction brought back from before the last renames, if any. */

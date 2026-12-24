@@ -36,7 +36,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
 
   const template: Item[] = [
     sub(tr('文件(&F)', '&File'), [
-      cmd('new', tr('新建', 'New')), cmd('newWindow', tr('新建窗口', 'New Window')), sep,
+      cmd('new', tr('新建标签页', 'New Tab')), cmd('newWindow', tr('新建窗口', 'New Window')), sep,
       cmd('open', tr('打开…', 'Open…')), cmd('openFolder', tr('打开文件夹…', 'Open Folder…')), cmd('quickOpen', tr('快速打开…', 'Open Quickly…')),
       sub(tr('打开最近文件', 'Open Recent'), recent, state.recentFiles.length + state.recentFolders.length > 0),
       cmd('reopenClosed', tr('重新打开关闭的文件', 'Reopen Closed File')),
@@ -51,7 +51,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       ]),
       cmd('print', tr('打印…', 'Print…')), sep,
       cmd('preferences', tr('偏好设置…', 'Preferences…')), sep,
-      cmd('close', tr('关闭', 'Close'))
+      cmd('close', tr('关闭标签页', 'Close Tab')), cmd('closeWindow', tr('关闭窗口', 'Close Window'))
     ]),
     sub(tr('编辑(&E)', '&Edit'), [
       cmd('undo', tr('撤销', 'Undo')), cmd('redo', tr('重做', 'Redo')), sep,
@@ -135,7 +135,8 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('fullscreen', tr('切换全屏', 'Toggle Fullscreen')), check('alwaysOnTop', tr('保持窗口在最前端', 'Always on Top'), focused()?.win.isAlwaysOnTop()), sep,
       sub(tr('正文宽度', 'Text Width'), [width(0, tr('由主题决定', 'Set by the Theme')), sep, ...[50, 60, 70, 80, 90].map((n) => width(n, `${n}%`)), width(100, tr('占满', 'Full'))]), sep,
       cmd('zoomReset', tr('实际大小', 'Actual Size')), cmd('zoomIn', tr('放大', 'Zoom In')), cmd('zoomOut', tr('缩小', 'Zoom Out')), sep,
-      cmd('nextWindow', tr('应用内窗口切换', 'Switch Between Windows')), cmd('devTools', tr('开发者工具', 'Toggle DevTools'))
+      cmd('nextTab', tr('下一个标签页', 'Next Tab')), cmd('prevTab', tr('上一个标签页', 'Previous Tab')), cmd('nextWindow', tr('应用内窗口切换', 'Switch Between Windows')), sep,
+       cmd('devTools', tr('开发者工具', 'Toggle DevTools'))
     ]),
     sub(tr('主题(&T)', '&Themes'), [
       mode('light', tr('白天', 'Day')), mode('dark', tr('黑夜', 'Night')), mode('system', tr('跟随系统', 'Follow the System')), sep,

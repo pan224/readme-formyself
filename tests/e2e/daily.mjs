@@ -105,7 +105,8 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     writeFileSync(join(t.work, 'long.md'), long)
     writeFileSync(join(t.work, 'other.md'), '另一篇')
     await t.page.evaluate(() => window.__app.save())
-    const go = async (name) => { await t.page.evaluate((p) => { window.__app.openPath(p) }, join(t.work, name)); await t.page.waitForFunction((x) => window.__app.name === x, name) }
+    // Clicked in the side bar, one takes the place of the other.
+    const go = async (name) => { await t.page.evaluate((p) => { window.__app.openPath(p, { temp: true }) }, join(t.work, name)); await t.page.waitForFunction((x) => window.__app.name === x, name) }
     const place = () => t.page.evaluate(() => ({ top: Math.round(document.getElementById('content').scrollTop), caret: window.__app.editor.view.state.selection.$from.parent.textContent }))
     await go('long.md')
     assert.deepEqual(await place(), { top: 0, caret: '第0节' })
@@ -152,22 +153,28 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), '丁')
     await t.cmd('toggleSidebar')
   },
-  'news about a file that is no longer open changes nothing': async (t) => {
+  'news about one document do not touch the others': async (t) => {
     writeFileSync(join(t.work, '先.md'), '先')
     writeFileSync(join(t.work, '后.md'), '后')
     await t.page.evaluate(() => window.__app.save())
     const go = async (name) => { await t.page.evaluate((p) => { window.__app.openPath(p) }, join(t.work, name)); await t.page.waitForFunction((x) => window.__app.name === x, name) }
     await go('先.md')
     await t.type('改')
-    // The question about the outside change stays open until the window shows another file.
+    // The question about the outside change is answered before the window shows another file.
     await t.app.evaluate(({ dialog }) => { dialog.showMessageBox = (_w, o) => (/其他程序/.test(o.message) ? new Promise((r) => { globalThis.__reload = () => r({ response: 1 }) }) : Promise.resolve({ response: 1 })) })
     writeFileSync(join(t.work, '先.md'), '外面改的')
     for (let i = 0; i < 40 && !await t.app.evaluate(() => !!globalThis.__reload); i++) await t.page.waitForTimeout(100)
-    await go('后.md')
-    await t.app.evaluate(() => { globalThis.__reload() })
+    const coming = go('后.md')
     await t.page.waitForTimeout(150)
-    assert.equal(await t.page.evaluate(() => window.__app.name + ' ' + window.__app.editor.getText()), '后.md 后')
-    await go('a.md')
+    assert.equal(await t.page.evaluate(() => window.__app.name), '先.md')
+    await t.app.evaluate(() => { globalThis.__reload() })
+    await coming
+    const is = () => t.page.evaluate(() => window.__app.name + ' ' + window.__app.editor.getText())
+    assert.equal(await is(), '后.md 后')
+    await go('先.md')
+    assert.equal(await is(), '先.md 外面改的')
+    for (const _ of [1, 2]) await t.press('Control+w')
+    await t.page.waitForFunction(() => window.__app.name === 'a.md')
   },
   'short columns of a table keep to one line beside a long one': async (t) => {
     const long = '抗多径算法详解：开头是厂家库对照表；开方、子空间（ESPRIT / 矩阵束 / MUSIC）、质量特征、卡尔曼、多位置、多锚点。'.repeat(3)

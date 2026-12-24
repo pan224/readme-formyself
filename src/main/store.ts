@@ -17,8 +17,8 @@ export interface AppState {
   openedFolder: string | null
   /** Other computers whose images may be loaded, because the user inserted one from there. */
   trustedServers: string[]
-  /** Files that were open when the app ended for an update. */
-  reopen: string[]
+  /** The windows that were open when the app ended for an update: their files, and the one in view. */
+  reopen: { files: string[]; shown: string | null }[]
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
 }
 
@@ -45,7 +45,9 @@ function sanitizeState(raw: Record<string, unknown>): AppState {
   const out: Record<string, unknown> = { ...state }
   for (const [k, v] of Object.entries(state)) {
     const x = raw[k]
-    if (Array.isArray(v)) { if (Array.isArray(x)) out[k] = x.filter((i) => typeof i === 'string') } else if (k === 'bounds') {
+    // Up to 0.7.1 it was one file for each window.
+    if (k === 'reopen') out[k] = (Array.isArray(x) ? x : []).map((w) => (typeof w === 'string' ? { files: [w], shown: w } : { files: (Array.isArray(w?.files) ? w.files : []).filter((p: unknown) => typeof p === 'string'), shown: typeof w?.shown === 'string' ? w.shown : null }))
+    else if (Array.isArray(v)) { if (Array.isArray(x)) out[k] = x.filter((i) => typeof i === 'string') } else if (k === 'bounds') {
       const b = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
       const n = (key: string) => (Number.isFinite(b[key]) ? Math.round(b[key] as number) : undefined)
       out.bounds = { x: n('x'), y: n('y'), width: Math.max(400, n('width') ?? 1000), height: Math.max(300, n('height') ?? 720), maximized: b.maximized === true }

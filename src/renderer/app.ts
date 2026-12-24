@@ -2,12 +2,12 @@
 import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
-import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, PopupItem, Settings } from '../shared/types'
+import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
-import { Editor } from './editor/editor'
+import { Editor, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
@@ -22,7 +22,7 @@ import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
-import { ImageActions } from './ui/images'
+import { ImageActions, type Pictures } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
 import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
 import { quickOpen } from './ui/quickopen'
@@ -30,18 +30,53 @@ import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
 import { emojiSuggest } from './ui/suggest'
+import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean }
 type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
+type OpenFile = Omit<DocFile, 'content' | 'path'> & { path: string | null }
+/** A document that has not been shown yet. `text` is for one that has no file. */
+type Fresh = Omit<OpenDoc, 'id'> & { text?: string }
+
+/** One of the documents of the window. */
+interface Tab {
+  /** The main process calls it by this, and its draft has this name. */
+  id: string
+  file: OpenFile
+  /** The file was deleted by somebody else. Only the user may bring it back. */
+  gone: boolean
+  /** Opened by a mere click in the side bar: the next one takes its place, unless it has been edited. */
+  temp: boolean
+  /** As far as was known when it was in view. */
+  unsaved: boolean
+  /** The tab with the highest number was in view last. */
+  used: number
+  fresh: Fresh | null
+  /** How it was left. Null for the one in view. */
+  left: { sheet: Sheet; pictures: Pictures } | null
+  /** What happened to its file while it was out of view; null if that is gone. */
+  news?: DocFile | null
+  /** The folder in the side bar when it was left. */
+  folder: string | null
+  /** Where its file was before it was moved, also while it was out of view. */
+  movedFrom: string | null
+  guide?: boolean
+}
+const about = ({ content: _text, ...file }: DocFile): OpenFile => file
+const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
 const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
 
 export class App {
   private settings: Settings
-  private file: Omit<DocFile, 'content' | 'path'> & { path: string | null }
+  private tabs: Tab[]
+  /** The one in view. */
+  private tab: Tab
+  private tabBar: TabBar
+  private clock = 0
   private editor: Editor
   private sidebar: Sidebar
   private find: FindBar
@@ -57,10 +92,8 @@ export class App {
   private width = ''
   private update: UpdateView
   private focusMode = false
-  private draftId: string = crypto.randomUUID()
   private saving: Promise<boolean> | null = null
-  /** The file was deleted by somebody else. Only the user may bring it back. */
-  private gone = false
+  private closing = false
   private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
 
   constructor(init: InitialState) {
@@ -69,17 +102,25 @@ export class App {
     this.keys = keyTable(init.keys)
     $('titlebar').hidden = !init.ownTitleBar
     if (init.ownTitleBar) this.menuBar = new MenuBar($('titlebar'), (e) => this.keys.has(eventKey(e)))
-    this.file = this.blank()
-    if (init.file) this.file = { ...init.file }
+    this.tabs = init.docs.map((d) => this.makeTab(d, d.id))
+    this.tab = this.tabs[init.shown]
+    this.tabBar = new TabBar($('tabs'), {
+      show: (id) => void this.withTab(id, (tab) => this.showNow(tab)),
+      close: (id) => void this.withTab(id, (tab) => this.closeNow(tab)),
+      keep: (id) => { const tab = this.tabs.find((t) => t.id === id); if (tab) this.keep(tab) },
+      menu: (id) => void this.tabMenu(id),
+      order: (ids) => { this.tabs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); this.drawTabs() }
+    })
 
     this.editor = new Editor($('content'), $('source'), {
       settings: () => this.settings,
       docPath: () => this.file.path,
+      docKey: () => this.file.path?.toLowerCase() ?? this.tab.id,
       dark: () => this.themeDark,
       onChange: (doc) => this.onChange(doc),
       onHeadings: (x) => { this.sidebar?.setHeadings(x) },
       openLink: (href) => this.openLink(href),
-      pasteImages: (files) => void this.images.insertFiles(files),
+      pasteImages: (files) => void this.hold(this.images.insertFiles(files)),
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
@@ -97,20 +138,19 @@ export class App {
       setFolder: (p) => window.cinnabar.openPath(p, false),
       moved: (from, to) => {
         movePlaces(from, to)
-        const { path } = this.file
-        if (path && (path === from || isInside(path, from))) this.setPath(to + path.slice(from.length))
+        for (const tab of this.tabs) {
+          const { path } = tab.file
+          if (path && (path === from || isInside(path, from))) this.setPath(tab, to + path.slice(from.length))
+        }
       },
-      trashed: (path) => {
-        const open = this.file.path
-        if (!open || (open.toLowerCase() !== path.toLowerCase() && !isInside(open, path))) return
-        // Unsaved text is nowhere else.
-        if (this.dirty) { void this.externalChange(null); return }
-        this.autoSaveSoon.cancel()
-        this.dropDraft()
-        this.detach()
-        this.load('')
-        this.syncState()
-      },
+      trashed: (path) => void this.inTurn(async () => {
+        for (const tab of this.tabs.filter((t) => t.file.path && (samePath(t.file.path, path) || isInside(t.file.path, path)))) {
+          // Unsaved text is nowhere else.
+          if (this.isUnsaved(tab)) { await this.tellNews(tab, null); continue }
+          if (this.tabs.length > 1) await this.closeNow(tab)
+          else await this.add({ file: null }, { instead: tab })
+        }
+      }),
       focusEditor: () => this.editor.focus()
     })
     this.toolbox = new Toolbox($('toolbox'), {
@@ -136,31 +176,19 @@ export class App {
     this.applyLayout()
     this.loadTheme(init.theme)
     if (init.folder) this.sidebar.setFolder(init.folder)
-    if (init.draft) this.recover(init.draft, init.file)
-    else this.editor.load(init.file?.content ?? '')
-    // The names fit the text as it was saved, not a draft that goes on from there.
-    if (init.draft && init.file) this.images.adopt(true, parseMarkdown(init.file.content).doc)
-    else this.images.adopt()
+    this.drawTabs()
+    this.begin(this.tab)
     this.syncState()
     if (init.showFolder) this.sidebar.show('files')
     else void this.sidebar.draw()
     this.editor.focus()
-    if (!init.draft) this.returnToPlace()
     // Read by the end-to-end tests.
     Object.assign(window, { __app: this })
   }
 
-  private blank() {
-    return { path: null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
-  }
-  /** Leaves the current file: what comes next is a new, unnamed document. */
-  private detach(): void {
-    this.file = this.blank()
-    this.gone = false
-    this.draftId = crypto.randomUUID()
-    window.cinnabar.detachFile()
-  }
-  get name(): string { return this.file.path ? basename(this.file.path) : tr('未命名', 'Untitled') + '.md' }
+  private get file(): OpenFile { return this.tab.file }
+  private set file(f: OpenFile) { this.tab.file = f }
+  get name(): string { return nameOf(this.tab) }
   get dirty(): boolean { return this.editor.dirty }
 
   // Settings and layout ---------------------------------------------------------------------------
@@ -270,8 +298,8 @@ export class App {
       this.themePanel?.update()
     })
     cinnabar.onUpdate((s) => this.update.set(s))
-    cinnabar.onLoadFile((f) => this.show(f))
-    cinnabar.onFileChanged((f) => void this.externalChange(f))
+    cinnabar.onLoadFile((d) => void this.inTurn(() => this.add(d, { id: d.id })))
+    cinnabar.onFileChanged((id, f) => void this.withTab(id, (tab) => this.tellNews(tab, f)))
     cinnabar.onFolderChanged((moved) => { if (moved) void this.sidebar.refresh(); else this.sidebar.written() })
     cinnabar.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
     // Hides the placeholder while an input method is composing into the empty document.
@@ -313,6 +341,8 @@ export class App {
     const inField = target.matches('input,textarea,select') || !!target.closest('dialog')
     if (e.key === 'Escape' && !id && this.find.isOpen && !inField) { this.find.close(); return }
     if (!id || (inField && !GLOBAL.has(id))) return
+    // The dialog belongs to the document below it.
+    if (target.closest('dialog') && ABOUT_TABS.has(id)) { e.preventDefault(); return }
     if (this.run(id) === false && PASS_THROUGH.has(id)) return
     e.preventDefault()
     e.stopPropagation()
@@ -334,11 +364,15 @@ export class App {
     this.toolbox?.updateSoon()
   }
 
-  private syncState = debounce(() => {
-    const { dirty } = this
-    window.cinnabar.setDocState({ dirty, title: `${dirty ? '• ' : ''}${this.name} - Cinnabar` })
-    this.menuBar?.setTitle(this.name, dirty)
-  }, 30)
+  private tellState(): void {
+    const { tab, dirty, name } = this
+    tab.unsaved = dirty
+    if (dirty) tab.temp = false
+    window.cinnabar.setDocState({ id: tab.id, dirty, title: `${dirty ? '• ' : ''}${name} - Cinnabar` })
+    this.menuBar?.setTitle(name, dirty)
+    this.drawTabs()
+  }
+  private syncState = debounce(() => this.tellState(), 30)
   private countSoon = debounce(() => {
     const { all, selection } = docStats(this.editor.document, this.editor.source ? null : this.editor.view.state.selection, this.editor.inlineOptions(), this.settings.readingSpeed)
     this.status.words.textContent = selection ? tr(`${selection.words} / ${all.words} 词`, `${selection.words} / ${all.words} words`) : tr(`${all.words} 词`, `${all.words} words`)
@@ -346,24 +380,35 @@ export class App {
   private recountSoon = debounce(() => this.find.updateCount(), 200)
   private autoSaveSoon = debounce(() => { if (this.dirty && this.file.path) void this.save({ quiet: true }) }, 1500)
   private draftSoon = debounce(() => {
-    if (this.dirty) window.cinnabar.saveDraft({ id: this.draftId, path: this.file.path, content: this.editor.getText(), time: Date.now() })
-    else window.cinnabar.removeDraft(this.draftId)
+    if (this.dirty) window.cinnabar.saveDraft({ id: this.tab.id, path: this.file.path, content: this.editor.getText(), time: Date.now() })
+    else window.cinnabar.removeDraft(this.tab.id)
     // Somebody who writes without a pause must not lose all of it.
   }, 2000, 20_000)
 
   private dropDraft(): void {
     this.draftSoon.cancel()
-    window.cinnabar.removeDraft(this.draftId)
+    window.cinnabar.removeDraft(this.tab.id)
   }
 
-  private recover(draft: Draft, file: DocFile | null): void {
-    this.draftId = draft.id
+  /** Shows a document for the first time. */
+  private begin(tab: Tab): void {
+    const { file, draft, text, moved } = tab.fresh!
+    tab.fresh = null
+    if (draft) this.recover(draft, file, !moved)
+    else this.editor.load(text ?? file?.content ?? '')
+    // The names fit the text as it was saved, not a draft that goes on from there.
+    if (draft && file) this.images.adopt(true, parseMarkdown(file.content).doc)
+    else this.images.adopt()
+    if (!draft || moved) this.returnToPlace()
+  }
+
+  private recover(draft: Draft, file: DocFile | null, say: boolean): void {
     // A file changed after the draft was kept must not be overwritten unasked: no file has mtime 0, so saving asks.
-    if (file) this.file = { ...file, mtime: file.mtime > draft.time ? 0 : file.mtime }
+    if (file) this.file = { ...about(file), mtime: file.mtime > draft.time ? 0 : file.mtime }
     this.editor.load(draft.content)
     if (file && file.content.replace(/\r\n?/g, '\n') === draft.content) { this.dropDraft(); return }
     this.editor.markUnsaved()
-    toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
+    if (say) toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
   }
 
   private keepPlace(): void { if (this.file.path) keepPlaceOf(this.file.path, this.editor.place) }
@@ -373,61 +418,260 @@ export class App {
     if (place) this.editor.place = place
   }
 
-  private show(f: DocFile, line?: number): void {
+  /** Shows the file as it is on disk, without what was changed here. */
+  private reload(f: DocFile): void {
     this.keepPlace()
     this.dropDraft()
     this.autoSaveSoon.cancel()
-    this.draftId = crypto.randomUUID()
-    this.file = { ...f }
-    this.gone = false
-    this.load(f.content)
-    if (!this.sidebar.folder || !isInside(f.path, this.sidebar.folder)) this.sidebar.setFolder(dirname(f.path))
-    else void this.sidebar.draw()
-    this.pushMenu()
-    this.syncState()
-    if (line !== undefined) this.editor.jumpToLine(line)
-    else { this.editor.focus(); this.returnToPlace() }
-  }
-
-  private load(text: string): void {
-    this.editor.load(text)
+    this.file = about(f)
+    this.tab.gone = false
+    this.editor.load(f.content)
     this.images.adopt()
     if (this.find.isOpen) this.find.apply()
+    this.pushMenu()
+    this.syncState()
+    this.editor.focus()
+    this.returnToPlace()
   }
 
-  private setPath(path: string): void {
-    if (this.file.path) { this.images.moved(this.file.path, path); movePlaces(this.file.path, path) }
-    this.file.path = path
+  private setPath(tab: Tab, path: string): void {
+    const before = tab.file.path
+    if (before) movePlaces(before, path)
+    tab.file.path = path
+    if (tab !== this.tab) {
+      if (tab.fresh?.file) tab.fresh.file.path = path
+      else tab.movedFrom ??= before
+      this.drawTabs()
+      return
+    }
+    if (before) this.images.moved(before, path)
     this.editor.refresh()
     this.syncState()
     void this.sidebar.draw()
   }
 
-  /** Resolves to false when the user cancels. */
+  // Tabs ------------------------------------------------------------------------------------------
+
+  /** What changes the document in view, and questions about it, come one after the other. */
+  private turn: Promise<unknown> = Promise.resolve()
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.turn.then(work)
+    this.turn = done.catch((e: Error) => { console.error(e); toast(e.message) })
+    return done
+  }
+  /** Work that goes on with the document in view after a wait. No other one is shown before it is done. */
+  private held = new Set<Promise<unknown>>()
+  private hold<T>(work: Promise<T>): Promise<T> {
+    this.held.add(work)
+    return work.finally(() => this.held.delete(work))
+  }
+
+  private makeTab(fresh: Fresh, id: string = crypto.randomUUID(), temp = false): Tab {
+    const file = fresh.file ? about(fresh.file) : { path: fresh.draft?.path ?? null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
+    return { id, file, gone: false, temp, unsaved: !!fresh.draft, used: 0, fresh, left: null, folder: null, movedFrom: null }
+  }
+  /** By the time it is its turn, the tab may have been closed. */
+  private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
+    return this.inTurn(async () => { const tab = this.tabs.find((t) => t.id === id); if (tab) await work(tab) })
+  }
+  private isUnsaved(tab: Tab): boolean { return tab === this.tab ? this.dirty : tab.unsaved || tab.news === null }
+
+  private drawTabs(): void {
+    const many = this.tabs.length > 1
+    if (many !== document.body.classList.contains('has-tabs')) {
+      document.body.classList.toggle('has-tabs', many)
+      if (this.themeReady) reportFrame(this.themeDark)
+    }
+    this.tabBar.set(this.tabs.map((t) => ({ id: t.id, name: nameOf(t), path: t.file.path, temp: t.temp, unsaved: t === this.tab ? t.unsaved : this.isUnsaved(t) })), this.tab.id)
+  }
+  private keep(tab: Tab): void { tab.temp = false; this.drawTabs() }
+
+  /** Puts the document in view aside. With `drop` it is not needed any more. */
+  private async leave(drop = false): Promise<void> {
+    const note = setTimeout(() => toast(tr('正在完成刚才的操作…', 'Finishing what was begun…')), 800)
+    while (this.saving || this.held.size) await Promise.allSettled([this.saving, ...this.held])
+    clearTimeout(note)
+    const { tab } = this
+    if (!drop && this.settings.autoSave && tab.file.path && this.dirty) await this.save({ quiet: true })
+    this.images.endPreview()
+    this.keepPlace()
+    this.placeSoon.cancel()
+    this.autoSaveSoon.cancel()
+    this.syncState.cancel()
+    if (drop) this.draftSoon.cancel()
+    else { this.draftSoon.flush(); this.tellState() }
+    tab.folder = this.sidebar.folder
+    tab.left = { sheet: this.editor.leave(), pictures: this.images.take() }
+  }
+
+  private async enter(tab: Tab): Promise<void> {
+    this.tab = tab
+    tab.used = ++this.clock
+    const { left, movedFrom, news, file: { path } } = tab
+    tab.left = tab.movedFrom = null
+    tab.news = undefined
+    // First, because the row of tabs may come or go with it, and the text has another height then.
+    this.drawTabs()
+    if (left) {
+      this.images.put(left.pictures)
+      this.editor.resume(left.sheet)
+      if (movedFrom && path) { this.images.moved(movedFrom, path); this.editor.refresh() }
+    } else this.begin(tab)
+    const { folder } = this.sidebar
+    if (path && !(folder && isInside(path, folder))) this.sidebar.setFolder(tab.folder && isInside(path, tab.folder) ? tab.folder : dirname(path))
+    else void this.sidebar.draw()
+    this.find.reapply()
+    this.syncState.cancel()
+    this.tellState()
+    this.pushMenu()
+    this.toolbox.updateSoon()
+    this.editor.focus()
+    if (news !== undefined) await this.externalChange(news)
+  }
+
+  private async showNow(tab: Tab): Promise<void> {
+    if (tab === this.tab) return
+    await this.leave()
+    await this.enter(tab)
+  }
+
+  /**
+   * Opens a document in a tab of its own, to the right of the one in view. It takes the place of `instead`, otherwise
+   * of an empty text without a name and, with `temp`, of the one that was clicked before; not so with `beside`.
+   */
+  private async add(fresh: Fresh, o: { id?: string; temp?: boolean; over?: boolean; line?: number; beside?: boolean; instead?: Tab } = {}): Promise<Tab> {
+    const tab = this.makeTab(fresh, o.id, o.temp)
+    await this.leave()
+    const { left, file, unsaved } = this.tab
+    const text = left!.sheet.source?.state.doc.length ?? left!.sheet.state.doc.content.size - 2
+    const old = o.beside ? undefined : o.instead ?? (!file.path && !unsaved && text <= 0 ? this.tab : o.over ? this.tabs.find((t) => t.temp) : undefined)
+    if (old) { this.tabs.splice(this.tabs.indexOf(old), 1, tab); this.forget(old, false) } else this.tabs.splice(this.tabs.indexOf(this.tab) + 1, 0, tab)
+    await this.enter(tab)
+    if (o.line !== undefined) this.editor.jumpToLine(o.line)
+    return tab
+  }
+
+  private forget(tab: Tab, remember: boolean): void {
+    window.cinnabar.closeDoc(tab.id, remember)
+    window.cinnabar.removeDraft(tab.id)
+  }
+
+  /** Closes a tab, with the last one the window. Resolves to false when the user cancels. With `drop` nobody is asked. */
+  private async closeNow(tab: Tab, drop = false): Promise<boolean> {
+    if (!drop && this.isUnsaved(tab)) {
+      await this.showNow(tab)
+      if (!await this.settle()) return false
+    }
+    if (this.tabs.length === 1) { this.dropDraft(); window.cinnabar.closeWindow(true); return true }
+    const rest = this.tabs.filter((t) => t !== tab)
+    if (tab === this.tab) {
+      await this.leave(true)
+      this.tabs = rest
+      await this.enter(rest.reduce((a, b) => (b.used > a.used ? b : a)))
+    } else { this.tabs = rest; this.drawTabs() }
+    this.forget(tab, true)
+    return true
+  }
+
+  /** Its file was changed, or deleted, by somebody else. */
+  private async tellNews(tab: Tab, f: DocFile | null): Promise<void> {
+    if (tab === this.tab) { await this.externalChange(f); return }
+    if (f && tab.fresh && !tab.fresh.draft) { tab.fresh.file = f; tab.file = about(f); return }
+    tab.news = f
+    this.drawTabs()
+  }
+
+  private stepTab(by: number): void {
+    // As before there were tabs.
+    if (this.tabs.length < 2) { window.cinnabar.mainCommand('nextWindow'); return }
+    void this.inTurn(() => this.showNow(this.tabs[(this.tabs.indexOf(this.tab) + by + this.tabs.length) % this.tabs.length]))
+  }
+
+  /** Takes a tab to a window of its own. */
+  private async moveOut(tab: Tab): Promise<void> {
+    await this.showNow(tab)
+    if (this.tabs.length < 2) return
+    await this.leave()
+    const { sheet } = tab.left!
+    this.tabs = this.tabs.filter((t) => t !== tab)
+    const unsaved = tab.unsaved ? { content: this.editor.textOf(sheet) } : null
+    await this.enter(this.tabs.reduce((a, b) => (b.used > a.used ? b : a)))
+    window.cinnabar.removeDraft(tab.id)
+    window.cinnabar.moveDoc(tab.id, unsaved)
+  }
+
+  private async tabMenu(id: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === id)
+    if (!tab) return
+    const { path } = tab.file
+    const more = this.tabs.length > 1
+    const pick = await window.cinnabar.popupMenu([
+      { id: 'close', label: tr('关闭', 'Close') }, { id: 'others', label: tr('关闭其他标签页', 'Close Other Tabs'), enabled: more }, { separator: true },
+      ...(tab.temp ? [{ id: 'keep', label: tr('保留此标签页', 'Keep This Tab') }] : []),
+      { id: 'window', label: tr('移到新窗口', 'Move to New Window'), enabled: more }, { separator: true },
+      { id: 'copyPath', label: tr('复制文件路径', 'Copy File Path'), enabled: !!path }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer'), enabled: !!path }, { id: 'sidebar', label: tr('在侧边栏中显示', 'Reveal in Sidebar'), enabled: !!path }
+    ])
+    // Meanwhile it may have been closed.
+    if (!pick || !this.tabs.includes(tab)) return
+    if (pick === 'close') await this.withTab(id, () => this.closeNow(tab))
+    else if (pick === 'others') await this.inTurn(async () => { for (const t of this.tabs.filter((x) => x !== tab)) if (!await this.closeNow(t)) return })
+    else if (pick === 'keep') this.keep(tab)
+    else if (pick === 'window') await this.withTab(id, () => this.moveOut(tab))
+    else if (pick === 'copyPath') window.cinnabar.writeClipboard({ text: path! })
+    else if (pick === 'reveal') window.cinnabar.reveal(path!)
+    else { await this.withTab(id, () => this.showNow(tab)); this.sidebar.reveal(path!) }
+  }
+
+  /** Whether the document in view may go, after asking about unsaved text. Resolves to false when the user cancels. */
   private async settle(): Promise<boolean> {
     // No question about text that is just being saved.
     await this.saving?.catch(() => false)
     if (!this.dirty) return true
     // When saving fails, go on to the question: it offers to leave without saving.
-    if (this.settings.autoSave && this.file.path && !this.gone && await this.save()) return true
+    if (this.settings.autoSave && this.file.path && !this.tab.gone && await this.save()) return true
     const choice = await window.cinnabar.confirmDiscard(this.name)
     if (choice === 'cancel') return false
     if (choice === 'save') return this.save()
-    this.dropDraft()
     return true
   }
 
-  private async openPath(path: string, o: { newWindow?: boolean; line?: number } = {}): Promise<void> {
-    if (path.toLowerCase() === this.file.path?.toLowerCase()) { if (o.line !== undefined) this.editor.jumpToLine(o.line); this.editor.focus(); return }
-    if (o.newWindow) { window.cinnabar.openPath(path, true); return }
-    if (!await this.settle()) return
-    const f = await window.cinnabar.openFile(path)
-    if (f) this.show(f, o.line)
+  /** Files that are being read, by path in lower case, and the last one that was clicked. */
+  private opening = new Map<string, { temp: boolean }>()
+  private clicked = ''
+  private async openPath(path: string, { newWindow, line, temp = false }: { newWindow?: boolean; line?: number; temp?: boolean } = {}): Promise<void> {
+    const key = path.toLowerCase()
+    const open = this.tabs.find((t) => samePath(t.file.path, path))
+    if (open) {
+      if (!temp) this.keep(open)
+      await this.inTurn(async () => {
+        if (this.tabs.includes(open)) await this.showNow(open)
+        if (line !== undefined) this.editor.jumpToLine(line)
+        else this.editor.focus()
+      })
+      return
+    }
+    if (newWindow) { window.cinnabar.openPath(path, true); return }
+    if (temp) this.clicked = key
+    // The second click of a double click.
+    const coming = this.opening.get(key)
+    if (coming) { coming.temp &&= temp; return }
+    const how = { temp }
+    this.opening.set(key, how)
+    try {
+      const id = crypto.randomUUID()
+      const file = await window.cinnabar.openFile(id, path)
+      if (!file) return
+      // A large file can take longer than the one clicked after it.
+      if (how.temp && this.clicked !== key) { window.cinnabar.closeDoc(id, false); return }
+      // A double click ends the same way however fast it is: the file takes the temporary tab, and stays.
+      const tab = await this.inTurn(() => this.add({ file }, { id, temp: how.temp, over: temp, line }))
+      if (tab.temp && !how.temp) this.keep(tab)
+    } finally { this.opening.delete(key) }
   }
 
   /** Saves one at a time: a request made during a save waits, then writes what was typed since. */
   async save(o: SaveOptions = {}): Promise<boolean> {
-    if (o.quiet && this.gone) return false
+    if (o.quiet && this.tab.gone) return false
     while (this.saving) {
       await this.saving.catch(() => false)
       if (!this.dirty && !o.as) return true
@@ -443,16 +687,19 @@ export class App {
     const hadPath = !!before
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
     const r = await window.cinnabar.save({
-      path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
-      saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled'), draftId: this.draftId
+      id: this.tab.id, path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
+      saveAs: !!o.as, force: o.force, suggestedName: title || tr('未命名', 'Untitled')
     })
     if (r.ok) {
-      this.file = { ...r.file }
-      this.gone = false
+      this.file = about(r.file)
+      this.tab.gone = false
       // Typing may have continued while the file was being written.
       if (this.editor.getText() === content) { this.editor.markSaved(content); this.dropDraft() }
       this.syncState()
       if (!hadPath || o.as) {
+        // What it was saved over may be open too.
+        for (const t of this.tabs.filter((x) => x !== this.tab && samePath(x.file.path, r.file.path) && !this.isUnsaved(x))) { this.tabs.splice(this.tabs.indexOf(t), 1); this.forget(t, false) }
+        this.syncState.flush()
         if (!this.sidebar.folder) this.sidebar.setFolder(dirname(r.file.path))
         this.editor.refresh()
         void this.sidebar.refresh()
@@ -466,7 +713,7 @@ export class App {
       if (o.quiet) return false
       const pick = await window.cinnabar.confirm(tr('磁盘上的文件已被其他程序修改。', 'The file was changed by another program.'), this.file.path ?? '', [tr('覆盖', 'Overwrite'), tr('重新加载', 'Reload'), tr('取消', 'Cancel')], 2)
       if (pick === 0) return this.write({ ...o, force: true })
-      if (pick === 1) { const f = await window.cinnabar.openFile(this.file.path!); if (f) this.show(f) }
+      if (pick === 1) { const f = await window.cinnabar.openFile(this.tab.id, this.file.path!); if (f) this.reload(f) }
       return false
     }
     if (r.reason === 'error') toast(tr('保存失败：', 'Could not save: ') + r.message)
@@ -474,13 +721,13 @@ export class App {
   }
 
   private async externalChange(f: DocFile | null): Promise<void> {
-    if (!f) { this.gone = true; toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
+    if (!f) { this.tab.gone = true; toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
     // The news can be about a file this window has left, also by the time the question below is answered.
     const here = () => f.path.toLowerCase() === this.file.path?.toLowerCase()
     if (!here()) return
-    this.gone = false
+    this.tab.gone = false
     if (f.content.replace(/\r\n?/g, '\n') === this.editor.getText()) {
-      this.file = { ...f }
+      this.file = about(f)
       // It had been deleted, or somebody has written what stands here unsaved.
       if (this.dirty) { this.editor.markSaved(); this.dropDraft(); this.syncState() }
       return
@@ -491,8 +738,8 @@ export class App {
       // Having chosen, the next save may overwrite this version without asking again.
       if (pick !== 1) { this.file.mtime = f.mtime; return }
     }
-    this.file = { ...f }
-    this.editor.replaceText(f.content)
+    this.file = about(f)
+    this.editor.replaceText(f.content, true)
     this.images.adopt(false)
     this.editor.markSaved(f.content.replace(/\r\n?/g, '\n'))
     this.dropDraft()
@@ -510,7 +757,7 @@ export class App {
     const paths = files.map((f) => window.cinnabar.pathForFile(f)).filter(Boolean)
     const images = paths.filter((p) => IMAGE_FILE.test(p))
     const others = paths.filter((p) => !IMAGE_FILE.test(p) && !MARKDOWN_FILE.test(p))
-    if (images.length) void this.images.insertPaths(images, pos)
+    if (images.length) void this.hold(this.images.insertPaths(images, pos))
     else if (others.length) this.editor.insertAt(others.map((p) => this.linkTo(p)).join(' '), pos)
     for (const p of paths) if (MARKDOWN_FILE.test(p)) window.cinnabar.openPath(p, false)
     return true
@@ -578,37 +825,61 @@ export class App {
   private html = (...tags: string[]) => this.wrap(`<${tags[0]}>`, `</${tags[0]}>`, tagged(...tags))
 
   private handlers: Record<string, Handler> = {
-    requestClose: async () => { if (await this.settle()) { this.dropDraft(); window.cinnabar.closeWindow(true) } else window.cinnabar.mainCommand('closeCancelled') },
+    requestClose: () => {
+      if (this.closing) return
+      this.closing = true
+      void this.inTurn(async () => {
+        await this.saving?.catch(() => false)
+        for (const tab of [this.tab, ...this.tabs.filter((t) => t !== this.tab)]) {
+          if (!this.isUnsaved(tab)) continue
+          await this.showNow(tab)
+          if (!await this.settle()) { window.cinnabar.mainCommand('closeCancelled'); return }
+        }
+        this.draftSoon.cancel()
+        for (const { id } of this.tabs) window.cinnabar.removeDraft(id)
+        window.cinnabar.closeWindow(true)
+      }).finally(() => { this.closing = false })
+    },
+    new: () => void this.inTurn(() => this.add({ file: null }, { beside: true })),
+    close: () => void this.inTurn(() => this.closeNow(this.tab)),
+    nextTab: () => this.stepTab(1),
+    prevTab: () => this.stepTab(-1),
+    showDoc: (id) => void this.withTab(String(id), (tab) => this.showNow(tab)),
+    saveTabs: () => void this.inTurn(async () => {
+      const { tab } = this
+      for (const t of this.tabs.filter((x) => this.isUnsaved(x))) { await this.showNow(t); await this.save() }
+      await this.showNow(tab)
+    }),
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
     notice: (text) => toast(String(text)),
     updateCard: () => this.update.show(),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
-    pathChanged: (p) => this.setPath(String(p)),
+    pathChanged: (x) => { const { id, path } = x as { id: string; path: string }; const tab = this.tabs.find((t) => t.id === id); if (tab) this.setPath(tab, path) },
     save: () => this.save(),
     saveAs: () => this.save({ as: true }),
     quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
-    reopenEncoding: async (enc) => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.file.path, String(enc)); if (f) this.show(f) } },
+    reopenEncoding: (enc) => void this.inTurn(async () => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.tab.id, this.file.path, String(enc)); if (f) this.reload(f) } }),
     revealFile: () => { if (this.file.path) window.cinnabar.reveal(this.file.path) },
     revealInSidebar: () => { if (this.file.path) this.sidebar.reveal(this.file.path) },
     deleteFile: async () => {
-      const { path } = this.file
+      const { tab, file: { path } } = this
       if (!path || await window.cinnabar.confirm(tr(`确定要删除“${this.name}”吗？`, `Delete "${this.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
       this.autoSaveSoon.cancel()
       const r = await window.cinnabar.fileOp('trash', path)
-      if (r.ok) { this.dropDraft(); window.cinnabar.closeWindow(true) } else if (r.message) toast(r.message)
+      if (r.ok) await this.inTurn(() => this.closeNow(tab, true)); else if (r.message) toast(r.message)
     },
     import: async () => {
       const r = await window.cinnabar.importDoc()
-      if (!r || !await this.settle()) return
-      this.detach()
-      this.load(r.markdown)
-      this.images.awaitSave()
-      this.editor.markUnsaved()
-      this.syncState()
+      if (r) await this.inTurn(async () => {
+        await this.add({ file: null, text: r.markdown })
+        this.images.awaitSave()
+        this.editor.markUnsaved()
+        this.syncState()
+      })
     },
     export: (f) => this.export(f as ExportFormat),
-    print: async () => window.cinnabar.print(await this.exportHtml('pdf')),
+    print: async () => window.cinnabar.print(await this.hold(this.exportHtml('pdf'))),
     lineEnding: (v) => { if (this.file.lineEnding !== v) { this.file.lineEnding = v as LineEnding; this.editor.markUnsaved(); this.syncState(); this.pushMenu() } },
 
     undo: () => { const s = this.editor.source; return s ? cmUndo(s) : this.editor.run(undo) },
@@ -616,13 +887,13 @@ export class App {
     copyMarkdown: () => this.copyAs('markdown'),
     copyPlain: () => this.copyAs('plain'),
     copyHtml: () => this.copyAs('html'),
-    pastePlain: async () => {
+    pastePlain: () => this.hold((async () => {
       const text = await window.cinnabar.readClipboardText()
       const { source, view } = this.editor
       if (source) source.dispatch(source.state.replaceSelection(text))
       else if (isSourceBlock(view.state.selection.$from.parent) && view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')))
       else pasteMarkdown(view, text)
-    },
+    })()),
     // Code blocks select their own text first, then the document.
     selectAll: () => (this.inSource() ? false : this.editor.run(cmd.selectAll)),
     selectLine: this.pm(cmd.selectLine),
@@ -644,7 +915,7 @@ export class App {
     paragraph: this.pm(cmd.toParagraph),
     headingUp: this.pm(cmd.shiftHeading(-1)),
     headingDown: this.pm(cmd.shiftHeading(1)),
-    table: () => this.insertTable(),
+    table: () => this.hold(this.insertTable()),
     tableRowAbove: this.pm(cmd.table.rowAbove),
     tableRowBelow: this.pm(cmd.table.rowBelow),
     tableColBefore: this.pm(cmd.table.colBefore),
@@ -693,19 +964,19 @@ export class App {
     textColor: (v) => this.textStyle('color', v),
     textSize: (v) => this.textStyle('font-size', v),
     align: (v) => !this.editor.source && this.editor.run(setAlign(this.editor, v as Align)),
-    link: () => this.insertLink(),
+    link: () => this.hold(this.insertLink()),
     openLink: () => { const l = this.linkAtCaret(); if (l) this.openLink(l.href!) },
     copyLink: () => { const l = this.linkAtCaret(); if (l) window.cinnabar.writeClipboard({ text: l.href }) },
-    image: () => this.insertImage(),
-    localImage: () => this.images.pick(),
+    image: () => this.hold(this.insertImage()),
+    localImage: () => this.hold(this.images.pick()),
     imageWidth: this.visual((percent) => this.images.resize(Number(percent))),
     imageSyntax: this.visual(() => this.images.toggleSyntax()),
-    imageCopyTo: this.visual(() => this.images.fileOp('copyTo')),
-    imageMoveTo: this.visual(() => this.images.fileOp('moveTo')),
+    imageCopyTo: this.visual(() => this.hold(this.images.fileOp('copyTo'))),
+    imageMoveTo: this.visual(() => this.hold(this.images.fileOp('moveTo'))),
     imageReveal: this.visual(() => this.images.fileOp('reveal')),
-    imageDelete: this.visual(() => this.images.fileOp('delete')),
-    imagesCopyAll: this.visual(() => this.images.copyAll()),
-    imagesUploadAll: this.visual(() => this.images.uploadAll()),
+    imageDelete: this.visual(() => this.hold(this.images.fileOp('delete'))),
+    imagesCopyAll: this.visual(() => this.hold(this.images.copyAll())),
+    imagesUploadAll: this.visual(() => this.hold(this.images.uploadAll())),
     imagesClean: () => this.images.clean(),
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
@@ -868,18 +1139,18 @@ export class App {
     const title = stem(this.name)
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
-    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await buildForPandoc(this.editor, format), meta } : { html: await this.exportHtml(format) }) })
+    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await this.hold(buildForPandoc(this.editor, format)), meta } : { html: await this.hold(this.exportHtml(format)) }) })
     if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) })
     return r.ok ? r.path! : null
   }
 
-  private async showGuide(): Promise<void> {
-    if (!await this.settle()) return
-    this.dropDraft()
-    this.detach()
-    this.load(reference)
-    this.syncState()
-    refreshTocs()
+  private showGuide(): Promise<void> {
+    return this.inTurn(async () => {
+      const open = this.tabs.find((t) => t.guide && !this.isUnsaved(t))
+      if (open) { await this.showNow(open); return }
+      (await this.add({ file: null, text: reference })).guide = true
+      refreshTocs()
+    })
   }
 
   // Context menus ---------------------------------------------------------------------------------
@@ -942,6 +1213,8 @@ export class App {
   }
 }
 
+const nameOf = ({ file: { path } }: Tab): string => (path ? basename(path) : tr('未命名', 'Untitled') + '.md')
+
 /** Formatting is the same whether it is written in signs or as a tag. */
 const tagged = (...tags: string[]) => (x: InlineNode) => x.type === 'html' && tags.includes(x.value!)
 const either = (type: InlineType, ...tags: string[]) => (x: InlineNode) => x.type === type || tagged(...tags)(x)
@@ -952,8 +1225,9 @@ const ROOM_BESIDE_TOOLBOX = 440
 const ROOM_WITH_STRIP = 340
 
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
-const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'find', 'findNext', 'findPrev', 'replace',
-  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextWindow', 'devTools'])
+const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
+  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
+const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])
 

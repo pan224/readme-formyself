@@ -8,7 +8,8 @@ import { debounce, h, icon, toast } from './dom'
 export interface SidebarHost {
   settings(): Settings
   setSettings(p: Partial<Settings>): void
-  open(path: string, opts?: { newWindow?: boolean; line?: number }): void
+  /** With `temp`, by a mere click: the next one takes its place. */
+  open(path: string, opts?: { newWindow?: boolean; line?: number; temp?: boolean }): void
   current(): string | null
   /** Goes to a heading, by its index in the outline. */
   jump(index: number): void
@@ -28,6 +29,8 @@ export class Sidebar {
   folder: string | null = null
   private mode: 'files' | 'outline' | 'search' = 'files'
   private expanded = new Set<string>()
+  /** The same for the folders shown before: the tabs of a window may lie in different ones. */
+  private expandedIn = new Map<string, Set<string>>()
   /** What was read from the disk, kept until something changes there. */
   private levels = new Map<string, { read: Promise<FileEntry[]>; order: string; sorted: FileEntry[] }>()
   /** Files were written since the levels were read: the times in them are of before. */
@@ -99,11 +102,12 @@ export class Sidebar {
 
   setFolder(path: string | null): void {
     if (path === this.folder) return
+    if (this.folder) this.expandedIn.set(this.folder, this.expanded)
+    this.expanded = (path && this.expandedIn.get(path)) || new Set()
     this.folder = path
     this.forget()
     this.rows.clear()
     this.left.clear()
-    this.expanded.clear()
     window.cinnabar.watchFolder(path)
     if (path) this.expandTo(this.host.current())
     void this.draw()
@@ -249,7 +253,8 @@ export class Sidebar {
     const row = h('div', {
       className: `file-node${e.isDir ? ' is-dir' : ''}${open ? ' open' : ''}`,
       style: `padding-left:${10 + depth * 14}px`, title: e.path, draggable: true, data: { path: e.path },
-      onclick: (ev: MouseEvent) => { if (e.isDir) this.toggle(e.path); else this.host.open(e.path, { newWindow: ev.ctrlKey }) },
+      onclick: (ev: MouseEvent) => { if (e.isDir) this.toggle(e.path); else this.host.open(e.path, { newWindow: ev.ctrlKey, temp: true }) },
+      ondblclick: () => { if (!e.isDir) this.host.open(e.path) },
       oncontextmenu: (ev: Event) => { ev.preventDefault(); void this.menu(e) },
       ondragstart: (ev: DragEvent) => { ev.dataTransfer!.setData('application/x-cinnabar-path', e.path); ev.dataTransfer!.setData('text/plain', e.path) }
     }, e.isDir ? h('span', { className: 'file-caret' }, icon('chevron')) : h('span', { className: 'file-caret' }), icon(e.isDir ? 'folder' : 'file'), h('span', { className: 'file-name' }, e.isDir ? e.name : e.name.replace(/\.(md|markdown)$/i, '')))
@@ -270,7 +275,8 @@ export class Sidebar {
     const files = [...await (this.files ??= window.cinnabar.listFiles(root))].sort((a, b) => this.compare(a, b))
     const item = (f: FileSummary) => this.row(f.path, `list ${f.mtime} ${f.excerpt}`, () => h('div', {
       className: 'article', title: f.path,
-      onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey }),
+      onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey, temp: true }),
+      ondblclick: () => this.host.open(f.path),
       oncontextmenu: (e: Event) => { e.preventDefault(); void this.menu({ ...f, isDir: false }) }
     }, h('div', { className: 'article-top' }, h('span', { className: 'article-dir' }, f.dir.slice(root.length + 1) || basename(root)), h('span', { className: 'article-time' }, new Date(f.mtime).toLocaleDateString())),
     h('div', { className: 'article-title' }, f.name.replace(/\.(md|markdown)$/i, '')), h('div', { className: 'article-text' }, f.excerpt)))
@@ -325,7 +331,7 @@ export class Sidebar {
       ...(more ? [h('div', { className: 'search-summary' }, tr(`这里不是全部：搜索了 ${searched} 个文件后就停了。`, `This is not all: the search stopped after ${searched} files.`))] : []),
       ...[...groups].map(([path, list]) => h('details', { open: true },
         h('summary', { title: path }, basename(path), h('span', { className: 'search-num' }, String(list.length))),
-        ...list.map((x) => h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(path, { line: x.line, newWindow: e.ctrlKey }) },
+        ...list.map((x) => h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(path) },
           x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end))))))
   }
 

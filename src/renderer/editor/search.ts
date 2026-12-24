@@ -78,6 +78,8 @@ export const search = (): Plugin<Search> => new Plugin<Search>({
 
 export const setQuery = (tr: Transaction, query: SearchQuery): Transaction => tr.setMeta(key, query)
 
+export const searching = (state: EditorState): boolean => !!key.getState(state)?.query.valid
+
 /** All matches from the start of the document to its end. */
 export function allMatches(state: EditorState): SearchResult[] {
   const now = key.getState(state)

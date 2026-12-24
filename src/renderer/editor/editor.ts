@@ -10,11 +10,11 @@ import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { closeHistory, history } from 'prosemirror-history'
 import { Fragment, type Node as PMNode } from 'prosemirror-model'
-import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin } from 'prosemirror-state'
+import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
 import type { Settings } from '../../shared/types'
-import { AddressHistory } from './address-history'
+import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { imageRefs, type ImageRef } from './image-refs'
@@ -63,12 +63,29 @@ function blockOf(place: Place, doc: PMNode): number {
   return block
 }
 
+/** A document as it was left, to go on with where one was: its text, what can be undone, the selection, the part in view and source mode. */
+export interface Sheet {
+  state: EditorState
+  origin: Origin
+  savedDoc: PMNode
+  savedText: string
+  top: { block: number; above: number } | null
+  /** In source mode: the offset of the line at the upper edge, and how much of it is above the edge, in pixels. */
+  source: { state: CMState; from: number; above: number } | null
+  renames: Renames
+  /** What it was drawn and read with, see `Editor.look`. */
+  look: number
+  reading: number
+}
+
 /** Long documents that stay as they are drawn after another file is opened, so that going back to them is quick. */
 const KEPT = 3
 
 export interface EditorHost {
   settings(): Settings
   docPath(): string | null
+  /** Tells apart the documents that are open. */
+  docKey(): string
   dark(): boolean
   /** Document or selection changed. `doc` is false for selection-only changes. */
   onChange(doc: boolean): void
@@ -95,9 +112,12 @@ export class Editor implements LiveContext {
   private sourceDoc: PMNode | null = null
   private sourceTimer = 0
   private offscreen: Offscreen
-  /** The views of long documents that were left, by path; the one left last is at the end. */
+  /** The views of long documents that were left, by `docKey`; the one left last is at the end. */
   private kept = new Map<string, EditorView>()
-  private shownPath: string | null = null
+  private shownKey = ''
+  /** Count up when settings or the theme change how documents are drawn, and how their Markdown is read. */
+  private look = 0
+  private reading = 0
   /** The document being loaded, which the view does not show yet. */
   private coming: PMNode | null = null
 
@@ -272,11 +292,13 @@ export class Editor implements LiveContext {
     const head = find(cm.state.selection.main.head)
     return placeAt(doc, head ? head.pos + posInBlock(head.node, head.src, head.inside) : 0, top?.i ?? 0, top ? top.inside / (top.src.length || 1) : 0)
   }
-  set place(p: Place) {
-    const { state } = this.view
-    const block = blockOf(p, state.doc)
-    const moved = p.from === undefined || block >= state.doc.childCount ? 0 : state.doc.resolve(0).posAtIndex(block, 0) - p.from
-    this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.max(0, Math.min(p.caret + moved, state.doc.content.size))))))
+  set place(p: Place) { this.goTo(p, this.view.state.tr) }
+  /** Goes to a place, as part of a change of the document if there is one. */
+  private goTo(p: Place, tr: Transaction): void {
+    const { doc } = tr
+    const block = blockOf(p, doc)
+    const moved = p.from === undefined || block >= doc.childCount ? 0 : doc.resolve(0).posAtIndex(block, 0) - p.from
+    this.view.dispatch(tr.setSelection(Selection.near(doc.resolve(Math.max(0, Math.min(p.caret + moved, doc.content.size))))))
     this.offscreen.drawAround(block)
     if (block || p.above) this.bringToTop({ block, above: p.above })
   }
@@ -349,15 +371,65 @@ export class Editor implements LiveContext {
     this.host.onChange(true)
   }
 
+  /** Takes the document away. What comes next has to be `load` or `resume`; until then it is still on the page. */
+  leave(): Sheet {
+    const { source: cm, view, origin, savedDoc, savedText, look, reading } = this
+    // What is typed when it is back is an undo step of its own.
+    const state = view.state.apply(closeHistory(view.state.tr))
+    const sheet: Sheet = { state, origin, savedDoc, savedText, look, reading, renames: this.addresses.take(), top: cm ? null : this.atTop(), source: null }
+    if (cm) {
+      const edge = this.sourceHost.getBoundingClientRect().top - cm.documentTop
+      const line = cm.lineBlockAtHeight(Math.max(0, edge))
+      sheet.source = { state: cm.state, from: line.from, above: edge - line.top }
+      this.closeSource(cm)
+    }
+    return sheet
+  }
+
+  /** The Markdown of a document that was left. */
+  textOf({ state, origin, source }: Sheet): string {
+    return source ? source.state.doc.toString() : serializeMarkdown(state.doc, origin, this.serializeOptions()).text
+  }
+
+  /** Shows a document again as it was when it was left. */
+  resume(sheet: Sheet): void {
+    const { state, source, top } = sheet
+    const { doc } = state
+    this.origin = sheet.origin
+    this.savedDoc = sheet.savedDoc
+    this.savedText = sheet.savedText
+    this.addresses.put(sheet.renames)
+    this.coming = doc
+    buildLong(isLong(doc), () => {
+      this.pickView(state)
+      this.offscreen.show(doc)
+      this.view.updateState(state)
+    })
+    this.offscreen.built()
+    this.coming = null
+    if (sheet.look !== this.look) refreshLive(this.view)
+    this.updateHeadings()
+    if (source) {
+      this.openSource(source.state)
+      this.source!.dispatch({ effects: [CM.scrollIntoView(source.from, { y: 'start', yMargin: -source.above }), this.sourceOptions.reconfigure(this.sourceExtensions())] })
+      this.readSource()
+      return
+    }
+    this.content.scrollTop = 0
+    if (top) { this.offscreen.drawAround(top.block); this.bringToTop(top) }
+    if (sheet.reading !== this.reading) this.reread()
+    this.host.onChange(false)
+  }
+
   /** Puts the view in place that needs the least redrawing for `state`: updating it draws only what differs. */
   private pickView(state: EditorState): void {
-    const path = this.host.docPath()?.toLowerCase() ?? null
-    const left = this.shownPath
-    if (path === left) return
-    this.shownPath = path
-    const next = path === null ? undefined : this.kept.get(path)
-    if (path !== null) this.kept.delete(path)
-    const keep = left !== null && this.offscreen.isLong
+    const key = this.host.docKey()
+    const left = this.shownKey
+    if (key === left) return
+    this.shownKey = key
+    const next = this.kept.get(key)
+    this.kept.delete(key)
+    const keep = left !== '' && this.offscreen.isLong
     if (!next && !keep) return
     const old = this.view
     this.view = next ?? this.makeView(document.createElement('div'), state)
@@ -371,12 +443,12 @@ export class Editor implements LiveContext {
     if (!keep) { old.destroy(); return }
     // Lets its tools notice that it is out of the window.
     old.updateState(old.state)
-    this.kept.set(left!, old)
+    this.kept.set(left, old)
     for (const [oldest, view] of this.kept) { if (this.kept.size <= KEPT) break; this.kept.delete(oldest); view.destroy() }
   }
 
-  /** Applies new text as one undoable edit, touching only the blocks that differ. */
-  replaceText(text: string): void {
+  /** Applies new text as one undoable edit, touching only the blocks that differ. With `stay` the reader stays where they are, although all between the first and the last change is new on the page. */
+  replaceText(text: string, stay = false): void {
     if (this.source) {
       this.source.dispatch({ changes: { from: 0, to: this.source.state.doc.length, insert: text } })
       return
@@ -390,7 +462,9 @@ export class Editor implements LiveContext {
     if (a < old.childCount || a < doc.childCount) {
       const offset = (d: PMNode, i: number) => { let p = 0; for (let k = 0; k < i; k++) p += d.child(k).nodeSize; return p }
       const tr = this.view.state.tr.replaceWith(offset(old, a), offset(old, old.childCount - b), doc.children.slice(a, doc.childCount - b))
-      this.view.dispatch(tr)
+      const place = stay ? this.place : null
+      if (place) this.goTo(place, tr)
+      else this.view.dispatch(tr)
     }
     // Same content, but the kept nodes are the old objects: line the origin up with them by index.
     const now = this.view.state.doc
@@ -400,6 +474,10 @@ export class Editor implements LiveContext {
 
   /** Rebuilds the document after a setting changed how Markdown is read. */
   reparse(): void {
+    this.reading++
+    this.reread()
+  }
+  private reread(): void {
     if (this.source) return
     const clean = !this.dirty
     this.replaceText(this.getText())
@@ -554,7 +632,8 @@ export class Editor implements LiveContext {
 
   /** Re-reads settings, theme and paths everywhere they affect rendering. */
   refresh(): void {
-    this.shownPath = this.host.docPath()?.toLowerCase() ?? null
+    this.shownKey = this.host.docKey()
+    this.look++
     // They were drawn with the settings of before.
     for (const view of this.kept.values()) view.destroy()
     this.kept.clear()
@@ -610,25 +689,35 @@ export class Editor implements LiveContext {
     if ($f.depth && block) at += offsetInBlock(block.node, block.src, $f.pos - $f.before(1))
     // Carry an unsaved state across: in source mode "dirty" is a text comparison.
     if (!this.dirty) this.savedText = text
+    this.openSource(CMState.create({
+      doc: text,
+      selection: { anchor: Math.min(at, text.length) },
+      extensions: [
+        cmKeymap.of([indentWithTab, ...historyKeymap, ...defaultKeymap.filter((k) => !/^(Mod|Alt)-/.test(k.key ?? '') || /Arrow|Home|End|Backspace|Delete|Mod-a/.test(k.key!))]),
+        cmHistory(), CM.lineWrapping, cmSearch({ top: true }),
+        cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
+        syntaxHighlighting(cmHighlighter),
+        this.sourceOptions.of(this.sourceExtensions()),
+        CM.updateListener.of((u) => { if (u.docChanged) { clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
+      ]
+    }))
+    this.source!.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
+    this.headings = this.withOffsets(this.headings, origin)
+  }
+
+  private openSource(state: CMState): void {
     this.content.hidden = true
     this.sourceHost.hidden = false
-    this.source = new CM({
-      parent: this.sourceHost,
-      state: CMState.create({
-        doc: text,
-        selection: { anchor: Math.min(at, text.length) },
-        extensions: [
-          cmKeymap.of([indentWithTab, ...historyKeymap, ...defaultKeymap.filter((k) => !/^(Mod|Alt)-/.test(k.key ?? '') || /Arrow|Home|End|Backspace|Delete|Mod-a/.test(k.key!))]),
-          cmHistory(), CM.lineWrapping, cmSearch({ top: true }),
-          cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
-          syntaxHighlighting(cmHighlighter),
-          this.sourceOptions.of(this.sourceExtensions()),
-          CM.updateListener.of((u) => { if (u.docChanged) { clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
-        ]
-      })
-    })
-    this.source.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
-    this.headings = this.withOffsets(this.headings, origin)
+    this.source = new CM({ parent: this.sourceHost, state })
+  }
+  private closeSource(cm: CM): void {
+    this.source = null
+    this.sourceDoc = null
+    clearTimeout(this.sourceTimer)
+    this.sourceTimer = 0
+    cm.destroy()
+    this.sourceHost.hidden = true
+    this.content.hidden = false
   }
 
   private leaveSource(): void {
@@ -637,12 +726,7 @@ export class Editor implements LiveContext {
     const text = cm.state.doc.toString()
     const head = cm.state.selection.main.head
     const wasDirty = text !== this.savedText
-    this.source = null
-    this.sourceDoc = null
-    clearTimeout(this.sourceTimer)
-    cm.destroy()
-    this.sourceHost.hidden = true
-    this.content.hidden = false
+    this.closeSource(cm)
     this.replaceText(text)
     this.updateHeadings()
     if (!wasDirty) this.savedDoc = this.view.state.doc

@@ -32,11 +32,16 @@ await suite('files', {
     await wait(t, () => window.__app.editor.getText() === 'changed outside\n')
     assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
   },
-  'opens other files from the tree, asking about unsaved work': async (t) => {
+  'opens other files from the tree, and unsaved work stays in its tab': async (t) => {
     await t.type('dirty ')
-    await t.answer(1)
     await t.page.locator('.file-node', { hasText: /^b$/ }).click()
     await wait(t, () => window.__app.editor.getText() === 'bee')
+    assert.equal(readFileSync(join(t.work, 'a.md'), 'utf8'), 'changed outside\n')
+    assert.equal(await t.page.locator('.tab.unsaved').textContent(), 'a')
+    // Closed without saving.
+    await t.answer(1)
+    await t.page.locator('.tab.unsaved').click({ button: 'middle' })
+    await wait(t, () => document.getElementById('tabs').hidden && window.__app.name === 'b.md')
     assert.equal(readFileSync(join(t.work, 'a.md'), 'utf8'), 'changed outside\n')
   },
   'detects and keeps GBK': async (t) => {
@@ -91,7 +96,7 @@ await suite('files', {
     await t.press('Control+Shift+s')
     await wait(t, () => window.__app.name === 'saved.md')
     assert.match(readFileSync(join(t.work, 'saved.md'), 'utf8'), /^# New doc/)
-    const [win] = await Promise.all([t.app.waitForEvent('window'), t.press('Control+n')])
+    const [win] = await Promise.all([t.app.waitForEvent('window'), t.press('Control+Shift+n')])
     await win.waitForFunction(() => window.__app)
     assert.equal(await win.evaluate(() => window.__app.editor.getText()), '')
     await win.evaluate(() => window.__app.run('close'))

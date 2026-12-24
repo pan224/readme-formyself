@@ -9,14 +9,15 @@ await suite('windows', {
   open: 'a.md', files: { 'a.md': 'alpha\n\nbeta\n\ngamma\n', 'b.md': 'bee', 'pic one.png': png },
   settings: { imageInsertAction: 'none' }
 }, {
-  'a second launch opens in the running app': async (t) => {
-    const opened = t.app.waitForEvent('window', { timeout: 10000 })
+  'a second launch opens in the running app, in a tab': async (t) => {
     const second = spawn(...(process.env.CINNABAR_EXE ? [process.env.CINNABAR_EXE, [join(t.work, 'b.md')]] : [join(root, 'node_modules/electron/dist/electron.exe'), [root, join(t.work, 'b.md')]]), { env: { ...process.env, CINNABAR_USER_DATA: t.profile, CINNABAR_E2E: '1' }, stdio: 'ignore' })
-    const win = await opened
-    await win.waitForFunction(() => window.__app?.name === 'b.md')
+    await t.page.waitForFunction(() => window.__app.name === 'b.md')
     if (second.exitCode === null) await new Promise((r) => { second.once('exit', r); setTimeout(() => { second.kill(); r() }, 5000) })
+    assert.equal(await t.text(), 'bee')
+    assert.deepEqual(await t.page.locator('.tab').allTextContents(), ['a', 'b'])
+    await t.cmd('close')
+    await t.page.waitForFunction(() => window.__app.name === 'a.md')
     assert.equal(await t.text(), 'alpha\n\nbeta\n\ngamma\n')
-    await win.evaluate(() => window.__app.run('close'))
   },
   'local images resolve, with spaces and relative paths': async (t) => {
     await t.load('![x](<pic one.png>) ![y](pic%20one.png) <img src="pic one.png" width="40">')

@@ -28,17 +28,20 @@ export function themeLink(id: string, media = 'all'): { link: HTMLLinkElement; l
   return { link, loaded }
 }
 
-/** Runs `fn` when no call has come for `ms`, and at the latest `most` after the first one. */
-export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number, most = Infinity): ((...a: A) => void) & { cancel(): void } {
+/** Runs `fn` when no call has come for `ms`, and at the latest `most` after the first one. `flush` runs it now if it is still to come. */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number, most = Infinity): ((...a: A) => void) & { cancel(): void; flush(): void } {
   let t = 0
   let first = 0
+  let waiting: (() => void) | null = null
   const run = (...a: A) => {
     clearTimeout(t)
     const now = performance.now()
     first ||= now
-    t = window.setTimeout(() => { first = 0; fn(...a) }, Math.min(ms, Math.max(0, first + most - now)))
+    waiting = () => { first = 0; waiting = null; fn(...a) }
+    t = window.setTimeout(waiting, Math.min(ms, Math.max(0, first + most - now)))
   }
-  run.cancel = () => { clearTimeout(t); first = 0 }
+  run.cancel = () => { clearTimeout(t); first = 0; waiting = null }
+  run.flush = () => { clearTimeout(t); waiting?.() }
   return run
 }
 

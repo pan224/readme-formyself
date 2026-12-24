@@ -3,31 +3,39 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import type { DocFile, Draft, InitialState, MenuState } from '../shared/types'
+import type { DocFile, Draft, InitialState, MenuState, OpenDoc } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { readDoc, reason, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
-export interface Win {
-  win: BrowserWindow
+/** What the main process knows of an open document. */
+export interface Doc {
+  id: string
   path: string | null
   mtime: number
   dirty: boolean
+  /** It is being saved: what the file looks like meanwhile is nobody else's doing. */
+  writing: boolean
+  watcher: FSWatcher | null
+}
+
+export interface Win {
+  win: BrowserWindow
+  /** The documents in its tabs, by id, and the one in view. */
+  docs: Map<string, Doc>
+  shown: string
   forceClose: boolean
   ready: boolean
   /** What came for its page before that was listening. */
   waiting: [channel: string, ...args: unknown[]][]
   hung: boolean
-  /** Its document is being saved: what the file looks like meanwhile is nobody else's doing. */
-  writing: boolean
   menu: MenuState | null
   ownTitleBar: boolean
   /** The menu its page is showing; clicks refer to this one even if it has been rebuilt since. */
   shownMenu: Menu | null
-  init: { file: DocFile | null; folder: string | null; draft: Draft | null; asked: boolean }
-  fileWatcher: FSWatcher | null
+  init: { docs: OpenDoc[]; folder: string | null; asked: boolean }
   folderWatcher: FSWatcher | null
   /** Folder its side bar shows. */
   folder: string | null
@@ -39,7 +47,9 @@ export interface Win {
 const wins = new Map<number, Win>()
 export const allWins = () => [...wins.values()]
 export const winOf = (contentsId: number) => wins.get(contentsId)
-export const focused = () => allWins().find((w) => w.win.isFocused()) ?? allWins().at(-1)
+/** The window that had the focus last. */
+let last: Win | undefined
+export const focused = () => allWins().find((w) => w.win.isFocused()) ?? allWins().find((w) => w === last) ?? allWins().at(-1)
 /** Sends to the page of a window. While that is still loading it does not listen, so it gets it afterwards. */
 export function tell(w: Win | undefined, channel: string, ...args: unknown[]): void {
   if (!w || w.win.isDestroyed()) return
@@ -50,17 +60,31 @@ let onFocusChange: () => void = () => {}
 export const setFocusHook = (fn: () => void) => { onFocusChange = fn }
 
 const samePath = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
-export const windowFor = (path: string) => allWins().find((w) => samePath(w.path, path))
+const allDocs = () => allWins().flatMap((w) => [...w.docs.values()].map((doc) => ({ w, doc })))
+export const whereOpen = (path: string) => allDocs().find(({ doc }) => samePath(doc.path, path))
+/** The document in view. */
+export const shownDoc = (w: Win | undefined): Doc | undefined => w?.docs.get(w.shown)
+/** The page names its documents itself, so an unknown name is a new one. */
+export function docOf(w: Win, id: string): Doc {
+  let doc = w.docs.get(id)
+  if (!doc) w.docs.set(id, doc = { id, path: null, mtime: 0, dirty: false, writing: false, watcher: null })
+  return doc
+}
 
 /** False for paths on another computer that neither an open document nor the user has led to. Merely looking there sends it the user's Windows credentials. */
 export function reachable(path: string): boolean {
   const server = serverOf(path)
-  return !server || state.trustedServers.includes(server) || allWins().some((w) => serverOf(w.path) === server)
+  return !server || state.trustedServers.includes(server) || allDocs().some(({ doc }) => serverOf(doc.path) === server)
 }
 
 export function reveal(w: Win): void {
   if (w.win.isMinimized()) w.win.restore()
   w.win.focus()
+}
+/** Brings a document that is open to the front. */
+export function revealDoc({ w, doc }: { w: Win; doc: Doc }): void {
+  tell(w, 'cmd', 'showDoc', doc.id)
+  reveal(w)
 }
 
 export const preloadPath = () => join(import.meta.dirname, '../preload/index.cjs')
@@ -81,9 +105,9 @@ export function lockDown(win: BrowserWindow): void {
 
 function nextBounds() {
   const { width, height, x, y } = state.bounds
-  const last = allWins().at(-1)
-  if (last) {
-    const b = last.win.getNormalBounds()
+  const before = allWins().at(-1)
+  if (before) {
+    const b = before.win.getNormalBounds()
     return { width: b.width, height: b.height, x: b.x + 28, y: b.y + 28 }
   }
   if (x === undefined || y === undefined) return { width, height }
@@ -98,17 +122,18 @@ export function unifiedFrame() {
   return { backgroundColor: color, titleBarStyle: 'hidden' as const, titleBarOverlay: { color, symbolColor, height: TITLE_BAR_HEIGHT } }
 }
 
-export function createWindow(init: Partial<Win['init']> = {}): Win {
+export function createWindow(init: Partial<Win['init']> & { shown?: string } = {}): Win {
   const ownTitleBar = settings.windowStyle !== 'classic'
   const win = new BrowserWindow({
     ...nextBounds(), minWidth: 480, minHeight: 300, show: false, title: 'Cinnabar',
     ...(ownTitleBar ? unifiedFrame() : { backgroundColor: themeColors(activeTheme()).color }),
     webPreferences: { preload: preloadPath(), sandbox: true, contextIsolation: true, spellcheck: true }
   })
-  const file = init.file ?? null
+  const docs = init.docs?.length ? init.docs : [{ id: randomUUID(), file: null }]
   const w: Win = {
-    win, path: file?.path ?? init.draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: false, forceClose: false, ready: false, waiting: [], hung: false, writing: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { file, folder: init.folder ?? null, draft: init.draft ?? null, asked: init.asked ?? false }, fileWatcher: null, folderWatcher: null, folder: null, search: null, context: null
+    win, docs: new Map(docs.map(({ id, file, draft }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: !!draft, writing: false, watcher: null }])),
+    shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
+    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
@@ -119,7 +144,7 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(settings.zoom))
   // Tests must not steal focus from whoever is using the computer.
   win.once('ready-to-show', () => (process.env.CINNABAR_E2E ? win.showInactive() : win.show()))
-  win.on('focus', () => onFocusChange())
+  win.on('focus', () => { last = w; onFocusChange() })
   win.on('enter-full-screen', () => win.webContents.send('fullscreen', true))
   win.on('leave-full-screen', () => win.webContents.send('fullscreen', false))
   win.on('close', (e) => {
@@ -129,13 +154,13 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
       win.webContents.send('cmd', 'requestClose')
       return
     }
-    saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } })
-    if (w.path) rememberClosed(w.path)
-    // Reading places: the browser writes them out only now and then.
+    // Reading places: the browser writes them out only now and then. This comes first: the window can be gone once something was written to the disk.
     win.webContents.session.flushStorageData()
+    saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } })
+    for (const { path } of w.docs.values()) if (path) rememberClosed(path)
   })
   win.on('closed', () => {
-    w.fileWatcher?.close()
+    for (const doc of w.docs.values()) doc.watcher?.close()
     w.folderWatcher?.close()
     w.search?.abort()
     wins.delete(id)
@@ -144,70 +169,71 @@ export function createWindow(init: Partial<Win['init']> = {}): Win {
   win.webContents.on('render-process-gone', () => { w.forceClose = true })
   win.on('unresponsive', () => { w.hung = true })
   win.on('responsive', () => { w.hung = false })
-  if (w.path) watchFile(w)
+  for (const doc of w.docs.values()) if (doc.path) watchFile(w, doc)
   loadPage(win, 'index.html')
   return w
 }
 
 export function initialState(w: Win): Omit<InitialState, 'update'> {
-  const { file, folder, draft, asked } = w.init
+  const { docs, folder, asked } = w.init
+  const { path } = shownDoc(w)!
   w.ready = true
   // After the answer this is part of, with which the page begins to listen.
   setImmediate(() => { for (const m of w.waiting.splice(0)) tell(w, ...m) })
   return {
     settings, locale: locale(), theme: activeTheme(), ownTitleBar: w.ownTitleBar, keys: shortcuts(),
-    file, draft, folder: folder ?? (w.path ? dirname(w.path) : null),
+    docs, shown: Math.max(0, docs.findIndex((d) => d.id === w.shown)), folder: folder ?? (path ? dirname(path) : null),
     // Who keeps the side bar closed gets to see it only for a folder they have just asked for.
-    showFolder: !!folder && !file && !draft && (asked || settings.sidebarVisible)
+    showFolder: !!folder && docs.every((d) => !d.file && !d.draft) && (asked || settings.sidebarVisible)
   }
 }
 
-/** Records which file a window shows and starts watching it. */
-export function attach(w: Win, file: DocFile): void {
-  const changed = !samePath(w.path, file.path)
-  w.path = file.path
-  w.mtime = file.mtime
-  if (changed || !w.fileWatcher) watchFile(w)
+/** Records which file a document is in and starts watching it. */
+export function attach(w: Win, doc: Doc, file: Pick<DocFile, 'path' | 'mtime'>): void {
+  const changed = !samePath(doc.path, file.path)
+  doc.path = file.path
+  doc.mtime = file.mtime
+  if (changed || !doc.watcher) watchFile(w, doc)
   rememberFile(file.path)
 }
 
-/** The window goes on with a new, unnamed document. */
-export function detach(w: Win): void {
-  w.path = null
-  w.mtime = 0
-  w.fileWatcher?.close()
-  w.fileWatcher = null
+export function closeDoc(w: Win, id: string, remember: boolean): void {
+  const doc = w.docs.get(id)
+  if (!doc) return
+  doc.watcher?.close()
+  w.docs.delete(id)
+  if (remember && doc.path) rememberClosed(doc.path)
 }
 
-function watchFile(w: Win): void {
-  w.fileWatcher?.close()
-  w.fileWatcher = null
-  const path = w.path!
+function watchFile(w: Win, doc: Doc): void {
+  doc.watcher?.close()
+  doc.watcher = null
+  const path = doc.path!
   let timer: NodeJS.Timeout | undefined
   try {
     // Watch the folder: editors that save by rename would detach a watch on the file itself.
-    w.fileWatcher = watch(dirname(path), (_e, name) => {
+    const watcher = doc.watcher = watch(dirname(path), (_e, name) => {
       if (name && name.toLowerCase() !== basename(path).toLowerCase()) return
       clearTimeout(timer)
       timer = setTimeout(async () => {
-        if (w.path !== path || w.writing || w.win.isDestroyed()) return
+        if (doc.path !== path || doc.writing || w.docs.get(doc.id) !== doc || w.win.isDestroyed()) return
         const mtime = existsSync(path) ? statSync(path).mtimeMs : 0
-        if (mtime === w.mtime) return
-        w.mtime = mtime
+        if (mtime === doc.mtime) return
+        doc.mtime = mtime
         const file = mtime ? await readDoc(path).catch(() => null) : null
-        tell(w, 'file-changed', file)
+        tell(w, 'file-changed', doc.id, file)
       }, 250)
     })
-    w.fileWatcher.on('error', () => w.fileWatcher?.close())
+    watcher.on('error', () => watcher.close())
   } catch { /* network drives may not support watching */ }
 }
 
 const within = (path: string | null, root: string) => !!path && (samePath(path, root) || path.toLowerCase().startsWith(root.toLowerCase() + '\\'))
 /** Lets go of a file or everything in a folder: Windows refuses to move or delete a folder that is being watched. */
-export function release(path: string): { files: Win[]; folders: Win[] } {
-  const files = allWins().filter((w) => within(w.path, path))
+export function release(path: string): { files: { w: Win; doc: Doc }[]; folders: Win[] } {
+  const files = allDocs().filter(({ doc }) => within(doc.path, path))
   const folders = allWins().filter((w) => within(w.folder, path))
-  for (const w of files) { w.fileWatcher?.close(); w.fileWatcher = null }
+  for (const { doc } of files) { doc.watcher?.close(); doc.watcher = null }
   for (const w of folders) { w.folderWatcher?.close(); w.folderWatcher = null }
   return { files, folders }
 }
@@ -236,7 +262,7 @@ export function watchFolder(w: Win, path: string | null): void {
 }
 
 let opening: Promise<void> = Promise.resolve()
-/** Opens a file or folder: focuses it if already open, reuses an untouched window, else makes a new one. One at a time, or a file named twice would get two windows. */
+/** Opens a file or folder: brings it to the front if it is open, else puts a file into a tab of `from` or the window used last. One at a time, or a file named twice would be opened twice. */
 export const openPath = (path: string, opts: { from?: Win; newWindow?: boolean } = {}): Promise<void> => (opening = opening.then(() => openNow(path, opts)))
 
 async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }): Promise<void> {
@@ -248,26 +274,39 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
       else createWindow({ folder: path, asked: true })
       return
     }
-    const open = windowFor(path)
-    if (open) { reveal(open); return }
-    const file = await readDoc(path)
-    const { from } = opts
-    if (from && !opts.newWindow && !from.path && !from.dirty) {
-      attach(from, file)
-      tell(from, 'load-file', file)
-      reveal(from)
+    const open = whereOpen(path)
+    if (open) { revealDoc(open); return }
+    const doc: OpenDoc = { id: randomUUID(), file: await readDoc(path) }
+    const into = opts.newWindow ? undefined : opts.from ?? focused()
+    // The window may have closed while the file was read, and the page may have opened it itself.
+    const meanwhile = whereOpen(path)
+    if (meanwhile) { revealDoc(meanwhile); return }
+    if (into && !into.win.isDestroyed()) {
+      attach(into, docOf(into, doc.id), doc.file!)
+      tell(into, 'load-file', doc)
+      reveal(into)
     } else {
       rememberFile(path)
-      createWindow({ file })
+      createWindow({ docs: [doc] })
     }
   } catch (e) {
     dialog.showErrorBox(tr('无法打开文件', 'Cannot open file'), `${path}\n\n${reason(e)}`)
   }
 }
 
+/** Takes a document out of a window into one of its own. Unsaved text goes the way it also takes after a crash. */
+export async function moveDoc(w: Win, id: string, unsaved: { content: string } | null): Promise<void> {
+  const path = w.docs.get(id)?.path ?? null
+  closeDoc(w, id, false)
+  const doc: OpenDoc = { id: randomUUID(), file: path ? await readDoc(path).catch(() => null) : null, moved: true }
+  if (unsaved) await saveDraft(doc.draft = { id: doc.id, path, content: unsaved.content, time: Date.now() })
+  createWindow({ docs: [doc] })
+}
+
 export async function openDialog(from?: Win): Promise<void> {
+  const path = shownDoc(from)?.path
   const r = await dialog.showOpenDialog({
-    defaultPath: from?.path ? dirname(from.path) : undefined,
+    defaultPath: path ? dirname(path) : undefined,
     properties: ['openFile', 'multiSelections'],
     filters: [
       { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mdx', 'rmd', 'qmd', 'txt'] },
