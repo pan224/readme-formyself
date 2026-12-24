@@ -151,6 +151,10 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .search-num { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--item-hover-bg-color); font-size: 11px; font-weight: 400; }
 .search-hit { padding: 3px 6px 3px 16px; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 3px; }
 .search-hit:hover { background: var(--item-hover-bg-color); }
+.sidebar-links { flex: none; max-height: 42%; overflow: auto; padding: 4px 8px 10px; border-top: 1px solid rgba(128, 128, 128, .22); }
+.sidebar-links summary { padding: 5px 4px; font-size: 12px; cursor: pointer; }
+.link-from { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; color: var(--control-text-hover-color); cursor: pointer; }
+.link-from:hover { background: var(--item-hover-bg-color); }
 .search-hit mark { background: var(--mark-bg-color); color: inherit; }
 
 /* Toolbox */
@@ -270,7 +274,9 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .qo-path { font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qo-empty { padding: 14px; text-align: center; opacity: .6; }
 .md-suggest { position: fixed; z-index: 50; min-width: 190px; max-height: 260px; padding: 4px; overflow: auto; }
-.md-suggest > div { padding: 3px 10px; border-radius: 4px; cursor: pointer; }
+.md-suggest > div { display: flex; align-items: baseline; max-width: 420px; padding: 3px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.md-suggest > div > span:not(.md-suggest-emoji) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.md-suggest small { flex: 0 1.5 auto; min-width: 0; margin-left: auto; padding-left: 18px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; opacity: .65; }
 .md-suggest > .active { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
 .md-suggest-emoji { display: inline-block; width: 26px; }
 #update-card { position: fixed; right: 10px; bottom: 34px; z-index: 39; width: min(340px, calc(100vw - 20px)); padding: 12px 14px 14px; box-sizing: border-box; }

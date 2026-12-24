@@ -54,6 +54,10 @@ export class Sidebar {
   /** Path of the open file as of this drawing, and the same in lower case. */
   private open = ['', '']
   private searchId = 0
+  /** Below the outline: the documents that link to this one. */
+  private links = h('details', { className: 'sidebar-links', hidden: true })
+  private linksId = 0
+  private linksOf: string | null = null
   private stale = false
   private tabs: Record<'files' | 'outline', HTMLElement>
   private foot: HTMLElement
@@ -72,10 +76,12 @@ export class Sidebar {
     root.append(
       h('div', { className: 'sidebar-tabs' }, this.tabs.files, this.tabs.outline,
         h('button', { className: 'sidebar-search-btn', title: tr('在文件夹中搜索 (Ctrl+Shift+F)', 'Search in folder (Ctrl+Shift+F)'), onclick: () => this.show(this.mode === 'search' ? 'files' : 'search') }, icon('search'))),
-      this.body, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
+      this.body, this.links, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
     this.body.addEventListener('contextmenu', (e) => { if (e.target === this.body && this.mode === 'files') void this.menu(null) })
     this.body.addEventListener('dragover', (e) => { if (this.mode === 'files' && this.folder) e.preventDefault() })
     this.body.addEventListener('drop', (e) => { if (this.mode === 'files' && this.folder) void this.dropOn(e, this.folder) })
+    this.links.open = localStorage.getItem('sidebar-links') !== 'closed'
+    this.links.addEventListener('toggle', () => localStorage.setItem('sidebar-links', this.links.open ? 'open' : 'closed'))
     this.mode = host.settings().sidebarMode
     const width = localStorage.getItem('sidebar-width')
     if (width) root.style.width = width
@@ -130,6 +136,7 @@ export class Sidebar {
   /** Files in the folder were written, but none came or went. The tree shows only names, so it stays as it is. */
   written(): void {
     const { fileView, fileSort } = this.host.settings()
+    this.linksSoon()
     if (this.reading || this.mode !== 'files' || fileView !== 'tree' || fileSort === 'modified') { void this.refresh(); return }
     this.files = null
     this.oldTimes = true
@@ -138,6 +145,7 @@ export class Sidebar {
   refresh(): Promise<void> {
     if (this.reading) return this.readAgain ??= this.reading.then(() => { this.readAgain = null; return this.refresh() })
     this.forget()
+    this.linksSoon()
     if (this.mode !== 'files') return Promise.resolve()
     return this.reading = this.draw().finally(() => { this.reading = null })
   }
@@ -166,9 +174,10 @@ export class Sidebar {
     this.foot.hidden = this.mode !== 'files' || !this.folder
     // Whatever is still being read for an earlier drawing must not replace this one.
     const id = ++this.drawId
+    if (this.mode !== 'outline' || this.linksOf !== this.host.current()) this.links.hidden = true
     if (!s.sidebarVisible) return
     if (this.mode === 'search') { this.fill('search', [this.searchBox]); return }
-    if (this.mode === 'outline') { this.drawOutline(); return }
+    if (this.mode === 'outline') { this.drawOutline(); if (this.links.hidden) this.linksSoon(); return }
     if (!this.folder) {
       this.fill('none', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),
         h('button', { onclick: async () => { const p = await window.cinnabar.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…')))])
@@ -316,6 +325,28 @@ export class Sidebar {
     if (back) this.body.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
   }
 
+  private linksSoon = debounce(() => void this.drawLinks(), 250, 2000)
+  private async drawLinks(): Promise<void> {
+    const id = ++this.linksId
+    const path = this.host.current()
+    if (!path || this.mode !== 'outline' || !this.host.settings().sidebarVisible) return
+    const hits = await window.cinnabar.linksTo(path, this.folder && isInside(path, this.folder) ? this.folder : dirname(path))
+    if (id !== this.linksId || path !== this.host.current() || this.mode !== 'outline') return
+    this.linksOf = path
+    this.links.hidden = !hits.length
+    const groups = [...Map.groupBy(hits, (x) => x.path)].sort(([a], [b]) => NATURAL.compare(basename(a), basename(b)))
+    this.links.replaceChildren(h('summary', null, tr('链接到本文的文档', 'Linked from'), h('span', { className: 'search-num' }, String(groups.length))),
+      ...groups.flatMap(([from, list]) => [
+        h('div', { className: 'link-from', title: from, onclick: (e: MouseEvent) => this.host.open(from, { newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(from) }, icon('file'), h('span', { className: 'file-name' }, basename(from).replace(/\.[^.]+$/, ''))),
+        ...list.map((x) => this.hit(x))
+      ]))
+  }
+  /** A line of a document that leads to that place. */
+  private hit(x: SearchHit): HTMLElement {
+    return h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(x.path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(x.path) },
+      x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end))
+  }
+
   // Search --------------------------------------------------------------------------------------
 
   private async runSearch(): Promise<void> {
@@ -333,8 +364,7 @@ export class Sidebar {
       ...(more ? [h('div', { className: 'search-summary' }, tr(`这里不是全部：搜索了 ${searched} 个文件后就停了。`, `This is not all: the search stopped after ${searched} files.`))] : []),
       ...[...groups].map(([path, list]) => h('details', { open: true },
         h('summary', { title: path }, basename(path), h('span', { className: 'search-num' }, String(list.length))),
-        ...list.map((x) => h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(path) },
-          x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end))))))
+        ...list.map((x) => this.hit(x)))))
   }
 
   // File operations -------------------------------------------------------------------------------

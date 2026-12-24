@@ -8,6 +8,16 @@ export const stem = (p: string): string => basename(p).replace(/\.[^.]+$/, '')
 export const joinPath = (dir: string, name: string): string => dir.replace(/[\\/]$/, '') + '\\' + name
 export const isInside = (path: string, dir: string): boolean => path.toLowerCase().startsWith(dir.toLowerCase().replace(/[\\/]$/, '') + '\\')
 
+/** The way from a folder to a file, by way of `..` if need be. */
+export function relativePath(dir: string, path: string): string {
+  const [a, b] = [dir, path].map((p) => p.split(/[\\/]/).filter(Boolean))
+  let same = 0
+  while (same < a.length && same < b.length - 1 && a[same].toLowerCase() === b[same].toLowerCase()) same++
+  return [...a.slice(same).map(() => '..'), ...b.slice(same)].join('\\')
+}
+/** A path as the address of a link: only what would end or change it is written with percent signs. */
+export const linkAddress = (path: string): string => path.replace(/\\/g, '/').replace(/[\s()<>#?%&`]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+
 const IS_ABS = /^(?:[a-z]:[\\/]|\\\\)/i
 
 export function resolvePath(dir: string, rel: string): string {

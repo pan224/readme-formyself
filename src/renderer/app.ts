@@ -14,7 +14,7 @@ import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
-import { basename, dirname, isInside, stem } from './editor/paths'
+import { basename, dirname, isInside, linkAddress, relativePath, stem } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
 import { formatSource } from './editor/source-format'
@@ -31,7 +31,7 @@ import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
-import { emojiSuggest } from './ui/suggest'
+import { docSuggest, emojiSuggest } from './ui/suggest'
 import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
@@ -131,7 +131,13 @@ export class App {
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
-      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete)]
+      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete), docSuggest({
+        files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
+        current: () => this.file.path,
+        link: (path) => this.linkTo(path),
+        folder: (path) => { const root = this.docsRoot(); const dir = dirname(path); return root && isInside(dir, root) ? dir.slice(root.length).replace(/^[\\/]/, '') : '' },
+        inCode: ({ state }) => { const at = cmd.inlineContext(state, this.editor); return !!at && nodesAt(at.tree, at.from, at.from).some((x) => ['code', 'math', 'comment'].includes(x.type)) }
+      })]
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
     this.find = new FindBar($('main'), this.editor)
@@ -885,11 +891,17 @@ export class App {
     return true
   }
 
-  /** A Markdown link to a file, relative to the document when it is below its folder. */
+  /** The folder whose documents belong together with the one in view. */
+  private docsRoot(): string | null {
+    const { file: { path }, sidebar: { folder } } = this
+    return folder && (!path || isInside(path, folder)) ? folder : path && dirname(path)
+  }
+  /** A Markdown link to a file. It is relative if both belong together, so that they can be moved together. */
   private linkTo(path: string): string {
-    const base = this.file.path ? dirname(this.file.path) : null
-    const rel = base && isInside(path, base) ? path.slice(base.length + 1) : path
-    return `[${stem(path).replace(/[[\]]/g, '\\$&')}](${encodeURI(rel.replace(/\\/g, '/')).replace(/[()#?]/g, encodeURIComponent).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))})`
+    const { path: own } = this.file
+    const root = this.docsRoot()
+    const address = own && root && isInside(path, root) ? relativePath(dirname(own), path) : path
+    return `[${stem(path).replace(/[[\]\\]/g, '\\$&')}](${linkAddress(address)})`
   }
 
   private dropSidebarPath(e: DragEvent, pos: number): boolean {

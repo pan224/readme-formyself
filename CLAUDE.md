@@ -97,6 +97,10 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 - `editor/versions.ts` joins the version and the present document in one (`mergeVersions`): what came later stands among the blocks of the version as real nodes, so that `offscreen.ts` and the reading place, which count the blocks on the page, need not know of it. Words that came later in a changed text are widgets. `diff.ts` is the comparison of Myers.
 - `Editor.replaceText` keeps the `origin` of the text it replaces (`past`), so that undoing a restore writes untouched blocks back verbatim.
 
+### Links between documents
+
+`[[` (`docSuggest` in `ui/suggest.ts`) writes an ordinary Markdown link; `[[…]]` itself is no syntax here. `App.linkTo` makes it relative within `docsRoot`, the folder of the side bar if the document lies in it. `main/links.ts` finds the documents that lead to one, for the list below the outline: it reads all of the folder once, by regular expressions rather than the parser, and then only what has changed. It resolves addresses as `openExternal` does when one is clicked; keep the two in step.
+
 ### Reading places
 
 `ui/places.ts` keeps where the reader was in each file, in `localStorage`: the block at the upper edge, how much of it is above, the caret, and how that block and the next two begin, by which `blockOf` finds them again when another program has changed the file. It works in source mode as well. `tests/e2e/places.mjs` closes and reopens the app for real.

@@ -12,6 +12,7 @@ import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
+import { linksTo } from './links'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -303,6 +304,11 @@ function registerIpc(): void {
     w.search?.abort()
     w.search = new AbortController()
     return searchFolder(path, o, w.search.signal)
+  })
+  handle('links-to', (w, path: string, folder: string) => {
+    w.links?.abort()
+    w.links = new AbortController()
+    return linksTo(path, folder, w.links.signal)
   })
   handle('choose-folder', async () => (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null)
   on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })

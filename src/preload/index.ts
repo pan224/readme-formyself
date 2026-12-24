@@ -39,6 +39,7 @@ const bridge: Bridge = {
   searchFolder: call('search-folder'),
   chooseFolder: call('choose-folder'),
   watchFolder: send('watch-folder'),
+  linksTo: call('links-to'),
   versions: call('versions'),
   versionText: call('version-text'),
   keepVersion: call('keep-version'),

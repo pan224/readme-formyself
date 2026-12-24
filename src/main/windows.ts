@@ -41,6 +41,8 @@ export interface Win {
   folder: string | null
   /** The search in it that is going on. */
   search: AbortController | null
+  /** The same for the documents that link to the one in view. */
+  links: AbortController | null
   context: ContextMenuParams | null
 }
 
@@ -133,7 +135,7 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   const w: Win = {
     win, docs: new Map(docs.map(({ id, file, draft }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: !!draft, writing: false, watcher: null }])),
     shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, context: null
+    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, links: null, context: null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
