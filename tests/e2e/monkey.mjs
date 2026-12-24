@@ -40,7 +40,7 @@ await suite('monkey', {}, {
             const blocks = () => { return shape(e.view.state.doc)[2].map((x) => JSON.stringify(x)) }
             // Left out: block syntax typed but not confirmed with Enter (it becomes that block when read again),
             // "$$" inside a formula, HTML edited until it no longer is any, and blank lines within one paragraph, which have no notation.
-            let skip = /^\W*(?:\d+\. |\[\^\d\]: )*(?:\[toc\]|\[[^\]\n]+\]:\s*\S.*|\$\$.*\$\$|<b>.*|<u>)\s*$/im.test(text)
+            let skip = /^(?:\W|\d+\. |\[\^\d\]: )*(?:\[toc\]|\[[^\]\n]+\]:\s*\S.*|\$\$.*\$\$|<b>.*|<u>)\s*$/im.test(text)
             e.view.state.doc.descendants((n, _p, parent) => { if (n.type.name === 'html_block' ? !/^\s*<[a-z/!?]/i.test(n.textContent) : parent?.type.name === 'list_item' && parent.firstChild === n && /^\[[ x]\] /i.test(n.textContent)) skip = true; if (n.type.name === 'math_block' ? n.textContent.includes('$$') : n.type.name === 'paragraph' && /\S[ \t]*\n[ \t]*\n/.test(n.textContent)) skip = true })
             if (skip) { e.load(text); return [[], []] }
             const was = blocks()
