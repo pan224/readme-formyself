@@ -66,6 +66,41 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .unsaved .tab-close:not(:hover)::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--active-file-border-color); }
 .tab.dragged { z-index: 1; background: var(--bg-color); box-shadow: 0 2px 9px rgba(0, 0, 0, .22); }
 
+/* Earlier versions: the list takes the place of the toolbox. */
+#history { display: flex; flex-direction: column; grid-area: 2 / 3 / 5 / 4; width: clamp(168px, 32vw, 228px); min-height: 0; background: var(--side-bar-bg-color); border-left: var(--window-border); color: var(--control-text-color); font: 13px/1.5 var(--ui-font); user-select: none; }
+#history header { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; }
+#history h2 { margin: 0; font: 600 13px/26px var(--ui-font); color: var(--control-text-hover-color); }
+#history h3 { margin: 12px 8px 3px; font: 12px/1.5 var(--ui-font); }
+#history p { margin: 12px 8px; font-size: 12px; line-height: 1.7; }
+#history button { font: inherit; color: inherit; background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.history-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
+.history-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 12px; }
+.history-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 5px 8px; text-align: left; }
+.history-list button span { min-width: 0; color: var(--control-text-hover-color); font-variant-numeric: tabular-nums; }
+.history-list small { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+#history button:hover { background: var(--item-hover-bg-color); }
+#history [aria-current], #history [aria-current]:hover { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
+#history [aria-current] span { color: inherit; }
+#version-bar { position: absolute; inset: 0 0 auto; z-index: 31; height: 42px; container-type: inline-size; background: var(--side-bar-bg-color); border-bottom: 1px solid rgba(128, 128, 128, .25); color: var(--control-text-color); font: 13px/1.5 var(--ui-font); user-select: none; }
+#version-bar > div { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 8px 0 16px; }
+#version-bar strong { flex: 1; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--control-text-hover-color); }
+#version-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+#version-bar input { margin: 0; accent-color: var(--primary-color); }
+#version-bar button { flex: none; height: 28px; padding: 0 10px; font: inherit; color: var(--control-text-hover-color); background: none; border: 0; border-radius: 5px; cursor: pointer; }
+#version-bar button:hover { background: var(--item-hover-bg-color); }
+#version-bar .version-copy { box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .35); }
+#version-bar .version-restore { color: var(--on-primary-color); background: var(--primary-color); }
+#version-bar .version-restore:hover { filter: brightness(1.08); }
+#version-bar .version-back, #version-bar .version-steps button { display: grid; place-items: center; width: 26px; padding: 0; }
+.version-steps { display: flex; align-items: center; white-space: nowrap; }
+.version-count { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.version-steps.none button { display: none; }
+.has-version #content { top: 42px; }
+.has-version #find-bar { top: 42px; }
+@container (max-width: 560px) { #version-bar > div { gap: 6px; padding-left: 10px; } #version-bar .version-copy { display: none; } }
+@container (max-width: 420px) { .version-count, #version-bar label span { display: none; } }
+@container (max-width: 300px) { .version-steps, #version-bar label { display: none; } #version-bar > div { padding-right: 4px; } #version-bar .version-restore { padding: 0 7px; } }
+
 /* Sidebar */
 .sidebar {
   position: relative; display: flex; flex-direction: column; grid-area: 2 / 1 / 5 / 2; width: var(--sidebar-width); min-height: 0;

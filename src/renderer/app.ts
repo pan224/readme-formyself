@@ -2,12 +2,13 @@
 import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
-import type { DocFile, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
+import type { DocFile, DocVersion, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
+import { countChars } from '../shared/count'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
-import { Editor, type Sheet } from './editor/editor'
+import { Editor, type Place, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
@@ -22,6 +23,7 @@ import reference from './guide.md?raw'
 import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
+import { HistoryPanel, versionName } from './ui/history'
 import { ImageActions, type Pictures } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
 import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
@@ -55,7 +57,7 @@ interface Tab {
   /** The tab with the highest number was in view last. */
   used: number
   fresh: Fresh | null
-  /** How it was left. Null for the one in view. */
+  /** How it was left. Null for the one in view, unless an earlier version of it is in view, see `App.version`. */
   left: { sheet: Sheet; pictures: Pictures } | null
   /** What happened to its file while it was out of view; null if that is gone. */
   news?: DocFile | null
@@ -87,6 +89,11 @@ export class App {
   private keys: Map<string, string>
   private menuBar: MenuBar | null = null
   private themePanel: ThemePanel | null = null
+  private history: HistoryPanel
+  private historyOpen = false
+  /** The earlier version in view, in place of the document, which waits in `tab.left` meanwhile. */
+  private version: { entry: DocVersion; text: string; changes: number[]; at: number } | null = null
+  private wanted = 0
   private themeDark = false
   private themeReady = false
   private width = ''
@@ -128,6 +135,14 @@ export class App {
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
     this.find = new FindBar($('main'), this.editor)
+    this.history = new HistoryPanel($('history'), $('version-bar'), {
+      show: (entry) => void this.showVersion(entry),
+      restore: () => void this.inTurn(() => this.restore()),
+      copy: () => { if (this.version) { window.cinnabar.writeClipboard({ text: this.version.text }); toast(tr('已复制这一版的全文', 'Copied the whole text of this version')) } },
+      mark: () => void this.inTurn(async () => { if (this.version) this.peek(this.editor.place) }),
+      step: (by) => this.stepChange(by),
+      close: () => this.run('history')
+    })
     this.sidebar = new Sidebar($('sidebar'), {
       settings: () => this.settings,
       setSettings: (p) => this.patch(p),
@@ -151,6 +166,7 @@ export class App {
           else await this.add({ file: null }, { instead: tab })
         }
       }),
+      history: (path) => void this.openPath(path).then(() => this.inTurn(() => this.openHistory(true, path))),
       focusEditor: () => this.editor.focus()
     })
     this.toolbox = new Toolbox($('toolbox'), {
@@ -189,7 +205,7 @@ export class App {
   private get file(): OpenFile { return this.tab.file }
   private set file(f: OpenFile) { this.tab.file = f }
   get name(): string { return nameOf(this.tab) }
-  get dirty(): boolean { return this.editor.dirty }
+  get dirty(): boolean { return this.tab.left ? this.isUnsaved(this.tab) : this.editor.dirty }
 
   // Settings and layout ---------------------------------------------------------------------------
 
@@ -204,6 +220,7 @@ export class App {
   /** Width of the window without the side bar. */
   private get room(): number { return window.innerWidth - (this.settings.sidebarVisible ? $('sidebar').offsetWidth : 0) }
   private get toolboxForm(): ToolboxForm {
+    if (this.historyOpen) return null
     if (this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX)) return 'full'
     return this.settings.toolboxStrip && this.room >= ROOM_WITH_STRIP ? 'strip' : null
   }
@@ -211,8 +228,8 @@ export class App {
     const form = this.toolboxForm
     // Beside the text there would be nothing left of it, so the toolbox lies over it.
     $('toolbox').classList.toggle('over', form === 'full' && this.room < ROOM_BESIDE_TOOLBOX)
-    if (this.toolbox.form === form) return
-    this.editor.keepPlace(() => { this.toolbox.show(form); document.body.classList.toggle('has-toolbox', !!form) })
+    if (this.toolbox.form === form && $('history').hidden === !this.historyOpen) return
+    this.editor.keepPlace(() => { this.toolbox.show(form); $('history').hidden = !this.historyOpen; document.body.classList.toggle('has-toolbox', !!form || this.historyOpen) })
     this.status.toolbox.classList.toggle('on', form === 'full')
     if (this.themeReady) reportFrame(this.themeDark)
     this.pushMenu()
@@ -340,6 +357,11 @@ export class App {
     const target = e.target as HTMLElement
     const inField = target.matches('input,textarea,select') || !!target.closest('dialog')
     if (e.key === 'Escape' && !id && this.find.isOpen && !inField) { this.find.close(); return }
+    if (e.key === 'Escape' && !id && this.historyOpen && !target.closest('dialog, #find-bar, #sidebar')) {
+      // Back to the present first, and then the list goes.
+      if (this.version) { e.preventDefault(); void this.showVersion(null); return }
+      if (target.closest('#history')) { this.run('history'); return }
+    }
     if (!id || (inField && !GLOBAL.has(id))) return
     // The dialog belongs to the document below it.
     if (target.closest('dialog') && ABOUT_TABS.has(id)) { e.preventDefault(); return }
@@ -354,6 +376,7 @@ export class App {
     if (doc) {
       this.syncState()
       this.countSoon()
+      if (this.historyOpen) this.historySoon()
       this.draftSoon()
       if (this.settings.autoSave && this.file.path) this.autoSaveSoon()
       if (this.find?.isOpen) this.recountSoon()
@@ -364,6 +387,7 @@ export class App {
     this.toolbox?.updateSoon()
   }
 
+  private historySoon = debounce(() => void this.listVersions(), 500, 2000)
   private tellState(): void {
     const { tab, dirty, name } = this
     tab.unsaved = dirty
@@ -411,7 +435,7 @@ export class App {
     if (say) toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time'))
   }
 
-  private keepPlace(): void { if (this.file.path) keepPlaceOf(this.file.path, this.editor.place) }
+  private keepPlace(): void { if (this.file.path && !this.tab.left) keepPlaceOf(this.file.path, this.editor.place) }
   private placeSoon = debounce(() => this.keepPlace(), 400)
   private returnToPlace(): void {
     const place = this.file.path && placeOf(this.file.path)
@@ -421,6 +445,7 @@ export class App {
   /** Shows the file as it is on disk, without what was changed here. */
   private reload(f: DocFile): void {
     this.keepPlace()
+    if (this.dirty) this.keepText(this.tab, this.editor.getText())
     this.dropDraft()
     this.autoSaveSoon.cancel()
     this.file = about(f)
@@ -438,10 +463,10 @@ export class App {
     const before = tab.file.path
     if (before) movePlaces(before, path)
     tab.file.path = path
-    if (tab !== this.tab) {
+    if (tab !== this.tab || tab.left) {
       if (tab.fresh?.file) tab.fresh.file.path = path
       else tab.movedFrom ??= before
-      this.drawTabs()
+      if (tab === this.tab) { this.syncState(); void this.sidebar.draw() } else this.drawTabs()
       return
     }
     if (before) this.images.moved(before, path)
@@ -474,7 +499,7 @@ export class App {
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
     return this.inTurn(async () => { const tab = this.tabs.find((t) => t.id === id); if (tab) await work(tab) })
   }
-  private isUnsaved(tab: Tab): boolean { return tab === this.tab ? this.dirty : tab.unsaved || tab.news === null }
+  private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || tab.news === null }
 
   private drawTabs(): void {
     const many = this.tabs.length > 1
@@ -488,6 +513,8 @@ export class App {
 
   /** Puts the document in view aside. With `drop` it is not needed any more. */
   private async leave(drop = false): Promise<void> {
+    // It was put aside when an earlier version took its place.
+    if (this.tab.left) return
     const note = setTimeout(() => toast(tr('正在完成刚才的操作…', 'Finishing what was begun…')), 800)
     while (this.saving || this.held.size) await Promise.allSettled([this.saving, ...this.held])
     clearTimeout(note)
@@ -506,6 +533,8 @@ export class App {
 
   private async enter(tab: Tab): Promise<void> {
     this.tab = tab
+    this.wanted++
+    this.setVersion(null)
     tab.used = ++this.clock
     const { left, movedFrom, news, file: { path } } = tab
     tab.left = tab.movedFrom = null
@@ -525,14 +554,98 @@ export class App {
     this.tellState()
     this.pushMenu()
     this.toolbox.updateSoon()
-    this.editor.focus()
+    if (!$('history').contains(document.activeElement)) this.editor.focus()
+    if (this.historyOpen) void this.listVersions()
     if (news !== undefined) await this.externalChange(news)
   }
 
   private async showNow(tab: Tab): Promise<void> {
-    if (tab === this.tab) return
+    if (tab === this.tab && !tab.left) return
     await this.leave()
     await this.enter(tab)
+  }
+
+  // Earlier versions ------------------------------------------------------------------------------
+
+  /** Keeps a text of a document that is about to go. With `next`, only if that differs enough. */
+  private keepText(tab: Tab, text: string, next?: string): void {
+    const { path, mtime } = tab.file
+    if (path) void window.cinnabar.keepVersion(path, text, next === undefined ? Date.now() : mtime, next).catch(console.error)
+  }
+
+  /** The versions of a file, if one is given, only when its document could be opened. */
+  private async openHistory(open: boolean, path = this.file.path): Promise<void> {
+    if (path !== this.file.path && !samePath(path, this.file.path)) return
+    if (!open && this.tab.left) await this.showNow(this.tab)
+    this.historyOpen = open
+    this.showToolbox()
+    if (open) { await this.listVersions(); this.history.focus() } else this.editor.focus()
+  }
+  private async listVersions(): Promise<void> {
+    if (!this.historyOpen) return
+    const { tab } = this
+    const { path } = tab.file
+    const found = path ? await window.cinnabar.versions(path) : null
+    if (tab !== this.tab) return
+    const text = tab.left ? this.editor.textOf(tab.left.sheet) : this.editor.getText()
+    this.history.set({ versions: found?.versions ?? [], file: this.dirty ? found?.file ?? null : null, chars: found && countChars(text), on: this.settings.keepHistory })
+  }
+
+  private showVersion(entry: DocVersion | null): Promise<void> {
+    const wanted = ++this.wanted
+    return this.inTurn(async () => {
+      const { tab } = this
+      // Another one was chosen since, or another document.
+      if (wanted !== this.wanted || !this.historyOpen) return
+      if (!entry) { await this.showNow(tab); return }
+      const text = await window.cinnabar.versionText(tab.file.path!, entry.id)
+      if (text === null) { toast(tr('这个版本已经不在了。', 'This version is no longer there.')); await this.listVersions(); return }
+      const { place } = this.editor
+      await this.leave()
+      this.setVersion({ entry, text, changes: [], at: -1 })
+      this.peek(place)
+      this.find.reapply()
+      this.pushMenu()
+    })
+  }
+  private peek(place: Place | null): void {
+    const { version } = this
+    if (!version) return
+    version.changes = this.editor.peek(version.text, this.tab.left!.sheet, this.history.marked)
+    this.editor.place = place ?? { caret: 0, block: 0, above: 0 }
+    if (!place) $('content').scrollTop = 0
+    version.at = -1
+    this.stepChange(0)
+  }
+  private setVersion(v: App['version']): void {
+    this.version = v
+    document.body.classList.toggle('has-version', !!v)
+    // Nothing has the caret that this mode follows.
+    document.body.classList.toggle('on-focus-mode', this.focusMode && !v)
+    this.history.show(v?.entry ?? null)
+  }
+  private stepChange(by: -1 | 0 | 1): void {
+    const { version } = this
+    if (!version) return
+    version.at = this.editor.stepTo(version.changes, version.at, by)
+    this.history.counted(version.at, version.changes.length)
+  }
+
+  /** Writes the version in view into the document. Its present text becomes a version as well. */
+  private async restore(): Promise<void> {
+    const { version, tab } = this
+    if (!version) return
+    const place = this.editor.place
+    await this.showNow(tab)
+    // News about the file may have come up with it, and a question.
+    if (tab !== this.tab || tab.left) return
+    const now = this.editor.getText()
+    if (now === version.text) { toast(tr('现在的内容和这一版相同。', 'The document reads the same as this version.')); return }
+    if (tab.file.path) await window.cinnabar.keepVersion(tab.file.path, now, this.dirty ? Date.now() : tab.file.mtime)
+    this.editor.replaceText(version.text)
+    if (!this.editor.source) { this.images.adopt(false); if (place) this.editor.place = place }
+    this.editor.focus()
+    toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => this.run('undo') })
   }
 
   /**
@@ -575,8 +688,13 @@ export class App {
 
   /** Its file was changed, or deleted, by somebody else. */
   private async tellNews(tab: Tab, f: DocFile | null): Promise<void> {
-    if (tab === this.tab) { await this.externalChange(f); return }
-    if (f && tab.fresh && !tab.fresh.draft) { tab.fresh.file = f; tab.file = about(f); return }
+    if (tab === this.tab && !tab.left) { await this.externalChange(f); return }
+    if (f && tab.fresh && !tab.fresh.draft) {
+      if (tab.fresh.file) this.keepText(tab, tab.fresh.file.content, f.content)
+      tab.fresh.file = f
+      tab.file = about(f)
+      return
+    }
     tab.news = f
     this.drawTabs()
   }
@@ -608,7 +726,7 @@ export class App {
     const pick = await window.cinnabar.popupMenu([
       { id: 'close', label: tr('关闭', 'Close') }, { id: 'others', label: tr('关闭其他标签页', 'Close Other Tabs'), enabled: more }, { separator: true },
       ...(tab.temp ? [{ id: 'keep', label: tr('保留此标签页', 'Keep This Tab') }] : []),
-      { id: 'window', label: tr('移到新窗口', 'Move to New Window'), enabled: more }, { separator: true },
+      { id: 'window', label: tr('移到新窗口', 'Move to New Window'), enabled: more }, { id: 'history', label: tr('历史版本', 'Version History'), enabled: !!path }, { separator: true },
       { id: 'copyPath', label: tr('复制文件路径', 'Copy File Path'), enabled: !!path }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer'), enabled: !!path }, { id: 'sidebar', label: tr('在侧边栏中显示', 'Reveal in Sidebar'), enabled: !!path }
     ])
     // Meanwhile it may have been closed.
@@ -617,6 +735,7 @@ export class App {
     else if (pick === 'others') await this.inTurn(async () => { for (const t of this.tabs.filter((x) => x !== tab)) if (!await this.closeNow(t)) return })
     else if (pick === 'keep') this.keep(tab)
     else if (pick === 'window') await this.withTab(id, () => this.moveOut(tab))
+    else if (pick === 'history') await this.withTab(id, async () => { await this.showNow(tab); await this.openHistory(true) })
     else if (pick === 'copyPath') window.cinnabar.writeClipboard({ text: path! })
     else if (pick === 'reveal') window.cinnabar.reveal(path!)
     else { await this.withTab(id, () => this.showNow(tab)); this.sidebar.reveal(path!) }
@@ -671,7 +790,8 @@ export class App {
 
   /** Saves one at a time: a request made during a save waits, then writes what was typed since. */
   async save(o: SaveOptions = {}): Promise<boolean> {
-    if (o.quiet && this.tab.gone) return false
+    // Never the version in view in place of the document.
+    if (o.quiet && this.tab.gone || this.tab.left) return false
     while (this.saving) {
       await this.saving.catch(() => false)
       if (!this.dirty && !o.as) return true
@@ -696,6 +816,7 @@ export class App {
       // Typing may have continued while the file was being written.
       if (this.editor.getText() === content) { this.editor.markSaved(content); this.dropDraft() }
       this.syncState()
+      if (this.historyOpen) this.historySoon()
       if (!hadPath || o.as) {
         // What it was saved over may be open too.
         for (const t of this.tabs.filter((x) => x !== this.tab && samePath(x.file.path, r.file.path) && !this.isUnsaved(x))) { this.tabs.splice(this.tabs.indexOf(t), 1); this.forget(t, false) }
@@ -737,7 +858,8 @@ export class App {
       if (!here()) return
       // Having chosen, the next save may overwrite this version without asking again.
       if (pick !== 1) { this.file.mtime = f.mtime; return }
-    }
+      this.keepText(this.tab, this.editor.getText())
+    } else this.keepText(this.tab, this.editor.getText(), f.content)
     this.file = about(f)
     this.editor.replaceText(f.content, true)
     this.images.adopt(false)
@@ -860,6 +982,7 @@ export class App {
     saveAs: () => this.save({ as: true }),
     quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
     reopenEncoding: (enc) => void this.inTurn(async () => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.tab.id, this.file.path, String(enc)); if (f) this.reload(f) } }),
+    history: () => void this.inTurn(() => this.openHistory(!this.historyOpen)),
     revealFile: () => { if (this.file.path) window.cinnabar.reveal(this.file.path) },
     revealInSidebar: () => { if (this.file.path) this.sidebar.reveal(this.file.path) },
     deleteFile: async () => {
@@ -982,6 +1105,8 @@ export class App {
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {
       const show = this.toolboxForm !== 'full'
+      // They have the same place.
+      if (this.historyOpen) void this.inTurn(() => this.openHistory(false))
       this.toolboxWanted = show
       const held = $('toolbox').contains(document.activeElement)
       this.patch({ toolboxVisible: show })
@@ -994,7 +1119,7 @@ export class App {
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
     searchFiles: () => this.sidebar.show('search'),
     sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu(); this.toolbox.update() },
-    focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode); this.pushMenu() },
+    focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode && !this.version); this.pushMenu() },
     typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
     toggleStatusBar: () => this.patch({ showStatusBar: !this.settings.showStatusBar }),
     wordCount: () => this.wordCount(),
@@ -1036,6 +1161,7 @@ export class App {
     const m = /^heading([1-6])$/.exec(id)
     const handler = m ? this.pm(cmd.setHeading(Number(m[1]))) : this.handlers[id]
     if (!handler) { window.cinnabar.mainCommand(id, arg); return true }
+    if (this.tab.left && !WHILE_READING.has(id)) { toast(tr('正在看历史版本，不能修改。按 Esc 回到现在。', 'This is an earlier version, which cannot be changed. Press Esc for the present one.')); return true }
     const r = handler(arg)
     if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
     return r !== false
@@ -1172,6 +1298,7 @@ export class App {
 
   private async contextMenu(e: MouseEvent): Promise<void> {
     const { view } = this.editor
+    if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
     const image = (e.target as HTMLElement).closest<HTMLElement>('.md-image')
     if (image) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(image, 0))))
@@ -1227,6 +1354,10 @@ const ROOM_WITH_STRIP = 340
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
   'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
+/** What an earlier version in view does not stand in the way of. */
+const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
+  'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'toggleToolStrip',
+  'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])

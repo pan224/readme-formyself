@@ -132,6 +132,20 @@
 .md-grid-board input { width: 52px; padding: 2px 4px; font: inherit; color: inherit; background: none; border: 1px solid var(--table-border-color); border-radius: 3px; text-align: center; }
 
 /* Focus and typewriter modes */
+/* What went after an earlier version, and what came. */
+#write { --gone: 214, 57, 57; --came: 30, 150, 70; }
+.dark #write { --gone: 255, 105, 97; --came: 63, 185, 100; }
+#write .md-text-gone { background: rgba(var(--gone), .2); border-radius: 2px; text-decoration: line-through rgba(var(--gone), .75); }
+/* What a formula or a picture is written as is hidden; the thing itself comes after it. */
+#write .md-text-gone.md-hide + :is(.md-inline-math, .md-image) { background: rgba(var(--gone), .2); border-radius: 2px; box-shadow: 0 1.5px 0 rgba(var(--gone), .75); }
+#write .md-text-new { background: rgba(var(--came), .2); border-radius: 2px; text-decoration: none; box-shadow: 0 1.5px 0 rgba(var(--came), .75); white-space: pre-wrap; }
+#write :is(.md-was-gone, .md-was-new, .md-was-changed):not(tr, td, th) { box-shadow: -3px 0 0 var(--was); }
+#write :is(.md-was-gone, .md-was-new):not(tr) { background: rgba(var(--was-color), .13); }
+#write .md-was-gone { --was-color: var(--gone); --was: rgba(var(--gone), .8); }
+#write .md-was-new { --was-color: var(--came); --was: rgba(var(--came), .8); }
+#write .md-was-changed { --was: rgba(200, 140, 20, .8); }
+#write :is(td, th).md-was-changed { box-shadow: inset 0 0 0 2px var(--was); }
+#write tr:is(.md-was-gone, .md-was-new) > * { background: rgba(var(--was-color), .16); }
 .on-focus-mode #write :is(p, h1, h2, h3, h4, h5, h6, pre, .md-math-block, .md-htmlblock, .md-toc, .md-hr, .md-def-link, tr):not(.md-focus, .md-focus *, :has(.md-focus)) { opacity: .28; transition: opacity .15s; }
 .ty-on-typewriter-mode #write { padding-top: 45vh !important; padding-bottom: 50vh !important; }
 

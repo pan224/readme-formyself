@@ -42,7 +42,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('reopenClosed', tr('重新打开关闭的文件', 'Reopen Closed File')),
       sub(tr('选择编码重新打开', 'Reopen with Encoding'), ENCODINGS.map((e) => cmd('reopenEncoding', e, e))), sep,
       cmd('save', tr('保存', 'Save')), cmd('saveAs', tr('另存为…', 'Save As…')), cmd('saveAll', tr('保存全部打开的文件', 'Save All')), sep,
-      cmd('revealFile', tr('打开文件位置', 'Open File Location')), cmd('revealInSidebar', tr('在侧边栏中显示', 'Reveal in Sidebar')), cmd('deleteFile', tr('删除…', 'Delete…')), sep,
+      cmd('history', tr('历史版本', 'Version History')), cmd('revealFile', tr('打开文件位置', 'Open File Location')), cmd('revealInSidebar', tr('在侧边栏中显示', 'Reveal in Sidebar')), cmd('deleteFile', tr('删除…', 'Delete…')), sep,
       cmd('import', tr('导入…', 'Import…')),
       sub(tr('导出', 'Export'), [
         exp('pdf', 'PDF'), exp('html', 'HTML'), exp('html-plain', tr('HTML（不含样式）', 'HTML (without styles)')), exp('image', tr('图像', 'Image')), sep,

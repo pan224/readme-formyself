@@ -27,6 +27,7 @@ npx electron build/make-icons.mjs             # icon.ico, icon.png and document.
 - End-to-end suites drive `out/`, so rebuild (`npx electron-vite build`) after changing `src/`. Set `CINNABAR_EXE` to test a packaged exe instead.
 - If downloads from GitHub fail, set `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` and `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`.
 - There is no linter.
+- `@codemirror/view` is held at 6.44.3: 6.44.4 loops for ever when typing in a long source. A step in `tests/e2e/modes.mjs` notices whether a newer one still does.
 
 ## Architecture
 
@@ -86,6 +87,15 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 - The main process knows each document by the id of its tab (`Win.docs`, `Doc` in `windows.ts`); `whereOpen` finds a file among all windows, because it may be open only once.
 - A click in the side bar opens a temporary tab (`tab.temp`), whose place the next one takes. Files from outside (Explorer, a second launch, links) go into a tab of the window used last, folders into a window of their own.
 - Drafts belong to tabs as well: the id of the draft is that of the tab.
+
+### Earlier versions
+
+`main/history.ts` keeps the text that a save, a restore or another program is about to replace, in the profile and never beside the document. A version is therefore always a text of before; what is in the file now is not among them. It also notes when `ImageActions` renamed pictures, and gives out old texts with the names of today.
+
+- While a version is in view (`App.version`), the document has been put aside as if another tab were shown: `tab.left` is set *for the tab in view*. So whatever asks for the text, the state or the path of the document in view must look at `tab.left` first (`dirty`, `isUnsaved`, `keepPlace`, `setPath`, `tellNews`, `save`), and `enter(tab)` brings the document back. Commands run only if `WHILE_READING` names them.
+- `Editor.peek` shows it, in a view of its own whose state cannot be changed (`read-only.ts`). A plugin that offers editing does not belong in `fixedState`.
+- `editor/versions.ts` joins the version and the present document in one (`mergeVersions`): what came later stands among the blocks of the version as real nodes, so that `offscreen.ts` and the reading place, which count the blocks on the page, need not know of it. Words that came later in a changed text are widgets. `diff.ts` is the comparison of Myers.
+- `Editor.replaceText` keeps the `origin` of the text it replaces (`past`), so that undoing a restore writes untouched blocks back verbatim.
 
 ### Reading places
 

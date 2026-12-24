@@ -17,6 +17,8 @@ export interface SidebarHost {
   setFolder(path: string): void
   /** The open file, or a folder containing it, was renamed or moved here. */
   moved(from: string, to: string): void
+  /** Shows the earlier versions of a file. */
+  history(path: string): void
   /** The user has deleted this file or folder. */
   trashed(path: string): void
   focusEditor(): void
@@ -400,7 +402,7 @@ export class Sidebar {
       { id: 'newFile', label: tr('新建文件', 'New File') }, { id: 'newFolder', label: tr('新建文件夹', 'New Folder') }, { separator: true },
       { id: 'search', label: tr('搜索', 'Search') }, { separator: true },
       ...(e ? [{ id: 'rename', label: tr('重命名', 'Rename') }, { id: 'duplicate', label: tr('创建副本', 'Duplicate') }, { id: 'trash', label: tr('删除', 'Delete') }, { separator: true }] : []),
-      { id: 'copyPath', label: tr('复制文件路径', 'Copy File Path') }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer') }, { id: 'refresh', label: tr('刷新', 'Refresh') }
+      ...(e && !e.isDir ? [{ id: 'history', label: tr('历史版本', 'Version History') }] : []), { id: 'copyPath', label: tr('复制文件路径', 'Copy File Path') }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer') }, { id: 'refresh', label: tr('刷新', 'Refresh') }
     ]
     const path = e?.path ?? this.folder!
     switch (await window.cinnabar.popupMenu(items)) {
@@ -414,6 +416,7 @@ export class Sidebar {
       case 'trash':
         if (await window.cinnabar.confirm(tr(`确定要删除“${e!.name}”吗？`, `Delete "${e!.name}"?`), tr('它将被移到回收站。', 'It will be moved to the Recycle Bin.'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) === 0) await this.op('trash', path)
         break
+      case 'history': this.host.history(path); break
       case 'copyPath': window.cinnabar.writeClipboard({ text: path }); break
       case 'reveal': window.cinnabar.reveal(path); break
       case 'refresh': await this.refresh(); break

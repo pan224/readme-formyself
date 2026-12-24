@@ -13,6 +13,7 @@ import type { Heading } from './headings'
 import { tocHtml } from './html'
 import { later } from './later'
 import { n, schema } from './schema'
+import { isReadOnly } from './read-only'
 import { DIAGRAMS, mathPlaceholder, renderDiagram, renderHtmlBlock, renderMath } from './render'
 import type { PathContext } from './paths'
 import { tr } from '../../shared/i18n'
@@ -71,9 +72,11 @@ export class SourceBlockView implements NodeView {
   private marksKey = ''
   private renderId = 0
   private timer = 0
+  private fixed: boolean
 
   constructor(private node: PMNode, private view: EditorView, private getPos: () => number | undefined,
     deco: readonly Decoration[], inner: DecorationSource, private ctx: NodeViewContext) {
+    this.fixed = isReadOnly(view.state)
     this.dom = document.createElement(node.type === n.fence || node.type === n.front_matter ? 'pre' : 'div')
     this.dom.className = { fence: 'md-fences md-end-block', math_block: 'md-math-block md-rawblock md-end-block', html_block: 'md-htmlblock md-rawblock md-end-block', front_matter: 'md-meta-block md-end-block' }[node.type.name]!
     this.dom.spellcheck = false
@@ -105,7 +108,7 @@ export class SourceBlockView implements NodeView {
           keymap.of([...this.keys(), ...closeBracketsKeymap, { key: 'Enter', run: insertNewlineAndIndent }, ...defaultKeymap.filter((k) => !/^(Mod|Ctrl|Alt)-/.test(k.key ?? k.win ?? ''))]),
           syntaxHighlighting(cmHighlighter), bracketMatching(), searchMarks,
           this.language.of([]), this.options.of(this.optionExtensions()),
-          CM.updateListener.of((u) => this.forward(u)),
+          this.fixed ? [CMState.readOnly.of(true), CM.editable.of(false)] : CM.updateListener.of((u) => this.forward(u)),
           CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' })
         ]
       })
@@ -137,6 +140,7 @@ export class SourceBlockView implements NodeView {
     input.className = 'ty-cm-lang-input md-lang-input'
     input.placeholder = tr('选择语言', 'language')
     input.value = this.node.attrs.lang
+    input.readOnly = this.fixed
     input.setAttribute('list', 'md-languages')
     if (!document.getElementById('md-languages')) {
       const list = document.createElement('datalist')
@@ -264,7 +268,7 @@ export class SourceBlockView implements NodeView {
 
   private enter(): void {
     const pos = this.getPos()
-    if (pos === undefined) return
+    if (pos === undefined || this.fixed) return
     this.view.dispatch(this.view.state.tr.setSelection(TextSelection.create(this.view.state.doc, pos + 1 + this.node.content.size)))
     this.cm.focus()
   }

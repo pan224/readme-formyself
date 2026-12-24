@@ -10,6 +10,8 @@ export interface Settings {
   /** Where installers come from: GitHub, mirrors of it, or whatever is fastest. */
   updateSource: 'auto' | 'official' | 'mirror'
   autoSave: boolean
+  /** Keeps earlier versions of documents. */
+  keepHistory: boolean
   // Appearance
   colorMode: 'light' | 'dark' | 'system'
   /** Theme by day. */
@@ -158,6 +160,13 @@ export interface Draft {
   time: number
 }
 
+/** An earlier text of a document. `time` is when it was written, `chars` its length without spaces. */
+export interface DocVersion {
+  id: string
+  time: number
+  chars: number
+}
+
 /** A document for a window to show. */
 export interface OpenDoc {
   /** What page and main process call it as long as it is open there; its draft has the same name. */
@@ -296,6 +305,14 @@ export interface Bridge {
   searchFolder(path: string, o: SearchOptions): Promise<SearchResult>
   chooseFolder(): Promise<string | null>
   watchFolder(path: string | null): void
+  /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */
+  versions(path: string): Promise<{ versions: DocVersion[]; file: DocVersion | null }>
+  versionText(path: string, id: string): Promise<string | null>
+  /** Keeps a text that is about to go. With `next`, which takes its place, it is up to the store whether that is worth it. */
+  keepVersion(path: string, text: string, written: number, next?: string): Promise<void>
+  historySize(): Promise<number>
+  /** Asks first. Returns what is left. */
+  clearHistory(): Promise<number>
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
   reveal(path: string): void
   openExternal(url: string, base: string | null): Promise<void>

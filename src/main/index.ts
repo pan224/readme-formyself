@@ -10,6 +10,8 @@ import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { countChars } from '../shared/count'
+import { History, plain } from './history'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -27,6 +29,7 @@ registerScheme()
 // Or Electron makes one of its own, whose shortcuts would count until ours is there.
 Menu.setApplicationMenu(null)
 let prefs: BrowserWindow | null = null
+const history = new History(userDir('history'))
 let menuTimer: NodeJS.Timeout | undefined
 const refreshMenu = () => {
   clearTimeout(menuTimer)
@@ -196,7 +199,11 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
     doc.writing = true
     // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
     if (existsSync(path)) await saveDraft({ id: req.id, path, content: req.content, time: Date.now() })
+    // In a file that is saved over, or was changed by somebody else, is what this window has never shown.
+    const strange = req.saveAs || !!req.force
+    const old = settings.keepHistory && existsSync(path) ? await readDoc(path, req.saveAs ? undefined : req.encoding).catch(() => null) : null
     const file = await writeDoc(path, req)
+    if (old && plain(old.content) !== plain(req.content)) void history.keep(path, old.content, old.mtime, strange ? undefined : req.content).catch(console.error)
     attach(w, doc, file)
     refreshMenu()
     return { ok: true, file }
@@ -285,7 +292,7 @@ function registerIpc(): void {
     (await dialog.showMessageBox(w.win, { type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true })).response)
   on('close-doc', (w, id: string, remember: boolean) => closeDoc(w, id, remember))
   on('move-doc', (w, id: string, unsaved: { content: string } | null) => moveDoc(w, id, unsaved))
-  on('close-window', (w, force: boolean) => draftsDone().then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
+  on('close-window', (w, force: boolean) => Promise.all([draftsDone(), history.done()]).then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
   on('save-draft', (_w, d: Draft) => saveDraft(d))
   on('remove-draft', (_w, id: string) => removeDraft(id))
 
@@ -306,6 +313,7 @@ function registerIpc(): void {
     const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
     const r = await fileOp(op, path, arg)
     if (r.ok && images) await moveAlong(images.moves)
+    if (r.ok && r.path && (op === 'rename' || op === 'move')) void history.moved(path, r.path).catch(console.error)
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const { w: x, doc } of held.files) {
       // The window that asked for it knows.
@@ -331,7 +339,13 @@ function registerIpc(): void {
     properties: ['openFile', 'multiSelections'], filters: [{ name: tr('图片', 'Images'), extensions: IMAGE_EXT }]
   })).filePaths)
   handle('import-image', (_w, req) => importImage(req))
-  handle('arrange-images', (_w, req) => arrangeImages(req))
+  /** The names as they stand in the text; spaces and brackets are written so that they need no brackets around them. */
+  const noteNames = (docPath: string, moves: ImageMove[]) => {
+    if (!settings.keepHistory) return
+    const name = (src: string) => src.replace(/^<(.*)>$/, '$1').split(/[\\/]/).at(-1)!
+    void history.renamed(docPath, Object.fromEntries(moves.map((m) => [name(m.from), name(m.to).replace(/[\s()]/g, (c) => '%' + c.charCodeAt(0).toString(16))]))).catch(console.error)
+  }
+  handle('arrange-images', async (_w, req: Parameters<Bridge['arrangeImages']>[0]) => { const moves = await arrangeImages(req); noteNames(req.docPath, moves); return moves })
   handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
     const found = await unusedImages(req, w.folder)
     if ('message' in found) return { removed: [], message: found.message }
@@ -348,7 +362,23 @@ function registerIpc(): void {
     for (const p of unused) await shell.trashItem(p).then(() => removed.push(p), () => {})
     return { removed, message: removed.length < unused.length ? tr(`有 ${unused.length - removed.length} 张图片无法移到回收站`, `${unused.length - removed.length} images could not be moved to the Recycle Bin`) : tr(`已把 ${removed.length} 张图片移到回收站`, `${removed.length} images moved to the Recycle Bin`) }
   })
-  handle('unarrange-images', (_w, docPath: string, moves: ImageMove[]) => unarrangeImages(docPath, moves))
+  handle('unarrange-images', async (_w, docPath: string, moves: ImageMove[]) => { await unarrangeImages(docPath, moves); noteNames(docPath, moves.map((m) => ({ from: m.to, to: m.from }))) })
+
+  handle('versions', async (_w, path: string): ReturnType<Bridge['versions']> => {
+    const [versions, file] = await Promise.all([history.versions(path), readDoc(path).catch(() => null)])
+    return { versions, file: file && { id: 'file', time: file.mtime, chars: countChars(file.content) } }
+  })
+  handle('version-text', async (_w, path: string, id: string) => (id === 'file' ? readDoc(path).then((f) => plain(f.content), () => null) : history.text(path, id)))
+  handle('keep-version', async (_w, path: string, text: string, written: number, next?: string) => { if (settings.keepHistory) await history.keep(path, text, written, next) })
+  handle('history-size', () => history.size())
+  ipcMain.handle('clear-history', async (e) => {
+    const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender)!, {
+      type: 'question', message: tr('清空所有文档的历史版本？', 'Delete the earlier versions of all documents?'), detail: tr('文档本身不受影响。清空后不能找回。', 'The documents themselves stay as they are. This cannot be undone.'),
+      buttons: [tr('清空', 'Delete'), tr('取消', 'Cancel')], defaultId: 1, cancelId: 1, noLink: true
+    })
+    if (response === 0) await history.clear()
+    return history.size()
+  })
   handle('carry-images', (_w, req) => carryImages(req))
   handle('image-file-op', (_w, op: string, src: string, docPath: string | null) => imageFileOp(op, src, docPath))
 
@@ -424,5 +454,7 @@ else {
     if (settings.windowStyle === 'classic') await buildMenu(dispatch)
     await launch(process.argv)
     watchForUpdates()
+    // Later: nothing may hold up the first window.
+    setTimeout(() => void history.tidy().catch(console.error), 60_000)
   })
 }

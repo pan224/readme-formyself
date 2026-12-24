@@ -1,4 +1,4 @@
-/** Goes back and forth between documents at random while they are changed, saved, undone and closed. Whatever happens, no text may get into another document or file. */
+/** Goes back and forth between documents and their earlier versions at random while they are changed, saved, undone and closed. Whatever happens, no text may get into another document or file. */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, start } from './harness.mjs'
@@ -16,7 +16,7 @@ const log = []
 /** What each tab must hold, and each file. */
 const texts = new Map()
 const disk = new Map(Object.entries(files))
-const now = () => t.page.evaluate(async () => { const a = window.__app; await a.turn; return { id: a.tab.id, name: a.tab.file.path?.split('\\').at(-1) ?? null, text: a.editor.getText(), dirty: a.dirty, ids: a.tabs.map((x) => x.id), source: !!a.editor.source, page: a.editor.source ? '' : document.querySelector('#write').textContent } })
+const now = () => t.page.evaluate(async () => { const a = window.__app; await a.turn; return { id: a.tab.id, name: a.tab.file.path?.split('\\').at(-1) ?? null, text: a.tab.left ? a.editor.textOf(a.tab.left.sheet) : a.editor.getText(), version: a.version?.text ?? null, history: a.historyOpen, dirty: a.dirty, ids: a.tabs.map((x) => x.id), source: !!a.editor.source, page: a.editor.source ? '' : document.querySelector('#write').textContent } })
 const steps = +(process.env.MONKEY_STEPS ?? 160)
 let closed = []
 try {
@@ -24,7 +24,7 @@ try {
   texts.set(is.id, is.text)
   await t.app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }) })
   for (let i = 0; i < steps; i++) {
-    const what = pick(['type', 'type', 'type', 'next', 'next', 'next', 'prev', 'click', 'click', 'open', 'undo', 'redo', 'save', 'source', 'close', 'reopen', 'outside', 'quick', 'new'])
+    const what = pick(['type', 'type', 'type', 'next', 'next', 'next', 'prev', 'click', 'click', 'open', 'undo', 'redo', 'save', 'source', 'close', 'reopen', 'outside', 'quick', 'new', 'history', 'version', 'version', 'version', 'restore', 'escape'])
     const name = pick(names)
     log.push(`${i} ${what} ${name}`)
     let edited = false
@@ -33,12 +33,20 @@ try {
     else if (what === 'prev') await t.press('Control+Shift+Tab')
     else if (what === 'click' || what === 'open') await t.page.evaluate(([p, temp]) => { void window.__app.openPath(p, { temp }) }, [join(t.work, name), what === 'click'])
     else if (what === 'undo' || what === 'redo') { await t.press(what === 'undo' ? 'Control+z' : 'Control+y'); edited = true }
-    else if (what === 'save') { if (is.name) { await t.page.evaluate(() => window.__app.save()); disk.set(is.name, is.text) } }
+    else if (what === 'save') { if (is.name) { const saved = await t.page.evaluate(() => window.__app.save()); assert.equal(saved, is.version === null); if (saved) disk.set(is.name, is.text) } }
     else if (what === 'source') await t.cmd('sourceMode')
     else if (what === 'close') { if (is.ids.length > 1) { closed = [is.name, ...closed]; await t.press('Control+w') } }
     else if (what === 'reopen') await t.press('Control+Shift+t')
     else if (what === 'new') await t.press('Control+n')
     else if (what === 'outside') { const text = textOf(name[0], 5) + `外${i}\n`; writeFileSync(join(t.work, name), text); disk.set(name, text); await t.page.waitForTimeout(350) }
+    else if (what === 'history') await t.cmd('history')
+    else if (what === 'version') {
+      if (!is.history) await t.cmd('history')
+      await t.page.waitForTimeout(60)
+      // Sometimes two at once.
+      await t.page.evaluate((k) => { for (const x of k) { const all = document.querySelectorAll('.history-list button'); all[x % all.length]?.click() } }, random(3) ? [random(9)] : [random(9), random(9)])
+    } else if (what === 'restore') { await t.page.evaluate(() => { if (window.__app.version) document.querySelector('.version-restore').click() }); edited = is.version !== null }
+    else if (what === 'escape') await t.press('Escape')
     // Several without waiting for one another.
     else await t.page.evaluate(() => { for (const id of ['nextTab', 'prevTab', 'nextTab', 'nextTab']) window.__app.run(id) })
     if (what === 'click' || what === 'open' || what === 'reopen') await t.page.waitForTimeout(60)
@@ -46,7 +54,12 @@ try {
     is = await now()
     for (const id of texts.keys()) if (!is.ids.includes(id)) texts.delete(id)
     const same = is.id === old.id
-    if (same && edited) texts.set(is.id, is.text)
+    if (same && edited && old.version === null) texts.set(is.id, is.text)
+    else if (same && what === 'restore' && old.version !== null) {
+      assert.equal(is.version, null)
+      assert.ok(is.text === old.version || is.text === disk.get(is.name), 'the text that was restored')
+      texts.set(is.id, is.text)
+    }
     else {
       const fromDisk = is.name && is.text === disk.get(is.name)
       // Text that was not changed follows the file.

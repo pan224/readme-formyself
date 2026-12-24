@@ -13,6 +13,7 @@ import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOption
 import { later } from './later'
 import { hasInline, isSourceBlock, n } from './schema'
 import { linkDefs } from './parse'
+import { isReadOnly } from './read-only'
 import { renderMath, safeStyle } from './render'
 import { styleAttrs } from './html'
 import { tr as t } from '../../shared/i18n'
@@ -318,7 +319,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
 /** The textblock holding the whole selection, if it has inline Markdown. */
 function activeBlock(state: EditorState): number {
   const { $from, $to } = state.selection
-  return state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
+  // Where nothing can be edited, the signs stay hidden.
+  return !isReadOnly(state) && state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
 }
 
 export function livePreview(ctx: LiveContext): Plugin<LiveState> {

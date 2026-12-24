@@ -6,6 +6,7 @@ export const defaultSettings: Settings = {
   checkUpdates: true,
   updateSource: 'auto',
   autoSave: false,
+  keepHistory: true,
   colorMode: 'system',
   theme: 'sujian',
   darkTheme: 'night',

@@ -1,0 +1,273 @@
+/** Earlier versions: kept at each save, shown beside what came of them, and written back. */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { assert, start } from './harness.mjs'
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const now = `# 计划\n\n先把门关好，再开灯。\n\n- 买菜\n- 洗碗\n\n| 名 | 值 |\n| :- | -: |\n| 甲 | 1 |\n| 乙 | 3 |\n\n公式 $a+b$ 在这里。\n\n\`\`\`js\nlet a = 2\n\`\`\`\n\n尾巴\n`
+const old = `# 计划\n\n先把窗关好，再开灯。\n\n后来删掉的一段。\n\n- 买菜\n- 扫地\n- 洗碗\n\n| 名 | 值 |\n| :- | -: |\n| 甲 | 1 |\n| 乙 | 2 |\n\n公式 $a-b$ 在这里。\n\n\`\`\`js\nlet a = 1\n\`\`\`\n\n尾巴\n`
+const older = '# 计划\n\n只有一句。\n'
+const files = { 'a.md': now, 'b.md': '# 乙\n\n乙文\n', 'pic.png': png }
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+let t
+let failed = 0
+let count = 0
+const [part, parts] = (process.argv[2] ?? '1/1').split('/').map(Number)
+const step = async (name, options, fn) => {
+  if (count++ % parts !== part - 1) return
+  t = await start({ files, open: 'a.md', ...options })
+  try { await fn(); assert.deepEqual(t.errors.splice(0), []); console.log(`  ok    history › ${name}`) } catch (e) {
+    failed++
+    await t.shot(`FAIL-history-${name.replace(/\W+/g, '_')}`).catch(() => {})
+    console.log(`  FAIL  history › ${name}\n        ${String(e.stack).split('\n').slice(0, 24).join('\n        ')}`)
+  }
+  await t.close()
+}
+const at = (name) => join(t.work, name)
+const read = (name) => readFileSync(at(name), 'utf8')
+const until = (fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 5000 })
+const folderOf = (name) => join(t.profile, 'history', createHash('sha256').update(at(name).toLowerCase()).digest('hex').slice(0, 24))
+/** Puts versions where the app keeps them: `[text, hours ago]`, the newest first. */
+const seed = (name, ...list) => {
+  const folder = folderOf(name)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'path.txt'), at(name))
+  list.forEach(([text, hours], i) => {
+    const time = Math.floor(Date.now() - hours * HOUR)
+    writeFileSync(join(folder, `${time}-${i ? Math.floor(Date.now() - list[i - 1][1] * HOUR) : time + MINUTE}-${text.replace(/\s+/g, '').length}.gz`), gzipSync(text))
+  })
+}
+const kept = (name) => { const f = folderOf(name); return existsSync(f) ? readdirSync(f).filter((x) => x.endsWith('.gz')).length : 0 }
+/** They are written while the app goes on. */
+const keeps = async (name, n) => { for (let i = 0; i < 60 && kept(name) !== n; i++) await t.page.waitForTimeout(25); assert.equal(kept(name), n) }
+const rows = () => t.page.locator('.history-list button')
+const openPanel = async () => { await t.cmd('history'); await until(() => !document.getElementById('history').hidden && document.querySelector('.history-list').childElementCount) }
+const version = async (i) => { await rows().nth(i).click(); await until((k) => window.__app.version && document.querySelectorAll('.history-list button')[k]?.getAttribute('aria-current'), i) }
+const live = () => until(() => !window.__app.version && !window.__app.tab.left)
+const marks = () => t.page.evaluate(() => Object.fromEntries(['md-was-gone', 'md-was-new', 'md-was-changed', 'md-text-gone', 'md-text-new'].map((c) => [c.slice(3), [...document.querySelectorAll('#write .' + c)].map((x) => x.querySelector('.cm-content')?.textContent ?? x.textContent)])))
+const editing = () => t.page.evaluate(() => document.querySelector('#write').isContentEditable)
+
+await step('each save keeps the text from before, but not of every minute', {}, async () => {
+  await t.press('Control+End')
+  await t.type('一')
+  await t.cmd('save')
+  await until(() => !window.__app.dirty)
+  await keeps('a.md', 1)
+  await t.type('二')
+  await t.cmd('save')
+  await until(() => !window.__app.dirty)
+  await keeps('a.md', 1)
+  await openPanel()
+  assert.equal(await rows().count(), 2)
+  assert.match(await rows().nth(0).textContent(), /现在\+2 字/)
+  // The panel follows what is written, and the text last saved is there as well.
+  await t.page.locator('#write').click()
+  await t.press('Control+End')
+  await t.type('三四')
+  await until(() => document.querySelectorAll('.history-list button').length === 3)
+  assert.match((await rows().allTextContents()).join('|'), /现在\+2 字\|\d+:\d\d 上次保存\+2 字\|\d+:\d\d\d+ 字/)
+  await version(1)
+  assert.equal(await t.page.locator('#version-bar strong').textContent(), '上次保存的内容')
+  assert.deepEqual((await marks())['text-new'], ['三四'])
+  await t.press('Escape')
+  await live()
+  assert.equal(await t.text(), now.trimEnd() + '一二三四\n')
+})
+
+await step('a version is laid out as usual, with what went and what came', {}, async () => {
+  seed('a.md', [old, 2], [older, 50])
+  await openPanel()
+  assert.equal(await rows().count(), 3)
+  assert.match((await rows().allTextContents())[1], /[+]\d+ 字/)
+  await version(1)
+  const m = await marks()
+  assert.deepEqual(m['text-gone'], ['窗', '2', '$a-b$'])
+  assert.equal(m['text-new'][0], '门')
+  assert.equal(m['text-new'][1], '3')
+  assert.deepEqual(m['was-gone'], ['后来删掉的一段。', '扫地', 'let a = 1'])
+  assert.deepEqual(m['was-new'], ['let a = 2'])
+  await t.shot('history')
+  assert.equal(await editing(), false)
+  assert.match(await t.page.locator('.version-count').textContent(), /^1 \/ \d$/)
+  // The arrow keys go through the list.
+  await t.press('ArrowDown')
+  await until(() => /昨天|前|月/.test(document.querySelector('#version-bar strong').textContent) && document.querySelector('#write').textContent.includes('只有一句'))
+  await t.press('ArrowUp')
+  await until(() => document.querySelector('#write').textContent.includes('扫地'))
+  await t.page.locator('#version-bar label').click()
+  await until(() => !document.querySelector('#write :is(.md-was-gone, .md-text-new)'))
+  assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.doc.textContent.includes('let a = 2')), false)
+  await t.page.locator('.version-copy').click()
+  assert.equal((await t.app.evaluate(({ clipboard }) => clipboard.readText())).replaceAll('\r\n', '\n'), old)
+  await t.press('Escape')
+  await live()
+  assert.equal(await editing(), true)
+  assert.equal(await t.text(), now)
+})
+
+await step('nothing can be changed while a version is in view, and nothing is written', { settings: { autoSave: true } }, async () => {
+  seed('a.md', [old, 2])
+  await t.press('Control+End')
+  await t.type('新')
+  await openPanel()
+  await version((await rows().count()) - 1)
+  const saved = read('a.md')
+  assert.equal(saved, now.trimEnd() + '新\n')
+  await t.page.locator('#write p').first().click()
+  await t.type('不行')
+  await t.press('Enter', 'Backspace', 'Delete', 'Control+b', 'Control+s', 'Control+z', 'Control+x', 'Control+v', 'Tab', 'Control+/')
+  await t.page.locator('#write .cm-content').first().click()
+  await t.type('也不行')
+  for (const id of ['strong', 'codeBlock', 'sourceMode', 'saveAs', 'undo', 'imagesClean', 'replace', 'deleteFile']) await t.cmd(id)
+  assert.ok(await t.page.locator('.md-toast').textContent().then((x) => x.includes('正在看历史版本')))
+  await t.page.waitForTimeout(1800)
+  assert.equal(read('a.md'), saved)
+  assert.ok(await t.page.evaluate(() => !!window.__app.version))
+  await t.page.locator('.version-back').click()
+  await live()
+  assert.equal(await t.text(), saved)
+  // What was typed before can still be undone.
+  await t.page.locator('#write').click()
+  await t.press('Control+z')
+  assert.equal(await t.text(), now)
+})
+
+await step('restoring writes the version, keeps the text of now, and can be undone', {}, async () => {
+  const loose = old.replace('- 买菜\n- 扫地', '*  买菜\n*  扫地').replace('- 洗碗', '*  洗碗')
+  seed('a.md', [loose, 2])
+  await t.press('Control+End')
+  await t.type('还没存')
+  await openPanel()
+  await version(2)
+  await t.page.locator('.version-restore').click()
+  await live()
+  await until(() => window.__app.editor.getText().includes('扫地'))
+  assert.equal(await t.text(), loose)
+  await t.press('Control+z')
+  // To the letter, also what was never edited.
+  assert.equal(await t.text(), now.trimEnd() + '还没存\n')
+  await t.press('Control+y')
+  assert.equal(await t.text(), loose)
+  await t.cmd('save')
+  await until(() => !window.__app.dirty)
+  assert.equal(read('a.md'), loose)
+  await until(() => !document.querySelector('.history-list').textContent.includes('上次保存'))
+  assert.equal(await rows().count(), 3)
+  await version(1)
+  assert.equal(await t.page.evaluate(() => window.__app.version.text), now.trimEnd() + '还没存\n')
+})
+
+await step('works from source mode, and with several documents', { settings: { sidebarVisible: true, sidebarMode: 'files' } }, async () => {
+  seed('a.md', [old, 2])
+  seed('b.md', ['# 乙\n\n从前\n', 30])
+  await t.cmd('sourceMode')
+  await openPanel()
+  await version(1)
+  assert.equal(await t.page.locator('#source').isHidden(), true)
+  await t.press('Escape')
+  await live()
+  assert.equal(await t.page.locator('#source').isVisible(), true)
+  await version(1)
+  await t.page.locator('.version-restore').click()
+  await live()
+  assert.equal(await t.text(), old)
+  await t.press('Control+z')
+  assert.equal(await t.text(), now)
+  // Another file: the list is about that one.
+  await version(1)
+  await t.page.locator(`.file-node[title$="b.md"]`).dblclick()
+  await until(() => window.__app.name === 'b.md' && document.querySelectorAll('.history-list button').length === 2)
+  await version(1)
+  assert.deepEqual((await marks())['text-gone'], ['从前'])
+  await t.press('Control+Tab')
+  await until(() => window.__app.name === 'a.md' && !window.__app.version && !window.__app.editor.view.dom.isConnected === false)
+  assert.equal(await t.text(), now)
+  // By the menu of the side bar.
+  await t.cmd('history')
+  await until(() => document.getElementById('history').hidden)
+  await t.app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('popup-menu'); ipcMain.handle('popup-menu', () => 'history') })
+  await t.page.locator(`.file-node[title$="b.md"]`).click({ button: 'right' })
+  await until(() => window.__app.name === 'b.md' && !document.getElementById('history').hidden)
+})
+
+await step('another program: the text from before is kept, and news waits for the present', {}, async () => {
+  writeFileSync(at('a.md'), now + '\n别人写的\n')
+  await until(() => window.__app.editor.getText().includes('别人写的'))
+  await until(() => window.__app.file.mtime > 0)
+  await openPanel()
+  await until(() => document.querySelectorAll('.history-list button').length === 2)
+  await version(1)
+  assert.equal(await t.page.evaluate(() => window.__app.version.text), now)
+  writeFileSync(at('a.md'), now + '\n又写了\n')
+  await until(() => !!window.__app.tab.news)
+  assert.ok(await t.page.evaluate(() => !!window.__app.version))
+  await t.press('Escape')
+  await until(() => window.__app.editor.getText().includes('又写了'))
+  // Deleted while a version is in view: the text is still there, and unsaved.
+  await version(1)
+  renameSync(at('a.md'), at('weg.txt'))
+  await until(() => window.__app.tab.news === null)
+  await t.press('Escape')
+  await live()
+  assert.equal(await t.text(), now + '\n又写了\n')
+  assert.equal(await t.page.evaluate(() => window.__app.dirty), true)
+})
+
+await step('versions go along when a file is renamed, and know the names of pictures', { files: { ...files, 'p.md': '# 图\n\n## 甲\n\n![](image_md/甲-1-x.png)\n', 'image_md/甲-1-x.png': png }, open: 'p.md', settings: { sidebarVisible: true, sidebarMode: 'files' } }, async () => {
+  await t.caret('甲', 1)
+  await t.type('乙')
+  await t.cmd('save')
+  await until(() => !window.__app.dirty)
+  const name = readdirSync(at('image_md'))[0]
+  assert.notEqual(name, '甲-1-x.png')
+  await openPanel()
+  await version(1)
+  await until(() => document.querySelector('#write .md-image img')?.naturalWidth === 1)
+  assert.ok(await t.page.evaluate((x) => window.__app.version.text.includes(x) && window.__app.version.text.includes('## 甲\n'), name))
+  await t.page.evaluate((p) => window.__app.sidebar.op('rename', p, 'q.md'), at('p.md'))
+  await until(() => window.__app.name === 'q.md')
+  assert.equal(await t.page.evaluate(() => !!window.__app.version), true)
+  await t.press('Escape')
+  await live()
+  await until(() => document.querySelectorAll('.history-list button').length === 2)
+  await keeps('q.md', 1)
+  assert.equal(kept('p.md'), 0)
+})
+
+await step('closing the window from a version asks about unsaved text', {}, async () => {
+  seed('a.md', [old, 2])
+  await t.press('Control+End')
+  await t.type('没存')
+  await openPanel()
+  await version(2)
+  await t.answer(2, 0)
+  await t.app.evaluate(({ dialog }) => { globalThis.__asked = 0; const before = dialog.showMessageBox; dialog.showMessageBox = async (...a) => { globalThis.__asked++; return before(...a) } })
+  await t.cmd('requestClose')
+  await live()
+  assert.equal(await t.app.evaluate(() => globalThis.__asked), 1)
+  assert.equal(await t.text(), now.trimEnd() + '没存\n')
+})
+
+await step('the preferences turn it off and clear it', { settings: { keepHistory: false } }, async () => {
+  seed('a.md', [old, 2])
+  await t.press('Control+End')
+  await t.type('一')
+  await t.cmd('save')
+  await until(() => !window.__app.dirty)
+  await keeps('a.md', 1)
+  await openPanel()
+  assert.match(await t.page.locator('.history-list p').textContent(), /关闭/)
+  const [prefs] = await Promise.all([t.app.waitForEvent('window'), t.cmd('preferences')])
+  await prefs.waitForSelector('#clear-history:enabled')
+  assert.match(await prefs.locator('#history-size').textContent(), /占用 1 KB/)
+  await t.answer(0)
+  await prefs.locator('#clear-history').click()
+  await prefs.waitForSelector('#clear-history:disabled')
+  assert.equal(kept('a.md'), 0)
+})
+
+process.exitCode = failed ? 1 : 0

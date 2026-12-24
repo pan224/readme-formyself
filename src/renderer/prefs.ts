@@ -43,6 +43,16 @@ const text = (key: Key<string>, label: string, placeholder: string, note?: strin
   row(label, h('input', { type: 'text', id: `pref-${key}`, value: settings[key], placeholder, spellcheck: false, onchange: (e: Event) => set({ [key]: (e.target as HTMLInputElement).value }) }), note)
 const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => cinnabar.mainCommand(command) }, action), note)
 const title = (t: string) => h('h3', null, t)
+const historyRow = () => {
+  const note = h('small', { id: 'history-size' })
+  const clear = h('button', { type: 'button', id: 'clear-history', onclick: async () => show(await cinnabar.clearHistory()) }, tr('清空…', 'Delete…'))
+  const show = (bytes: number) => {
+    clear.disabled = !bytes
+    note.textContent = bytes ? tr('占用 ', 'They take ') + (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`) : tr('还没有历史版本', 'There are none yet')
+  }
+  void cinnabar.historySize().then(show)
+  return h('label', { className: 'row' }, h('span', null, tr('已保留的版本', 'Versions kept'), note), clear)
+}
 const themeOptions = () => themes.map((t): [string, string] => [t.id, t.label])
 
 let chooser: ReturnType<typeof themeChooser> | null = null
@@ -57,6 +67,8 @@ const pages: [string, () => HTMLElement[]][] = [
     select('updateSource', tr('下载线路', 'Download from'), [['auto', tr('自动选最快的', 'Whatever is fastest')], ['official', tr('官方线路 (GitHub)', 'GitHub')], ['mirror', tr('镜像源', 'Mirrors')]], tr('自动会同时用官方线路和镜像，哪条快就多用哪条。镜像是第三方的加速服务，只用来下载安装包；新版信息和校验值始终来自 GitHub，对不上就不会安装。', 'The first uses GitHub and mirrors side by side, and more of whichever is faster. Mirrors are services of others and only send the installer; what is new and its checksum always come from GitHub, and a file that does not match is never installed.')),
     title(tr('保存', 'Save')),
     check('autoSave', tr('自动保存', 'Auto save'), tr('停止输入后自动写入已保存过的文件。未保存的内容始终会留有恢复草稿。', 'Writes named files shortly after you stop typing. Unsaved text always keeps a recovery draft.')),
+    check('keepHistory', tr('保留历史版本', 'Keep earlier versions'), tr('每次保存前留下原来的文字，在“文件 → 历史版本”里查看和恢复。最近一天的全部保留，往后每天、每周各留一份，满一年删除。只有文字，不含图片；存放在本软件自己的文件夹里。', 'Before each save the old text is kept; see and restore it with File → Version History. All of the last day stay, then one for each day and later for each week, up to a year. Text only, no pictures, in a folder of this app.')),
+    historyRow(),
     select('defaultLineEnding', tr('新文件的换行符', 'Line ending for new files'), [['crlf', 'Windows (CRLF)'], ['lf', 'Unix (LF)']]),
     title(tr('语言', 'Language')),
     select('language', tr('界面语言', 'Interface language'), [['auto', tr('跟随系统', 'System')], ['zh', '简体中文'], ['en', 'English']], tr('重新打开窗口后完全生效', 'Applies fully to newly opened windows')),
