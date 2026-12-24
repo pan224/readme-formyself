@@ -99,6 +99,24 @@ await suite('modes', { ignore: /inline event handler/, files: { 'doc.md': MD }, 
     await t.page.evaluate(() => window.cinnabar.setSettings({ language: 'en' }))
     await t.page.waitForTimeout(150)
     assert.equal((await labels())[0], '&File')
+  },
+  // CodeMirror 6.44.4 went round and round there until its memory was full, and lost what was typed.
+  'typing in the source of a long document, also at the end of the part that is drawn': async (t) => {
+    await t.load(Array.from({ length: 3000 }, (_, i) => `第 ${i} 行`).join('\n'))
+    await t.cmd('sourceMode')
+    for (const where of ['drawn', 'last', 'first']) {
+      await t.page.evaluate((w) => {
+        const cm = window.__app.editor.source
+        cm.scrollDOM.scrollTop = 0
+        cm.focus()
+        cm.dispatch({ selection: { anchor: { drawn: cm.viewport.to, last: cm.state.doc.length, first: 0 }[w] } })
+      }, where)
+      await t.type('字')
+      await t.press('Enter')
+      await t.type('字')
+    }
+    assert.equal((await t.text()).match(/字/g).length, 6)
+    await t.cmd('sourceMode')
   }
 })
 void existsSync; void root
