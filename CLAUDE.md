@@ -90,7 +90,7 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 
 ### Earlier versions
 
-`main/history.ts` keeps the text that a save, a restore or another program is about to replace, in the profile and never beside the document. A version is therefore always a text of before; what is in the file now is not among them. It also notes when `ImageActions` renamed pictures, and gives out old texts with the names of today.
+`main/history.ts` keeps the text that a save, a restore or another program is about to replace, in the profile and never beside the document. A version is therefore always a text of before; what is in the file now is not among them. It also notes when `ImageActions` renamed pictures, and gives out old texts with the names of today. `ui/history.ts` is the drawer at the foot of the side bar that lists them, and the bar above a version in view.
 
 - While a version is in view (`App.version`), the document has been put aside as if another tab were shown: `tab.left` is set *for the tab in view*. So whatever asks for the text, the state or the path of the document in view must look at `tab.left` first (`dirty`, `isUnsaved`, `keepPlace`, `setPath`, `tellNews`, `save`), and `enter(tab)` brings the document back. Commands run only if `WHILE_READING` names them.
 - `Editor.peek` shows it, in a view of its own whose state cannot be changed (`read-only.ts`). A plugin that offers editing does not belong in `fixedState`.

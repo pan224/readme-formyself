@@ -141,13 +141,14 @@ export class App {
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
     this.find = new FindBar($('main'), this.editor)
-    this.history = new HistoryPanel($('history'), $('version-bar'), {
+    const drawer = h('section', { id: 'history', ariaLabel: tr('历史版本', 'Version history') })
+    this.history = new HistoryPanel(drawer, $('version-bar'), {
       show: (entry) => void this.showVersion(entry),
       restore: () => void this.inTurn(() => this.restore()),
       copy: () => { if (this.version) { window.cinnabar.writeClipboard({ text: this.version.text }); toast(tr('已复制这一版的全文', 'Copied the whole text of this version')) } },
       mark: () => void this.inTurn(async () => { if (this.version) this.peek(this.editor.place) }),
       step: (by) => this.stepChange(by),
-      close: () => this.run('history')
+      open: (open) => void this.inTurn(() => this.openHistory(open))
     })
     this.sidebar = new Sidebar($('sidebar'), {
       settings: () => this.settings,
@@ -175,6 +176,7 @@ export class App {
       history: (path) => void this.openPath(path).then(() => this.inTurn(() => this.openHistory(true, path))),
       focusEditor: () => this.editor.focus()
     })
+    $('sidebar').append(drawer)
     this.toolbox = new Toolbox($('toolbox'), {
       run: (id, arg) => this.run(id, arg),
       state: () => (this.editor.source ? null : formatAt(this.editor.view.state, this.editor)),
@@ -226,7 +228,6 @@ export class App {
   /** Width of the window without the side bar. */
   private get room(): number { return window.innerWidth - (this.settings.sidebarVisible ? $('sidebar').offsetWidth : 0) }
   private get toolboxForm(): ToolboxForm {
-    if (this.historyOpen) return null
     if (this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX)) return 'full'
     return this.settings.toolboxStrip && this.room >= ROOM_WITH_STRIP ? 'strip' : null
   }
@@ -234,8 +235,8 @@ export class App {
     const form = this.toolboxForm
     // Beside the text there would be nothing left of it, so the toolbox lies over it.
     $('toolbox').classList.toggle('over', form === 'full' && this.room < ROOM_BESIDE_TOOLBOX)
-    if (this.toolbox.form === form && $('history').hidden === !this.historyOpen) return
-    this.editor.keepPlace(() => { this.toolbox.show(form); $('history').hidden = !this.historyOpen; document.body.classList.toggle('has-toolbox', !!form || this.historyOpen) })
+    if (this.toolbox.form === form) return
+    this.editor.keepPlace(() => { this.toolbox.show(form); document.body.classList.toggle('has-toolbox', !!form) })
     this.status.toolbox.classList.toggle('on', form === 'full')
     if (this.themeReady) reportFrame(this.themeDark)
     this.pushMenu()
@@ -363,10 +364,11 @@ export class App {
     const target = e.target as HTMLElement
     const inField = target.matches('input,textarea,select') || !!target.closest('dialog')
     if (e.key === 'Escape' && !id && this.find.isOpen && !inField) { this.find.close(); return }
-    if (e.key === 'Escape' && !id && this.historyOpen && !target.closest('dialog, #find-bar, #sidebar')) {
+    const inList = !!target.closest('#history')
+    if (e.key === 'Escape' && !id && this.historyOpen && (inList || !target.closest('dialog, #find-bar, #sidebar'))) {
       // Back to the present first, and then the list goes.
       if (this.version) { e.preventDefault(); void this.showVersion(null); return }
-      if (target.closest('#history')) { this.run('history'); return }
+      if (inList) { this.run('history'); return }
     }
     if (!id || (inField && !GLOBAL.has(id))) return
     // The dialog belongs to the document below it.
@@ -584,7 +586,9 @@ export class App {
     if (path !== this.file.path && !samePath(path, this.file.path)) return
     if (!open && this.tab.left) await this.showNow(this.tab)
     this.historyOpen = open
-    this.showToolbox()
+    this.history.setOpen(open)
+    // It is a part of the side bar.
+    if (open && !this.settings.sidebarVisible) { this.editor.keepPlace(() => this.patch({ sidebarVisible: true })); void this.sidebar.draw() }
     if (open) { await this.listVersions(); this.history.focus() } else this.editor.focus()
   }
   private async listVersions(): Promise<void> {
@@ -628,6 +632,7 @@ export class App {
     document.body.classList.toggle('has-version', !!v)
     // Nothing has the caret that this mode follows.
     document.body.classList.toggle('on-focus-mode', this.focusMode && !v)
+    this.toolbox.rest(!!v)
     this.history.show(v?.entry ?? null)
   }
   private stepChange(by: -1 | 0 | 1): void {
@@ -994,7 +999,7 @@ export class App {
     saveAs: () => this.save({ as: true }),
     quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
     reopenEncoding: (enc) => void this.inTurn(async () => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.tab.id, this.file.path, String(enc)); if (f) this.reload(f) } }),
-    history: () => void this.inTurn(() => this.openHistory(!this.historyOpen)),
+    history: () => void this.inTurn(() => this.openHistory(!(this.historyOpen && this.settings.sidebarVisible))),
     revealFile: () => { if (this.file.path) window.cinnabar.reveal(this.file.path) },
     revealInSidebar: () => { if (this.file.path) this.sidebar.reveal(this.file.path) },
     deleteFile: async () => {
@@ -1117,8 +1122,6 @@ export class App {
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {
       const show = this.toolboxForm !== 'full'
-      // They have the same place.
-      if (this.historyOpen) void this.inTurn(() => this.openHistory(false))
       this.toolboxWanted = show
       const held = $('toolbox').contains(document.activeElement)
       this.patch({ toolboxVisible: show })

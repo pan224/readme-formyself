@@ -1,4 +1,4 @@
-/** Earlier versions of the document: the list at the right, and the bar above the text while one of them is in view. */
+/** Earlier versions of the document: a drawer at the foot of the side bar, and the bar above the text while one of them is in view. */
 import type { DocVersion } from '../../shared/types'
 import { tr } from '../../shared/i18n'
 import { h, icon } from './dom'
@@ -12,7 +12,8 @@ export interface HistoryHost {
   mark(): void
   /** Goes to the next change, or the one before. */
   step(by: 1 | -1): void
-  close(): void
+  /** The drawer is to be open, or closed. */
+  open(open: boolean): void
 }
 
 export interface VersionList {
@@ -25,6 +26,7 @@ export interface VersionList {
   on: boolean
 }
 
+const HEIGHT = 'history-height'
 const two = (x: number) => String(x).padStart(2, '0')
 const clock = (time: number) => { const d = new Date(time); return `${d.getHours()}:${two(d.getMinutes())}` }
 
@@ -41,7 +43,8 @@ export const versionName = (v: DocVersion): string => (v.id === 'file' ? tr('上
 const difference = (by: number) => tr(`${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} 字`, `${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} chars`)
 
 export class HistoryPanel {
-  private list = h('div', { className: 'history-list' })
+  private list = h('div', { className: 'history-list', hidden: true })
+  private head = h('button', { type: 'button', className: 'history-head', title: tr('点一下展开，也可以按住往上拉', 'Click to open it, or pull it up'), ariaExpanded: 'false' }, h('span', null, tr('历史版本', 'Version history')), icon('up'))
   private title = h('strong')
   private count = h('span', { className: 'version-count', role: 'status' })
   private steps: HTMLElement
@@ -49,8 +52,8 @@ export class HistoryPanel {
   private shown: string | null = null
 
   constructor(private panel: HTMLElement, private bar: HTMLElement, private host: HistoryHost) {
-    panel.append(h('header', null, h('h2', null, tr('历史版本', 'Version history')),
-      h('button', { type: 'button', className: 'history-close', title: tr('关闭 (Esc)', 'Close (Esc)'), ariaLabel: tr('关闭', 'Close'), onclick: () => host.close() }, icon('close'))), this.list)
+    panel.append(this.head, this.list)
+    this.pull()
     this.list.onkeydown = (e) => {
       const rows = [...this.list.querySelectorAll('button')]
       const at = rows.indexOf(document.activeElement as HTMLButtonElement)
@@ -72,6 +75,41 @@ export class HistoryPanel {
   }
 
   get marked(): boolean { return this.box.checked }
+
+  private get isOpen(): boolean { return !this.list.hidden }
+  setOpen(open: boolean): void {
+    if (open === this.isOpen) return
+    this.list.hidden = !open
+    this.head.ariaExpanded = String(open)
+    this.panel.classList.toggle('open', open)
+    this.panel.style.height = open ? localStorage.getItem(HEIGHT) ?? '' : ''
+  }
+
+  /** A click opens and closes the drawer; held, its head can be pulled up as far as one likes, and down until it closes. */
+  private pull(): void {
+    const { head, panel } = this
+    let pulled = false
+    head.onclick = () => { if (!pulled) this.host.open(!this.isOpen) }
+    head.onpointerdown = (e) => {
+      pulled = false
+      if (e.button) return
+      const foot = e.clientY + panel.offsetHeight
+      head.setPointerCapture(e.pointerId)
+      head.onpointermove = (ev) => {
+        if (!pulled && Math.abs(ev.clientY - e.clientY) < 5) return
+        if (!pulled) { pulled = true; if (!this.isOpen) { this.setOpen(true); this.host.open(true) } }
+        panel.style.height = `${Math.max(head.offsetHeight, foot - ev.clientY)}px`
+      }
+      head.onpointerup = head.onpointercancel = () => {
+        head.onpointermove = head.onpointerup = head.onpointercancel = null
+        if (!pulled) return
+        // As high as it can be, not as high as it was pulled.
+        const height = panel.offsetHeight
+        if (height < head.offsetHeight + 40) this.host.open(false)
+        else localStorage.setItem(HEIGHT, panel.style.height = `${height}px`)
+      }
+    }
+  }
 
   set({ versions, file, chars, on }: VersionList): void {
     const held = this.list.contains(document.activeElement)
@@ -121,5 +159,5 @@ export class HistoryPanel {
       if (on) { x.setAttribute('aria-current', 'true'); x.scrollIntoView({ block: 'nearest' }) } else x.removeAttribute('aria-current')
     }
   }
-  focus(): void { (this.list.querySelector<HTMLElement>('[aria-current]') ?? this.panel.querySelector<HTMLElement>('.history-close'))?.focus() }
+  focus(): void { (this.list.querySelector<HTMLElement>('[aria-current]') ?? this.head).focus() }
 }

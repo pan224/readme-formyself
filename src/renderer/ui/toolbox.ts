@@ -177,6 +177,12 @@ export class Toolbox {
     this.update()
   }
 
+  /** While nothing can be changed, nothing here can be pressed. */
+  rest(on: boolean): void {
+    this.shut()
+    this.el.querySelector<HTMLElement>('.tool-scroll')!.inert = on
+  }
+
   /** Puts a group behind a button, which only the strip shows. */
   private drawer(label: string, sign: HTMLElement, ...content: HTMLElement[]): HTMLElement {
     const body = h('div', { className: 'tool-body' }, ...content)

@@ -45,7 +45,7 @@ const kept = (name) => { const f = folderOf(name); return existsSync(f) ? readdi
 /** They are written while the app goes on. */
 const keeps = async (name, n) => { for (let i = 0; i < 60 && kept(name) !== n; i++) await t.page.waitForTimeout(25); assert.equal(kept(name), n) }
 const rows = () => t.page.locator('.history-list button')
-const openPanel = async () => { await t.cmd('history'); await until(() => !document.getElementById('history').hidden && document.querySelector('.history-list').childElementCount) }
+const openPanel = async () => { await t.cmd('history'); await until(() => document.querySelector('#history.open') && document.querySelector('.history-list').childElementCount) }
 const version = async (i) => { await rows().nth(i).click(); await until((k) => window.__app.version && document.querySelectorAll('.history-list button')[k]?.getAttribute('aria-current'), i) }
 const live = () => until(() => !window.__app.version && !window.__app.tab.left)
 const marks = () => t.page.evaluate(() => Object.fromEntries(['md-was-gone', 'md-was-new', 'md-was-changed', 'md-text-gone', 'md-text-new'].map((c) => [c.slice(3), [...document.querySelectorAll('#write .' + c)].map((x) => x.querySelector('.cm-content')?.textContent ?? x.textContent)])))
@@ -161,6 +161,48 @@ await step('restoring writes the version, keeps the text of now, and can be undo
   assert.equal(await t.page.evaluate(() => window.__app.version.text), now.trimEnd() + '还没存\n')
 })
 
+await step('a drawer at the foot of the side bar: clicked open, pulled up, and closed again', { settings: { sidebarVisible: true, sidebarMode: 'files', toolboxVisible: true, toolboxStrip: true } }, async () => {
+  seed('a.md', [old, 2], [older, 50])
+  const head = t.page.locator('.history-head')
+  const size = () => t.page.evaluate(() => { const [h, s] = ['#history', '#sidebar'].map((x) => document.querySelector(x).getBoundingClientRect()); return { height: Math.round(h.height), foot: Math.round(s.bottom - h.bottom), all: s.height, open: !!document.querySelector('#history.open') } })
+  const pull = async (by) => { const b = await head.boundingBox(); await t.page.mouse.move(b.x + 40, b.y + 10); await t.page.mouse.down(); await t.page.mouse.move(b.x + 40, b.y + 10 - by / 2); await t.page.mouse.move(b.x + 40, b.y + 10 - by); await t.page.mouse.up() }
+  const closed = await size()
+  assert.ok(closed.height < 40 && closed.foot === 0 && !closed.open, JSON.stringify(closed))
+  await head.click()
+  await until(() => document.querySelectorAll('.history-list button').length === 3)
+  const open = await size()
+  assert.ok(open.open && open.foot === 0 && open.height > 200 && open.height < open.all / 2, JSON.stringify(open))
+  // The toolbox stays where it is, but does nothing while a version is in view.
+  await version(1)
+  assert.equal(await t.page.locator('#toolbox').isVisible(), true)
+  assert.equal(await t.page.evaluate(() => document.querySelector('.tool-scroll').inert), true)
+  await t.shot('history-drawer')
+  await t.press('Escape')
+  await live()
+  assert.equal(await t.page.evaluate(() => document.querySelector('.tool-scroll').inert), false)
+  await head.click()
+  await until(() => !document.querySelector('#history.open'))
+  assert.equal((await size()).height, closed.height)
+  // Pulled up, it stays as high as that, also the next time.
+  await pull(300)
+  await until(() => document.querySelectorAll('.history-list button').length === 3)
+  const pulled = await size()
+  assert.ok(Math.abs(pulled.height - closed.height - 300) <= 2 && pulled.open, JSON.stringify(pulled))
+  await pull(-2000)
+  await until(() => !document.querySelector('#history.open'))
+  await head.click()
+  await until(() => document.querySelector('#history.open'))
+  assert.equal((await size()).height, pulled.height)
+  // Never over the tabs of the side bar.
+  await pull(3000)
+  assert.ok((await size()).height <= open.all - 128)
+  assert.equal(await t.page.locator('.sidebar-tab').first().isVisible(), true)
+  // Without the side bar the command brings both.
+  await t.cmd('toggleSidebar')
+  await t.cmd('history')
+  await until(() => !document.getElementById('sidebar').hidden && document.querySelector('#history.open'))
+})
+
 await step('works from source mode, and with several documents', { settings: { sidebarVisible: true, sidebarMode: 'files' } }, async () => {
   seed('a.md', [old, 2])
   seed('b.md', ['# 乙\n\n从前\n', 30])
@@ -188,10 +230,10 @@ await step('works from source mode, and with several documents', { settings: { s
   assert.equal(await t.text(), now)
   // By the menu of the side bar.
   await t.cmd('history')
-  await until(() => document.getElementById('history').hidden)
+  await until(() => !document.querySelector('#history.open'))
   await t.app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('popup-menu'); ipcMain.handle('popup-menu', () => 'history') })
   await t.page.locator(`.file-node[title$="b.md"]`).click({ button: 'right' })
-  await until(() => window.__app.name === 'b.md' && !document.getElementById('history').hidden)
+  await until(() => window.__app.name === 'b.md' && !!document.querySelector('#history.open'))
 })
 
 await step('another program: the text from before is kept, and news waits for the present', {}, async () => {

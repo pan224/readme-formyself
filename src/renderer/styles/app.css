@@ -66,20 +66,22 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .unsaved .tab-close:not(:hover)::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--active-file-border-color); }
 .tab.dragged { z-index: 1; background: var(--bg-color); box-shadow: 0 2px 9px rgba(0, 0, 0, .22); }
 
-/* Earlier versions: the list takes the place of the toolbox. */
-#history { display: flex; flex-direction: column; grid-area: 2 / 3 / 5 / 4; width: clamp(168px, 32vw, 228px); min-height: 0; background: var(--side-bar-bg-color); border-left: var(--window-border); color: var(--control-text-color); font: 13px/1.5 var(--ui-font); user-select: none; }
-#history header { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; }
-#history h2 { margin: 0; font: 600 13px/26px var(--ui-font); color: var(--control-text-hover-color); }
-#history h3 { margin: 12px 8px 3px; font: 12px/1.5 var(--ui-font); }
-#history p { margin: 12px 8px; font-size: 12px; line-height: 1.7; }
-#history button { font: inherit; color: inherit; background: none; border: 0; border-radius: 5px; cursor: pointer; }
-.history-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
-.history-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 12px; }
-.history-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 5px 8px; text-align: left; }
+/* Earlier versions: a drawer at the foot of the side bar. */
+#history { display: flex; flex-direction: column; flex: none; max-height: calc(100% - 130px); border-top: var(--window-border); }
+#history.open { height: 42%; }
+#sidebar:has(#history.open) .sidebar-links { max-height: 24%; }
+#sidebar .history-head { display: flex; align-items: center; justify-content: space-between; flex: none; height: 32px; padding: 0 12px 0 14px; border-radius: 0; touch-action: none; }
+.history-head .icon { transition: transform .12s; }
+.open > .history-head { color: var(--control-text-hover-color); cursor: ns-resize; }
+.open > .history-head .icon { transform: rotate(180deg); }
+#history h3 { margin: 8px 8px 2px; font: 12px/1.5 var(--ui-font); }
+#history p { margin: 10px 8px; font-size: 12px; line-height: 1.7; }
+.history-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 8px; }
+#history .history-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; min-height: 27px; padding: 3px 8px; border-radius: 5px; text-align: left; }
 .history-list button span { min-width: 0; color: var(--control-text-hover-color); font-variant-numeric: tabular-nums; }
 .history-list small { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
-#history button:hover { background: var(--item-hover-bg-color); }
-#history [aria-current], #history [aria-current]:hover { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
+#history button:focus-visible { outline-offset: -2px; }
+#history .history-list [aria-current] { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
 #history [aria-current] span { color: inherit; }
 #version-bar { position: absolute; inset: 0 0 auto; z-index: 31; height: 42px; container-type: inline-size; background: var(--side-bar-bg-color); border-bottom: 1px solid rgba(128, 128, 128, .25); color: var(--control-text-color); font: 13px/1.5 var(--ui-font); user-select: none; }
 #version-bar > div { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 8px 0 16px; }
@@ -95,6 +97,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .version-steps { display: flex; align-items: center; white-space: nowrap; }
 .version-count { margin-right: 4px; font-variant-numeric: tabular-nums; }
 .version-steps.none button { display: none; }
+.has-version .tool-scroll { opacity: .4; }
 .has-version #content { top: 42px; }
 .has-version #find-bar { top: 42px; }
 @container (max-width: 560px) { #version-bar > div { gap: 6px; padding-left: 10px; } #version-bar .version-copy { display: none; } }
