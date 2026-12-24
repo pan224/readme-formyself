@@ -179,6 +179,7 @@ export class Editor implements LiveContext {
         // Something that was still under way when its document was left.
         if (view !== this.view) return
         const changed = !state.doc.eq(before.doc)
+        if (tr.scrolledIntoView) this.offscreen.arrived()
         if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
         if (changed || !state.selection.eq(before.selection)) {
           if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
@@ -187,7 +188,14 @@ export class Editor implements LiveContext {
         const old = this.addresses?.track(before, tr, state)
         if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
       },
-      handleScrollToSelection: () => (this.offscreen.drawAround(view.state.selection.$head.index(0)), this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
+      handleScrollToSelection: () => {
+        const { head, $head } = view.state.selection
+        this.offscreen.drawAround($head.index(0))
+        this.offscreen.aimAt(view.domAtPos(head).node)
+        if (!this.typewriter || !host.settings().typewriterAlwaysCenter) return false
+        this.centerCaret()
+        return true
+      },
       scrollThreshold: { top: 40 + this.cover, bottom: 60, left: 0, right: 0 },
       scrollMargin: { top: 40 + this.cover, bottom: 80, left: 0, right: 0 },
       handleDrop: (view, e, _slice, moved) => {
@@ -270,7 +278,7 @@ export class Editor implements LiveContext {
   }
   private bringToTop({ block, above }: { block: number; above: number }): void {
     const box = this.view.dom.children[block]?.getBoundingClientRect()
-    if (box) this.offscreen.scrollBy(box.top + above * box.height - this.content.getBoundingClientRect().top)
+    if (box) this.offscreen.scrollBy(box.top + above * box.height - this.content.getBoundingClientRect().top, true)
   }
 
   /** What is in view, for `keepStill`. */
@@ -307,10 +315,7 @@ export class Editor implements LiveContext {
 
   /** Runs a change of layout and keeps the line at the top of the window where it is. */
   keepPlace(change: () => void): void {
-    const top = this.atTop()
-    change()
-    if (top) this.bringToTop(top)
-    this.offscreen.measureSoon()
+    this.offscreen.keep(change)
   }
 
   /** Where the reader is, or null at the very start. */
@@ -710,6 +715,18 @@ export class Editor implements LiveContext {
     const code = isSourceBlock($from.parent) ? CM.findFromDOM(this.view.nodeDOM($from.before()) as HTMLElement) : null
     const top = (code ? code.documentTop + code.lineBlockAt(Math.min($from.parentOffset, code.state.doc.length)).top : this.view.coordsAtPos($from.pos).top) - this.content.getBoundingClientRect().top
     this.content.scrollTo({ top: this.content.scrollTop + top - 30 - this.cover })
+    this.offscreen.aimAt(this.view.domAtPos($from.pos).node)
+    this.offscreen.arrived()
+  }
+  /** Brings the selection into view while something else has the focus. */
+  reveal(): void {
+    const { $from } = this.view.state.selection
+    this.offscreen.drawAround($from.index(0))
+    const c = this.view.coordsAtPos($from.pos)
+    const box = this.content.getBoundingClientRect()
+    if (c.top < box.top + 60 || c.bottom > box.bottom - 40) this.content.scrollBy({ top: c.top - box.top - box.height / 3 })
+    this.offscreen.aimAt(this.view.domAtPos($from.pos).node)
+    this.offscreen.arrived()
   }
   /** Moves to a zero-based source line, e.g. from a folder search result. */
   jumpToLine(line: number): void {
@@ -724,7 +741,9 @@ export class Editor implements LiveContext {
 
   centerCaret(): void {
     requestAnimationFrame(() => {
-      this.offscreen.drawAround(this.view.state.selection.$head.index(0))
+      const block = this.view.state.selection.$head.index(0)
+      this.offscreen.drawAround(block)
+      this.offscreen.drawNew(block)
       const active = document.activeElement?.closest('.cm-editor') ? window.getSelection()?.getRangeAt(0).getBoundingClientRect() : null
       const c = active?.height ? active : this.view.coordsAtPos(this.view.state.selection.head)
       const box = this.content.getBoundingClientRect()

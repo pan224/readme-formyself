@@ -108,10 +108,7 @@ export class FindBar {
     if (source) (dir > 0 ? cmNext : cmPrev)(source)
     else {
       findMatch(dir)(view.state, view.dispatch)
-      view.dispatch(view.state.tr.scrollIntoView())
-      const c = view.coordsAtPos(view.state.selection.from)
-      const box = view.dom.parentElement!.getBoundingClientRect()
-      if (c.top < box.top + 60 || c.bottom > box.bottom - 40) view.dom.parentElement!.scrollBy({ top: c.top - box.top - box.height / 3 })
+      this.editor.reveal()
     }
     this.updateCount()
   }

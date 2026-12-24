@@ -248,9 +248,10 @@ export class App {
 
   private applyLayout(): void {
     const s = this.settings
-    $('sidebar').hidden = !s.sidebarVisible
+    const sideBar = () => { $('sidebar').hidden = !s.sidebarVisible; document.body.classList.toggle('has-sidebar', s.sidebarVisible) }
+    if ($('sidebar').hidden === s.sidebarVisible) this.editor.keepPlace(sideBar)
+    else sideBar()
     $('statusbar').hidden = !s.showStatusBar
-    document.body.classList.toggle('has-sidebar', s.sidebarVisible)
     // The corner buttons keep their size at every zoom level, so the title bar must too.
     $('titlebar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
@@ -1297,8 +1298,10 @@ export class App {
       row(tr('阅读时间', 'Reading time'), time(all.minutes)), row(tr('行', 'Lines'), all.lines, selection?.lines), row(tr('段落', 'Paragraphs'), all.paragraphs, selection?.paragraphs),
       row(tr('词', 'Words'), all.words, selection?.words), row(tr('字符', 'Characters'), all.chars, selection?.chars), row(tr('字符（不含空格）', 'Characters (no spaces)'), all.charsNoSpace, selection?.charsNoSpace)))
     document.body.append(box)
-    const outside = (e: MouseEvent) => { if (!box.contains(e.target as Node)) { box.remove(); window.removeEventListener('mousedown', outside) } }
-    setTimeout(() => window.addEventListener('mousedown', outside))
+    // The numbers are those of now, so the card goes with the next click or key.
+    const gone = new AbortController()
+    const away = (e: Event) => { if (!box.contains(e.target as Node)) { box.remove(); gone.abort() } }
+    setTimeout(() => { for (const what of ['mousedown', 'keydown']) window.addEventListener(what, away, { capture: true, signal: gone.signal }) })
   }
 
   private async exportHtml(format: ExportFormat): Promise<string> {

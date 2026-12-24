@@ -74,7 +74,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('查找和替换', 'Find and Replace'), [
         cmd('find', tr('查找', 'Find')), cmd('findNext', tr('查找下一个', 'Find Next')), cmd('findPrev', tr('查找上一个', 'Find Previous')), cmd('replace', tr('替换', 'Replace'))
       ]),
-      cmd('emojiPanel', tr('表情与符号', 'Emoji & Symbols'), undefined, { accelerator: 'Super+.', registerAccelerator: false })
+      cmd('emojiPanel', tr('表情与符号', 'Emoji && Symbols'), undefined, { accelerator: 'Super+.', registerAccelerator: false })
     ]),
     sub(tr('段落(&P)', '&Paragraph'), [
       ...['一', '二', '三', '四', '五', '六'].map((z, i) => cmd(`heading${i + 1}`, tr(`${z}级标题`, `Heading ${i + 1}`))), sep,
@@ -154,6 +154,6 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
 
 /** The menu as plain data for a page that draws it. */
 export const menuNodes = (menu: Menu): MenuNode[] => menu.items.map((i) => ({
-  label: i.label.replace(/\(&\w\)/, '').replace(/&(.)/g, '$1'), mnemonic: /&(\w)/.exec(i.label)?.[1].toLowerCase() ?? '', key: i.accelerator ? String(i.accelerator) : '',
+  label: i.label.replace(/\(&\w\)/, '').replace(/&(.)/g, '$1'), mnemonic: /&(\w)/.exec(i.label)?.[1].toLowerCase() ?? '', key: i.accelerator ? String(i.accelerator).replace('Super', 'Win') : '',
   type: i.type as MenuNode['type'], enabled: i.enabled, checked: i.checked, items: i.submenu ? menuNodes(i.submenu) : []
 }))

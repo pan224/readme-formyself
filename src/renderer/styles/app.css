@@ -152,7 +152,9 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .search-input:focus-within { border-color: var(--primary-color); }
 .search-input input { flex: 1; min-width: 0; padding: 5px; font: inherit; color: var(--text-color); background: none; border: 0; outline: 0; }
 .search-summary { padding: 8px 2px; font-size: 12px; }
-.search-results summary { padding: 4px 2px; cursor: pointer; color: var(--control-text-hover-color); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-results summary { padding: 4px 2px; cursor: pointer; color: var(--control-text-hover-color); font-weight: 600; white-space: nowrap; }
+/* The number stays in view however long the name is. */
+.search-name { display: inline-block; max-width: calc(100% - 60px); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .search-num { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--item-hover-bg-color); font-size: 11px; font-weight: 400; }
 .search-hit { padding: 3px 6px 3px 16px; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 3px; }
 .search-hit:hover { background: var(--item-hover-bg-color); }
@@ -249,11 +251,11 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 
 /* Find bar */
 #find-bar { position: absolute; top: 0; right: 14px; max-width: calc(100% - 28px); z-index: 30; padding: 6px 8px; background: var(--side-bar-bg-color); border: var(--window-border); border-top: 0; border-radius: 0 0 6px 6px; box-shadow: 0 3px 12px rgba(0, 0, 0, .14); font: 13px var(--ui-font); color: var(--control-text-color); }
-.find-row { display: flex; align-items: center; gap: 4px; }
+.find-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .find-row + .find-row { margin-top: 5px; }
 #find-bar input { flex: 0 1 210px; width: 210px; min-width: 50px; padding: 4px 7px; font: inherit; color: var(--text-color); background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .35); border-radius: 4px; outline: 0; }
 #find-bar input:focus { border-color: var(--primary-color); }
-#find-bar button, .find-flag { min-width: 24px; height: 24px; padding: 0 5px; font: 12px var(--ui-font); color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+#find-bar button, .find-flag { min-width: 24px; height: 24px; padding: 0 5px; font: 12px var(--ui-font); color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 #find-bar button:hover, .find-flag:hover { background: var(--item-hover-bg-color); }
 #find-bar .find-flag.on, .sidebar .find-flag.on { color: var(--on-primary-color); background: var(--primary-color); }
 .find-count { min-width: 56px; text-align: center; font-size: 12px; }

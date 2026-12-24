@@ -365,7 +365,7 @@ export class Sidebar {
       h('div', { className: 'search-summary' }, hits.length ? tr(`${groups.size} 个文件中有 ${hits.length} 个结果`, `${hits.length} results in ${groups.size} files`) : tr('无结果', 'No results')),
       ...(more ? [h('div', { className: 'search-summary' }, tr(`这里不是全部：搜索了 ${searched} 个文件后就停了。`, `This is not all: the search stopped after ${searched} files.`))] : []),
       ...[...groups].map(([path, list]) => h('details', { open: true },
-        h('summary', { title: path }, basename(path), h('span', { className: 'search-num' }, String(list.length))),
+        h('summary', { title: path }, h('span', { className: 'search-name' }, basename(path)), h('span', { className: 'search-num' }, String(list.length))),
         ...list.map((x) => this.hit(x)))))
   }
 

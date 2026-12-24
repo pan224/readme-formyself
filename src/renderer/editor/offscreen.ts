@@ -4,6 +4,9 @@
  *
  * A block that was never drawn has an estimated height. To keep the scroll bar and jumps exact, every block is drawn
  * once in idle time, some at a time; the browser remembers the heights from then on.
+ *
+ * This is also what keeps the text in its place while something above it changes its height, in documents of any
+ * length. The browser could do that too, but only to whole pixels, and not after `top` has changed.
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import { complete } from './later'
@@ -18,9 +21,35 @@ export const isLong = (doc: PMNode): boolean => doc.content.size > LONG && !doc.
 
 /** The blocks that editor.css leaves out while they are out of view, at the top level or in a quote. */
 const SKIPPED = 'p, .tight, .md-table-fig, .md-math-block, .md-fences'
+/** What can be much taller than the window, so that the place in it is that of something inside. */
+const TALL = 'ul, ol, li, blockquote, .md-table-fig, table, thead, tbody'
+
+/** The place that is kept: how far `el` is below the upper edge of the window. */
+interface Held {
+  el: Element
+  offset: number
+  height: number
+  /** The edge cuts through `el`, and as much of it is to stay above the edge as was, whatever its height is by now. */
+  share: boolean
+  /** Of the document, by which it is known that lines wrap anew. */
+  width: number
+  scrolled: number
+  /** Changes with the zoom, and then the scroll position does as well. */
+  ratio: number
+}
 
 /** The node that ProseMirror has drawn as this element, or undefined if a later release keeps it elsewhere; all is measured again then. */
 const nodeOf = (el: Element): PMNode | undefined => (el as { pmViewDesc?: { node?: PMNode } }).pmViewDesc?.node
+
+/** How many blocks there are between those at the beginning and at the end that are the same in both. */
+function changed(doc: PMNode, before: PMNode): number {
+  const [a, b] = [doc.children, before.children]
+  let from = 0
+  while (from < a.length && a[from] === b[from]) from++
+  let end = 0
+  while (end < a.length - from && end < b.length - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return Math.max(a.length, b.length) - from - end
+}
 
 const unmark = (el: HTMLElement): void => {
   el.style.removeProperty('content-visibility')
@@ -44,8 +73,12 @@ export class Offscreen {
   private width = 0
   /** What rounding has kept from the scroll position; the document stands that much higher instead. */
   private rounded = 0
-  /** While heights are coming in: the first block in view and where it is in the document. It stays in its place on the screen. */
-  private held: { el: Element; at: number; scrolled: number } | null = null
+  /** What is first in view, or the block of the caret after a jump there. It stays in its place on the screen. */
+  private held: Held | null = null
+  /** Where the last jump went, until the reader does something else. */
+  private aim: Element | null = null
+  /** Source mode was on when there was something to measure. */
+  private paused = false
   /** When the reader last turned the wheel or typed. */
   private used = 0
   private resized: ResizeObserver
@@ -59,6 +92,7 @@ export class Offscreen {
       // Comes after the layout of a frame and before it is painted, so what has moved is back in its place unseen.
       this.settle()
       if (width && width !== this.width) this.measureSoon()
+      else if (width && this.paused) this.measureSoon(false)
       this.width = width || this.width
     })
     this.resized.observe(dom)
@@ -68,7 +102,16 @@ export class Offscreen {
       this.measureSoon(false)
     }, true)
     // Before the frame is drawn that shows the new place.
-    container.addEventListener('scroll', (e) => { if (e.target === container) { this.hold(); this.completeView(); this.settle() } })
+    container.addEventListener('scroll', (e) => {
+      if (e.target !== container) return
+      if (!this.held || this.gone()) this.hold()
+      this.completeView()
+      this.settle()
+    })
+    container.style.overflowAnchor = 'none'
+    container.addEventListener('wheel', () => { this.aim = null }, { capture: true, passive: true })
+    // What comes next may change the text or the window: whatever is first in view then is to stay.
+    for (const what of ['keydown', 'pointerdown']) window.addEventListener(what, () => { this.aim = null; this.settle(); this.hold() }, { capture: true, passive: true })
     // Not the scroll bar: whoever jumps with it is better off with real heights there.
     for (const what of ['wheel', 'keydown']) container.addEventListener(what, () => { this.used = performance.now() }, { capture: true, passive: true })
     // Whatever else brings a block into view: the browser starts well before it is there. But it also draws what is
@@ -100,12 +143,17 @@ export class Offscreen {
    * Moves the text by so many pixels, exactly. The browser rounds scroll positions to pixels of the screen, and with
    * each rounding the lines would jump up or down by one; so the rest is made up for by the place of the document.
    */
-  scrollBy(by: number): void {
+  scrollBy(by: number, share = false): void {
+    this.move(by)
+    this.aim = null
+    this.hold()
+    if (this.held && share) this.held.share = true
+  }
+  private move(by: number): void {
     const want = this.container.scrollTop + this.rounded + by
     this.container.scrollTop = want
     const rest = want - this.container.scrollTop
     this.lift(Math.abs(rest) < 1 ? rest : 0)
-    this.hold()
   }
   private lift(by: number): void {
     if (by === this.rounded) return
@@ -113,25 +161,71 @@ export class Offscreen {
     this.unnoticed(() => { this.dom.style.top = by ? `${-by}px` : '' })
   }
 
-  private position(el: Element): number { return el.getBoundingClientRect().top - this.container.getBoundingClientRect().top + this.container.scrollTop + this.rounded }
-  /** Notes which block is first in view, and has it stay there from now on whatever happens above it. */
+  /** The text around this node was just brought into view, and is to stay there. */
+  aimAt(node: Node): void { this.aim = (node instanceof Element ? node : node.parentElement)?.closest('p, li, tr, #write > *') ?? null }
+
+  /** To be called when the view has gone to `aimAt`, before anything can change there. */
+  arrived(): void { if (this.aim) this.hold() }
+
+  /** Notes what is in view, and has it stay there from now on whatever happens above it. */
   private hold(): void {
     this.held = null
-    if (this.exact || !this.dom.offsetWidth || this.container.scrollTop <= 0) return
-    const el = this.dom.children[this.firstBelow(this.container.getBoundingClientRect().top)]
-    if (el) this.held = { el, at: this.position(el), scrolled: this.container.scrollTop }
+    const { container, dom } = this
+    if (!dom.offsetWidth || container.scrollTop <= 0) return
+    const { top, bottom } = container.getBoundingClientRect()
+    let box: DOMRect | undefined
+    let el: Element | undefined = this.aim && dom.contains(this.aim) ? this.aim : undefined
+    if (el) { box = el.getBoundingClientRect(); if (box.bottom <= top || box.top >= bottom) el = undefined }
+    if (!el) {
+      el = dom.children[this.firstBelow(top)]
+      if (!el) return
+      box = el.getBoundingClientRect()
+      while (box.top < top && el.matches(TALL)) {
+        const inner: Element | undefined = el.children[this.firstBelow(top, el.children)]
+        const of = inner?.getBoundingClientRect()
+        if (!of?.height || of.bottom <= top || of.top >= bottom) break
+        el = inner!
+        box = of
+      }
+    }
+    this.held = { el, offset: box!.top - top, height: box!.height, share: false, width: dom.offsetWidth, scrolled: container.scrollTop, ratio: devicePixelRatio }
+  }
+  /** Somebody has gone elsewhere, and the event that tells of it may still be to come. */
+  private gone(): boolean {
+    const { held, container: c } = this
+    if (!held || c.scrollTop === held.scrolled || devicePixelRatio !== held.ratio) return false
+    // Not if the document has become so short that the browser had to go up.
+    return c.scrollTop > held.scrolled || c.scrollTop < c.scrollHeight - c.clientHeight - 1
   }
   private settle(): void {
-    if (!this.held) return
-    const { el, at, scrolled } = this.held
-    // Somebody has gone elsewhere, and the event that tells of it is still to come.
-    if (this.container.scrollTop !== scrolled) { this.hold(); return }
-    const by = el.parentNode === this.dom && this.dom.offsetWidth ? this.position(el) - at : 0
-    if (by) this.scrollBy(by)
+    const { held, container, dom } = this
+    if (!held || !dom.offsetWidth) return
+    if (!dom.contains(held.el) || this.gone()) { this.hold(); return }
+    const away = () => {
+      const { top, height } = held.el.getBoundingClientRect()
+      const share = held.offset < 0 && held.height && (held.share || dom.offsetWidth !== held.width) ? height / held.height : 1
+      return top - container.getBoundingClientRect().top - held.offset * share
+    }
+    const by = away()
+    if (Math.abs(by) > 0.01) {
+      this.move(by)
+      // The end of the document is in the way. While heights are coming in, that can change.
+      if (this.exact && Math.abs(away()) > 1) { this.hold(); return }
+    }
+    held.scrolled = container.scrollTop
+    held.ratio = devicePixelRatio
+  }
+  /** Runs a change of the layout, and keeps the text where it is. */
+  keep(change: () => void): void {
+    this.settle()
+    if (!this.held) this.hold()
+    if (this.held) this.held.share = true
+    change()
+    this.settle()
+    this.measureSoon()
   }
   /** The first block that ends below a line. */
-  private firstBelow(y: number): number {
-    const all = this.dom.children
+  private firstBelow(y: number, all = this.dom.children): number {
     let from = 0
     for (let to = all.length; from < to;) { const mid = (from + to) >> 1; if (all[mid].getBoundingClientRect().bottom <= y) from = mid + 1; else to = mid }
     return from
@@ -144,6 +238,7 @@ export class Offscreen {
     if (this.long) this.waiting = true
     else if (this.waiting) { complete(this.dom); this.waiting = false }
     this.lift(0)
+    this.aim = null
     this.measureSoon(false)
     // Where to be in it is still to be said.
     this.held = null
@@ -174,14 +269,27 @@ export class Offscreen {
   /** After an edit. */
   edited(doc: PMNode, before: PMNode): void {
     if (doc.childCount !== before.childCount && isLong(doc) !== this.long) this.show(doc)
-    else if (Math.abs(doc.childCount - before.childCount) > 3) this.measureSoon(false)
+    else if (this.long && changed(doc, before) > 3) this.measureSoon(false)
   }
 
   /** Gives the blocks around a top-level block their real height now, for a scroll position that has to be right. */
   drawAround(block: number): void {
     if (this.exact) return
-    // Whoever asks is about to go there.
-    this.held = null
+    const all = this.dom.children
+    const { top, bottom } = this.container.getBoundingClientRect()
+    const box = all[block]?.getBoundingClientRect()
+    // Whoever asks is about to go there. If it is in view already, they may stay where they are.
+    const stay = !!box && box.bottom > top && box.top < bottom
+    if (stay) this.steady(() => this.drawFrom(block))
+    else { this.held = null; this.drawFrom(block) }
+  }
+  /** The same for a block that has only just been made, and for those beside it, in a document whose heights are known otherwise. */
+  drawNew(block: number): void {
+    if (!this.long || !this.exact) return
+    const near = [...this.dom.children].slice(Math.max(0, block - 1), block + 2)
+    if (!near.every((el) => this.isKnown(el))) this.steady(() => this.draw(block - 1, block + 2))
+  }
+  private drawFrom(block: number): void {
     const all = this.dom.children
     // The browser draws what is within one and a half windows from the edge, and would do so only in the next frame.
     const reach = 1.6 * window.innerHeight
@@ -236,12 +344,10 @@ export class Offscreen {
     this.run++
     this.step = []
     this.exact = !this.long
-    this.anchor()
+    this.paused = false
     if (!this.held) this.hold()
     if (this.long) this.timer = window.setTimeout(() => { this.next = 0; this.batch = 40; this.measure(this.run) }, 250)
   }
-  /** The browser keeps the text in its place as well, but only to whole pixels. */
-  private anchor(): void { this.container.style.overflowAnchor = this.exact ? '' : 'none'; if (this.exact) this.held = null }
   private measure(run: number): void {
     if (run !== this.run) return
     const blocks = this.dom.children
@@ -250,12 +356,12 @@ export class Offscreen {
     for (const el of this.step) { const node = nodeOf(el); if (node) this.known.set(el, node) }
     this.step = []
     while (this.next < count && this.isKnown(blocks[this.next])) this.next++
-    // In source mode there is nothing to see; the change of size on the way back starts this again.
+    // In source mode there is nothing to see. This starts again on the way back.
     if (this.next >= count || !this.dom.offsetWidth) {
       this.exact = this.next >= count
       if (this.exact) this.waiting = false
+      this.paused = !this.exact
       this.steady(() => this.draw(0, 0, true))
-      this.anchor()
       return
     }
     const start = performance.now()
