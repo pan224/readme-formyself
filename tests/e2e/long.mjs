@@ -172,6 +172,26 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
       }
     }
   },
+  'going somewhere and changing the width at once leaves one there': async (t) => {
+    // The heights of all blocks are learned anew then, and those above must not push the text away.
+    await t.load('# 开头\n\n' + Array.from({ length: 160 }, (_, i) => `## 第 ${i + 1} 节\n\n${'文字要长到能折行，这样宽度一变高度也跟着变。'.repeat(1 + (i % 9))}\n\n$$\nE_{${i}} = \\frac{a}{b}\n$$\n\n- 甲${i}\n- 乙${i}\n`).join('\n'))
+    const off = await t.page.evaluate(async () => {
+      const [e, out] = [window.__app.editor, []]
+      const known = async () => { while (!e.offscreen.exact) await new Promise((r) => setTimeout(r, 20)) }
+      for (const [k, section] of [120, 8, 90, 16, 130, 24, 60, 12, 140, 20].entries()) {
+        await known()
+        const h = document.querySelectorAll('#write > h2')[section]
+        h.scrollIntoView()
+        if (k % 2) await new Promise((r) => requestAnimationFrame(r))
+        window.__app.run('textWidth', k % 2 ? 80 : 60)
+        await known()
+        out.push(Math.round(h.getBoundingClientRect().top - document.getElementById('content').getBoundingClientRect().top))
+      }
+      return out
+    })
+    await t.cmd('textWidth', 0)
+    assert.deepEqual(off.filter((x) => Math.abs(x) > 1), [], off.join(' '))
+  },
   'formatting all of a long text takes no longer than it must': async (t) => {
     // Every change used to go through the whole document: with these many blocks for minutes. The browser draws all that is
     // selected, so right after opening nothing may be completed only because of that.

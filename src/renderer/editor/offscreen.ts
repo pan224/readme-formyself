@@ -143,9 +143,10 @@ export class Offscreen {
     this.container.classList.toggle('md-long', this.long)
     if (this.long) this.waiting = true
     else if (this.waiting) { complete(this.dom); this.waiting = false }
-    this.held = null
     this.lift(0)
     this.measureSoon(false)
+    // Where to be in it is still to be said.
+    this.held = null
   }
   /** After a long document was built: completes what is in view, and the blocks that are always drawn. */
   built(): void {
@@ -236,6 +237,7 @@ export class Offscreen {
     this.step = []
     this.exact = !this.long
     this.anchor()
+    if (!this.held) this.hold()
     if (this.long) this.timer = window.setTimeout(() => { this.next = 0; this.batch = 40; this.measure(this.run) }, 250)
   }
   /** The browser keeps the text in its place as well, but only to whole pixels. */
