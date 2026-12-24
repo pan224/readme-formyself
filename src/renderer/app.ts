@@ -2,6 +2,7 @@
 import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
 import type { DocFile, DocVersion, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { countChars } from '../shared/count'
@@ -124,6 +125,7 @@ export class App {
       order: (ids) => { this.tabs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); this.drawTabs() }
     })
 
+    const inCode = ({ state }: EditorView) => { const at = cmd.inlineContext(state, this.editor); return !!at && nodesAt(at.tree, at.from, at.from).some((x) => ['code', 'math', 'comment'].includes(x.type)) }
     this.editor = new Editor($('content'), $('source'), {
       settings: () => this.settings,
       docPath: () => this.file.path,
@@ -136,12 +138,12 @@ export class App {
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
-      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete), docSuggest({
+      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), docSuggest({
         files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
         current: () => this.file.path,
         link: (path) => this.linkTo(path),
         folder: (path) => { const root = this.docsRoot(); const dir = dirname(path); return root && isInside(dir, root) ? dir.slice(root.length).replace(/^[\\/]/, '') : '' },
-        inCode: ({ state }) => { const at = cmd.inlineContext(state, this.editor); return !!at && nodesAt(at.tree, at.from, at.from).some((x) => ['code', 'math', 'comment'].includes(x.type)) }
+        inCode
       })]
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)

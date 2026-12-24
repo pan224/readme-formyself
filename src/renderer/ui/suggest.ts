@@ -90,10 +90,13 @@ function suggest(kind: Kind): Plugin {
 
 const names = Object.keys(emojiMap).sort()
 
-export const emojiSuggest = (enabled: () => boolean): Plugin => suggest({
-  find(before) {
+/** `inCode`: the caret is in code or a formula, where a colon is only that. */
+export const emojiSuggest = (enabled: () => boolean, inCode: (view: EditorView) => boolean): Plugin => suggest({
+  find(before, view) {
     const m = enabled() ? /(?:^|[^\p{L}\p{N}_:]):([a-z0-9_+-]{2,})$/iu.exec(before) : null
-    return m && { length: m[1].length + 1, query: m[1].toLowerCase() }
+    // `:30` is mostly a time.
+    if (!m || /^\d+$/.test(m[1]) && !Object.hasOwn(emojiMap, m[1]) || inCode(view)) return null
+    return { length: m[1].length + 1, query: m[1].toLowerCase() }
   },
   choices: (q) => [...names.filter((x) => x.startsWith(q)), ...names.filter((x) => !x.startsWith(q) && x.includes(q))].slice(0, 8).map((x) => ({ sign: emojiMap[x], label: `:${x}:`, text: `:${x}: ` }))
 })

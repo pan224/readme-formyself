@@ -16,7 +16,10 @@ function target(address: string, dir: string): string | null {
     if (/^file:/i.test(s)) s = fileURLToPath(s)
     else if (/^[a-z][a-z0-9+.-]+:/i.test(s)) return null
     else s = decodeURIComponent(s.replace(/[#?].*$/, ''))
-  } catch { return null }
+  } catch {
+    if (/^file:/i.test(s)) return null
+    s = s.replace(/[#?].*$/, '')
+  }
   if (!s) return null
   // As following such a link does.
   if (!extname(s)) s += '.md'

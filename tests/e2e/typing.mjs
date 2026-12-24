@@ -114,6 +114,50 @@ await suite('typing', {}, {
     await t.press('Enter')
     assert.match(await t.text(), /^hi :smil\w+: ?\n$/)
   },
+  'no emoji in code, nor for a time': async (t) => {
+    for (const [md, typed] of [['`x`', ':smil'], ['a', ' at :30']]) {
+      await t.load(md)
+      await t.caret(md, md === 'a' ? 1 : 2)
+      await t.type(typed)
+      await t.page.waitForTimeout(60)
+      assert.equal(await t.page.locator('.md-suggest:not([hidden])').count(), 0, typed)
+    }
+    await t.load('')
+    await t.type(':100')
+    await t.page.waitForSelector('.md-suggest:not([hidden])')
+    await t.press('Escape')
+  },
+  'paragraphs dragged into a cell stay in it': async (t) => {
+    const md = 'p1\n\np2\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n'
+    await t.load(md)
+    await t.page.evaluate(() => { const { view } = window.__app.editor; const T = view.state.selection.constructor; view.dispatch(view.state.tr.setSelection(T.create(view.state.doc, 1, 7))) })
+    const at = (needle) => t.page.evaluate((s) => { const { view } = window.__app.editor; let p; view.state.doc.descendants((x, q) => { if (x.isTextblock && x.textContent === s) p = q + 1 }); const c = view.coordsAtPos(p); return [c.left + 2, (c.top + c.bottom) / 2] }, needle)
+    const [from, to] = [await at('p1'), await at('c')]
+    await t.page.waitForTimeout(80)
+    await t.page.mouse.move(...from)
+    await t.page.mouse.down()
+    await t.page.mouse.move(from[0] + 6, from[1] + 2)
+    await t.page.waitForTimeout(40)
+    await t.page.mouse.move(...to, { steps: 4 })
+    await t.page.waitForTimeout(40)
+    await t.page.mouse.up()
+    await t.page.waitForTimeout(150)
+    assert.match(await t.text(), /\n\| a +\| b +\|\n\|[- |]+\n\| c?p1<br\/>p2c? +\| d +\|\n$/)
+    await t.press('Control+z')
+    assert.equal(await t.text(), md)
+  },
+  'a whole document pasted behind text keeps its front matter as code': async (t) => {
+    await t.load('---\ntitle: x\n---\n\nbody\n')
+    await t.press('Control+a', 'Control+a', 'Control+c')
+    await t.load('one\n')
+    await t.press('Control+End', 'Control+v')
+    await t.page.waitForTimeout(100)
+    assert.equal(await t.text(), 'one\n\n```yaml\ntitle: x\n```\n\nbody\n')
+    await t.load('')
+    await t.press('Control+v')
+    await t.page.waitForTimeout(100)
+    assert.match(await t.text(), /^---\ntitle: x\n---\n\nbody\n/)
+  },
   'checkbox click': async (t) => {
     await t.load('- [ ] a\n- [x] b')
     await t.page.locator('.md-task-list-item input').first().click()

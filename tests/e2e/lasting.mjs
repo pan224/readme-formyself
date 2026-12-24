@@ -1,8 +1,8 @@
 /** Things that show after a while: computers that do not answer, a profile that cannot be written, many windows, many documents. */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { assert, start } from './harness.mjs'
+import { assert, root, start } from './harness.mjs'
 
 let failed = 0
 async function step(label, options, fn) {
@@ -136,6 +136,17 @@ jobs.push(step('keys of the number pad without Num Lock, and commands that have 
   assert.equal(await t.text(), 'one two **three** four\n')
   await t.press('Control+z')
   assert.equal(await t.text(), 'one two **three** four\n')
+}))
+jobs.push(step('a document that is not there is not passed over in silence', { files: { 'a.md': 'a\n' }, open: 'a.md' }, async (t) => {
+  await t.app.evaluate(({ dialog }) => { globalThis.__said = []; dialog.showErrorBox = (title, text) => { globalThis.__said.push(text) } })
+  const again = spawn(...(process.env.CINNABAR_EXE ? [process.env.CINNABAR_EXE, [join(t.work, 'gone.md')]] : [join(root, 'node_modules/electron/dist/electron.exe'), [root, join(t.work, 'gone.md')]]), { env: { ...process.env, CINNABAR_USER_DATA: t.profile, CINNABAR_E2E: '1' }, stdio: 'ignore' })
+  const gone = new Promise((r) => again.once('exit', r))
+  let said = []
+  for (let i = 0; i < 60 && !said.length; i++) { await t.page.waitForTimeout(100); said = await t.app.evaluate(() => globalThis.__said) }
+  await gone
+  assert.equal(said.length, 1)
+  assert.match(said[0], /gone\.md/)
+  assert.equal(await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
 }))
 await Promise.all(jobs)
 process.exitCode = failed ? 1 : 0

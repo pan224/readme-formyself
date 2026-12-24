@@ -64,6 +64,9 @@ describe('writing a link', () => {
       expect(linksIn(link, 'C:\\')[0].to).toBe('c:\\' + name)
     }
   })
+  it('is found in the list of links even if somebody has written a percent sign as it is', () => {
+    expect(linksIn('[x](100%.md)', 'C:\\').map((x) => x.to)).toEqual(['c:\\100%.md'])
+  })
   it('offers the documents that fit, those beside first', () => {
     const files = ['C:\\n\\sub\\计划.md', 'C:\\n\\我.md', 'C:\\n\\10 尾.md', 'C:\\n\\2 头.md', 'C:\\n\\sub\\周计划表.md']
     expect(rank(files, '', 'C:\\n\\我.md').map((p) => p.slice(5))).toEqual(['2 头.md', '10 尾.md', 'sub\\计划.md', 'sub\\周计划表.md'])

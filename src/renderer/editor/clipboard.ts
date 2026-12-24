@@ -95,6 +95,22 @@ function selectionDoc(state: EditorState): PMNode | null {
   } catch { return null }
 }
 
+/** Text that is put behind other text cannot bring its front matter along as such. */
+function asInner(slice: Slice): Slice {
+  const first = slice.content.firstChild
+  return first?.type === n.front_matter ? new Slice(slice.content.replaceChild(0, n.fence.create({ lang: 'yaml' }, first.content)), 0, slice.openEnd) : slice
+}
+
+/** Blocks as one line, the way a cell can hold them, or null if they already are one or have no place there. */
+function inOneLine({ content }: Slice, opts: SerializeOptions): string | null {
+  if (!content.firstChild?.isBlock || content.childCount === 1 && content.firstChild.isTextblock) return null
+  try {
+    const doc = schema.node('doc', null, content)
+    doc.check()
+    return new Serializer(opts).blocks(doc).trim().replace(/\n+/g, '<br/>')
+  } catch { return null }
+}
+
 export function selectionMarkdown(state: EditorState, opts: SerializeOptions): string {
   const doc = selectionDoc(state)
   return doc ? new Serializer(opts).blocks(doc) : state.doc.textBetween(state.selection.from, state.selection.to, '\n\n')
@@ -194,6 +210,21 @@ export function clipboard(ctx: ClipboardContext): Plugin {
 
   return new Plugin({
     props: {
+      // Several paragraphs dropped into a cell would tear the table apart.
+      handleDrop(view, e, slice, moved) {
+        const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos
+        if (pos === undefined || !slice || view.state.doc.resolve(pos).parent.type !== n.cell_text) return false
+        const line = inOneLine(slice, ctx.serialize())
+        if (line === null) return false
+        const { tr, selection: { from, to } } = view.state
+        if (moved && pos > from && pos < to) return true
+        if (moved) tr.deleteSelection()
+        const at = tr.mapping.map(pos)
+        tr.insertText(line, at)
+        view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at, at + line.length)))
+        view.focus()
+        return true
+      },
       handleDOMEvents: {
         copy: (view, e) => copy(view, e, false),
         cut: (view, e) => copy(view, e, true),
@@ -212,7 +243,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
             const slice = Slice.fromJSON(schema, json)
             if (pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)
-            else view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
+            else view.dispatch(view.state.tr.replaceSelection(view.state.selection.from > 1 ? asInner(slice) : slice).scrollIntoView())
             return true
           }
           if (linkSelection(view, text, ctx.inline())) return true

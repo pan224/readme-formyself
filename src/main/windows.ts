@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState, OpenDoc } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
-import { look, noAnswer, readDoc, reason, showsInSidebar } from './files'
+import { isMarkdown, look, noAnswer, readDoc, reason, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -431,5 +431,6 @@ export async function pathArgs(argv: string[], cwd = process.cwd()): Promise<str
   // In full, and with backslashes: pictures are looked for beside it, and it may be open under that name.
   const all = argv.slice(1).map(cleanArg).filter((a) => a && !a.startsWith('-')).map((a) => resolve(cwd, a)).filter((a) => app.isPackaged || a !== resolve(app.getAppPath()))
   const there = await Promise.all(all.map((a) => look(a)))
-  return all.filter((_, i) => there[i] !== null)
+  // Of a document that is not there, opening it will say so. Anything else may never have been meant as a file.
+  return all.filter((a, i) => there[i] !== null || isMarkdown(a))
 }
