@@ -471,9 +471,9 @@ const columnsKey = new PluginKey<DecorationSet>('table-columns')
 /** Keeps the column widths of tables in step with their text. Belongs after the live preview, whose parse trees it uses. */
 export function tableColumns(ctx: LiveContext): Plugin<DecorationSet> {
   const forTable = (table: PMNode, pos: number, state: EditorState): Decoration[] => {
-    const { fill, widths } = columnStyles(table, (cell) => treeAt(state, cell, ctx))
-    const out = [Decoration.node(pos, pos + table.nodeSize, { style: `--fill:${fill}` })]
-    table.child(0).forEach((cell, at, i) => { out.push(Decoration.node(pos + 2 + at, pos + 2 + at + cell.nodeSize, { style: `--w:${widths[i]}` })) })
+    const { figure, columns } = columnStyles(table, (cell) => treeAt(state, cell, ctx))
+    const out = [Decoration.node(pos, pos + table.nodeSize, { style: figure })]
+    table.child(0).forEach((cell, at, i) => { out.push(Decoration.node(pos + 2 + at, pos + 2 + at + cell.nodeSize, { style: columns[i] })) })
     return out
   }
   const full = (state: EditorState) => {

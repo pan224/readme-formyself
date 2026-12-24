@@ -3,7 +3,8 @@
 /* The user's own width; app.ts sets it. */
 .own-width :is(#write, .source-mode .cm-content) { padding-inline: 28px !important; }
 .own-width .source-mode .cm-content { max-width: var(--text-width) !important; }
-#write.ProseMirror { font-variant-ligatures: none; }
+/* The stylesheet of ProseMirror would keep what cannot be broken elsewhere, such as the path of a file, from breaking in a table. */
+#write.ProseMirror { font-variant-ligatures: none; overflow-wrap: anywhere; }
 .md-hide { display: none; }
 .md-meta { color: var(--md-char-color); }
 #write a .md-meta, #write .md-meta { text-decoration: none; font-weight: 400; font-style: normal; }

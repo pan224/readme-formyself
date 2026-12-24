@@ -210,6 +210,20 @@ await suite('daily', { files: { 'a.md': 'x\n' }, open: 'a.md' }, {
     await t.cmd('tableColAfter')
     await t.page.waitForTimeout(50)
     assert.equal(await t.page.evaluate(() => [...document.querySelectorAll('#write th')].filter((x) => x.style.getPropertyValue('--w')).length), 3)
+    // The path of a file breaks instead of making the table wider than the text, and short names stay whole.
+    await t.load(`| 事实 | 出处 | 文件 |\n|---|---|---|\n| ${long} | \`projects\\notes\\a_very_long_name\\of_a_file_that_goes_on.md\` | \`settings.json\` |\n| 乙 | https://example.com/some/very/long/address/that/goes_on/and_on.html | [x](https://example.com/some/very/long/address/that/goes_on.html) |\n\n后`)
+    for (const width of [560, 760, 1400]) {
+      await t.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, size[1]])
+      // Also while the caret shows the address of the link.
+      for (const at of ['后', 'x']) {
+        await t.caret(at)
+        await t.page.waitForTimeout(150)
+        const is = await lines()
+        assert.equal(is.over, 0, `at ${width}: ${JSON.stringify(is)}`)
+        if (at === '后') assert.equal(is.lines[2], 1)
+      }
+    }
+    await t.app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), size)
     // Many columns scroll instead of standing one character wide.
     await t.load(['', '---|', '采集第一批数据|'].map((x, r) => '|' + (r ? x : '第一批|').repeat(24)).join('\n'))
     const many = await lines()

@@ -216,11 +216,11 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
         const columns = o.columns ? columnStyles(node, (c) => parseInline(c.textContent, o.inline)) : null
         const rows = node.children.map((row, r) => `<tr>${row.children.map((c, i) => {
           const tag = r === 0 ? 'th' : 'td'
-          const style = [c.attrs.align && `text-align:${c.attrs.align}`, columns && !r && `--w:${columns.widths[i]}`].filter(Boolean).join(';')
+          const style = [c.attrs.align && `text-align:${c.attrs.align}`, !r && columns?.columns[i]].filter(Boolean).join(';')
           return `<${tag}${style ? ` style="${style}"` : ''}>${inline(c.child(0))}</${tag}>`
         }).join('')}</tr>\n`)
         const table = `<table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table>`
-        return o.convert ? table + '\n' : `<figure class="md-table-fig"${columns ? ` style="--fill:${columns.fill}"` : ''}>${table}</figure>\n`
+        return o.convert ? table + '\n' : `<figure class="md-table-fig"${columns ? ` style="${columns.figure}"` : ''}>${table}</figure>\n`
       }
       case n.hr: return '<hr />\n'
       case n.toc: return headings.length && !o.convert ? `<div class="md-toc">${tocHtml(headings)}</div>\n` : ''

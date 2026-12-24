@@ -93,7 +93,7 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 
 ### Table columns
 
-`editor/columns.ts` estimates how wide each column wants to be and hands that to the stylesheet as `--w` (first row) and `--fill` (figure); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
+`editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (first row) and `--fill` and `--words` (figure); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
 
 ### Images
 
