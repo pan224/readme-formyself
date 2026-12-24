@@ -3,7 +3,8 @@ import { assert, suite } from './harness.mjs'
 const svg = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="teal"/></svg>`
 const button = (t, id, arg) => t.page.locator(`#toolbox [data-id="${id}"]${arg ? `[data-arg="${arg}"]` : ''}`).first()
 const press = async (t, id, arg) => { await button(t, id, arg).click(); await t.page.waitForTimeout(50) }
-const pressed = async (t, id, arg) => { await t.page.waitForTimeout(40); return await button(t, id, arg).getAttribute('aria-pressed') === 'true' }
+/** The buttons are brought up to date once per frame, and a busy computer draws few of them. */
+const pressed = async (t, id, arg) => { await t.page.waitForTimeout(40); await t.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); return await button(t, id, arg).getAttribute('aria-pressed') === 'true' }
 const select = async (t, word) => {
   await t.caret(word)
   await t.page.evaluate((n) => { const { view } = window.__app.editor; const s = view.state.selection; view.dispatch(view.state.tr.setSelection(s.constructor.create(view.state.doc, s.from, s.from + n))) }, word.length)
