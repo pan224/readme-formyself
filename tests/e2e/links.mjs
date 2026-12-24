@@ -5,7 +5,7 @@ import { assert, suite } from './harness.mjs'
 
 const files = {
   'notes/我.md': '# 我\n\n开头\n',
-  'notes/做饭 入门.md': '# 做饭\n\n先读[我](我.md)再说。\n\n还有[这里](我.md#开头)。\n',
+  'notes/安装 入门.md': '# 安装\n\n先读[我](我.md)再说。\n\n还有[这里](我.md#开头)。\n',
   'notes/深/计划(1).md': '# 计划\n\n- 见 [**我**](../我.md)\n',
   'notes/深/别的.md': '# 别的\n\n`[我](../我.md)` 不算\n',
   'notes/十.md': '# 十\n'
@@ -24,7 +24,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.caret('开头', 2)
     await t.type('，见[[')
     await shown(t)
-    assert.deepEqual(await list(t), ['做饭 入门*', '十', '别的深', '计划(1)深'])
+    assert.deepEqual(await list(t), ['安装 入门*', '十', '别的深', '计划(1)深'])
     await t.type('计划')
     await until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.childElementCount === 2 && x.textContent.startsWith('计划(1)')))
     await t.shot('links-suggest')
@@ -34,7 +34,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.type('。[[')
     await shown(t)
     await t.press('ArrowDown', 'ArrowUp', 'Tab')
-    assert.equal(await t.text(), '# 我\n\n开头，见[计划(1)](深/计划%281%29.md)。[做饭 入门](做饭%20入门.md)\n')
+    assert.equal(await t.text(), '# 我\n\n开头，见[计划(1)](深/计划%281%29.md)。[安装 入门](安装%20入门.md)\n')
     assert.equal(await t.page.locator('#write a, #write [data-href]').count(), 2)
     // One step takes it back.
     await t.press('Control+z')
@@ -80,17 +80,17 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.press('Control+z', 'Control+z', 'Control+z', 'Control+z')
   },
   'below the outline are the documents that link to this one': async (t) => {
-    assert.deepEqual(await linksOf(t), ['链接到本文的文档2', '做饭 入门', '先读我再说。', '还有这里。', '计划(1)', '见 我'])
+    assert.deepEqual(await linksOf(t), ['链接到本文的文档2', '安装 入门', '先读我再说。', '还有这里。', '计划(1)', '见 我'])
     assert.deepEqual(await t.page.locator('.sidebar-links mark').allTextContents(), ['我', '这里', '我'])
     await t.shot('links')
     await t.page.locator('.sidebar-links .search-hit').nth(1).click()
-    await until(t, () => window.__app.name === '做饭 入门.md')
+    await until(t, () => window.__app.name === '安装 入门.md')
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), '还有[这里](我.md#开头)。')
     // Nothing leads there.
     await t.page.waitForTimeout(500)
     assert.equal(await t.page.locator('.sidebar-links').isHidden(), true)
     // As soon as something does, it is there.
-    writeFileSync(at(t, 'notes/十.md'), '# 十\n\n[来](<做饭 入门.md>)\n')
+    writeFileSync(at(t, 'notes/十.md'), '# 十\n\n[来](<安装 入门.md>)\n')
     assert.deepEqual(await linksOf(t), ['链接到本文的文档1', '十', '来'])
     // Folded up, it stays so.
     await t.page.locator('.sidebar-links summary').click()
