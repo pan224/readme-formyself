@@ -587,7 +587,7 @@ export class Editor implements LiveContext {
     // Same content, but the kept nodes are the old objects: line the origin up with them by index.
     const now = this.view.state.doc
     if (now.childCount === origin.blocks.length) origin.blocks.forEach((o, i) => { o.node = now.child(i) })
-    this.past = [this.origin, ...this.past].slice(0, 4)
+    this.past = [this.origin, ...this.past].slice(0, 12)
     this.origin = origin
   }
 
@@ -628,6 +628,12 @@ export class Editor implements LiveContext {
 
   get dirty(): boolean {
     return this.source ? this.source.state.doc.toString() !== this.savedText : !this.view.state.doc.eq(this.savedDoc)
+  }
+  /** After `replaceText`: a text that reads the same as the saved one, but is written in another way, still has to be saved. */
+  compareSpelling(): void {
+    if (this.source) return
+    const same = this.getText() === this.savedText
+    if (same === this.dirty) this.savedDoc = same ? this.view.state.doc : parseMarkdown('\u0000').doc
   }
   /** Marks recovered text as not matching the file on disk. */
   markUnsaved(): void { this.savedDoc = parseMarkdown('\u0000').doc; this.savedText = '\u0000' }

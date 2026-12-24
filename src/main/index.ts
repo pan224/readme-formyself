@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
@@ -9,7 +9,7 @@ import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { badName, fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { badName, docFrom, fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo } from './links'
@@ -188,34 +188,55 @@ async function openExternal(w: Win | undefined, url: string, base: string | null
 
 async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveResult> {
   let { path } = req
+  let cut: number | undefined
+  /** Whether the user is asked for a file. */
+  const chosen = !path || req.saveAs
   const doc = docOf(w, req.id)
+  const draft = (): Draft => ({ id: req.id, path, content: req.content, time: Date.now(), of: { encoding: req.encoding, bom: req.bom, lineEnding: req.lineEnding, mtime: req.mtime } })
   try {
-    if (!path || req.saveAs) {
+    if (!path || chosen) {
       const r = await dialog.showSaveDialog(w.win, {
         defaultPath: path ?? (w.folder ? join(w.folder, `${req.suggestedName}.md`) : `${req.suggestedName}.md`),
         filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }, { name: tr('纯文本', 'Plain text'), extensions: ['txt'] }, { name: tr('所有文件', 'All files'), extensions: ['*'] }]
       })
       if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' }
       path = r.filePath
-    } else if (!req.force) {
+      const open = whereOpen(path)
+      if (open && open.doc !== doc && (open.w !== w || open.doc.dirty)) return { ok: false, reason: 'error', message: tr('这个文件正在另一个标签页或窗口中打开。', 'This file is open in another tab or window.') }
+    }
+    doc.writing = true
+    // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
+    if (existsSync(path)) await saveDraft(draft())
+    if (!chosen && !req.force) {
       const onDisk = await stat(path).then((s) => s.mtimeMs, (e) => (isMissing(e) ? 0 : null))
       if (onDisk && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
       // Nobody is told when a folder above it gets another name. Writing now would make the old folder again, with one file in it.
       if (onDisk === 0 && req.mtime && !req.back) return { ok: false, reason: 'gone' }
     }
-    doc.writing = true
-    // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
-    if (existsSync(path)) await saveDraft({ id: req.id, path, content: req.content, time: Date.now() })
     // In a file that is saved over, or was changed by somebody else, is what this window has never shown.
-    const strange = req.saveAs || !!req.force
-    const old = settings.keepHistory && existsSync(path) ? await readDoc(path, req.saveAs ? undefined : req.encoding).catch(() => null) : null
-    const file = await writeDoc(path, req)
+    const strange = chosen || !!req.force
+    const mtime = await stat(path).then((s) => s.mtimeMs, () => 0)
+    const before = mtime ? await readFile(path).catch(() => null) : null
+    let old: DocFile | null = null
+    try { if (settings.keepHistory && before) old = docFrom(path, before, mtime, chosen ? undefined : req.encoding) } catch { /* no text */ }
+    const file = await writeDoc(path, req).catch(async (e) => {
+      const now = before && await readFile(path!).catch(() => null)
+      if (!now || now.equals(before)) throw e
+      // It broke off half-way. There was room for the old text before.
+      await writeFile(path!, before, { flush: true }).catch(() => { if (old) void history.keep(path!, old.content, old.mtime).catch(console.error) })
+      cut = await stat(path!).then((s) => s.mtimeMs, () => undefined)
+      if (cut && doc.path === path) doc.mtime = cut
+      throw e
+    })
     if (old && plain(old.content) !== plain(req.content)) void history.keep(path, old.content, old.mtime, strange ? undefined : req.content).catch(console.error)
+    if (doc.encoding !== file.encoding) doc.encoding = null
     attach(w, doc, file)
     refreshMenu()
     return { ok: true, file }
   } catch (e) {
-    return { ok: false, reason: 'error', message: reason(e) }
+    // The text belongs to its own file as before.
+    if (path !== doc.path) { path = doc.path; void saveDraft(draft()) }
+    return { ok: false, reason: 'error', message: reason(e), mtime: cut }
   } finally { doc.writing = false }
 }
 
@@ -278,6 +299,7 @@ function registerIpc(): void {
     try {
       const file = await readDoc(path, encoding)
       if (elsewhere()) return null
+      docOf(w, id).encoding = encoding ?? null
       attach(w, docOf(w, id), file)
       refreshMenu()
       return file
@@ -298,7 +320,7 @@ function registerIpc(): void {
   handle('confirm', async (w, message: string, detail: string, buttons: string[], defaultId = 0, cancelId = buttons.length - 1) =>
     (await dialog.showMessageBox(w.win, { type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true })).response)
   on('close-doc', (w, id: string, remember: boolean) => closeDoc(w, id, remember))
-  on('move-doc', (w, id: string, unsaved: { content: string } | null) => moveDoc(w, id, unsaved))
+  on('move-doc', (w, ...args: Parameters<Bridge['moveDoc']>) => moveDoc(w, ...args))
   on('close-window', (w, force: boolean) => Promise.all([draftsDone(), history.done()]).then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
   // A rename can be on its way to the page.
   on('save-draft', (w, d: Draft) => saveDraft({ ...d, path: w.docs.get(d.id)?.path ?? d.path }))
@@ -377,11 +399,13 @@ function registerIpc(): void {
   })
   handle('unarrange-images', async (_w, docPath: string, moves: ImageMove[]) => { await unarrangeImages(docPath, moves); noteNames(docPath, moves.map((m) => ({ from: m.to, to: m.from }))) })
 
+  /** In the encoding that was chosen for it. */
+  const readOpen = (path: string) => readDoc(path, whereOpen(path)?.doc.encoding ?? undefined)
   handle('versions', async (_w, path: string): ReturnType<Bridge['versions']> => {
-    const [versions, file] = await Promise.all([history.versions(path), readDoc(path).catch(() => null)])
+    const [versions, file] = await Promise.all([history.versions(path), readOpen(path).catch(() => null)])
     return { versions, file: file && { id: 'file', time: file.mtime, chars: countChars(file.content) } }
   })
-  handle('version-text', async (_w, path: string, id: string) => (id === 'file' ? readDoc(path).then((f) => plain(f.content), () => null) : history.text(path, id)))
+  handle('version-text', async (_w, path: string, id: string) => (id === 'file' ? readOpen(path).then((f) => plain(f.content), () => null) : history.text(path, id)))
   handle('keep-version', async (_w, path: string, text: string, written: number, next?: string) => { if (settings.keepHistory) await history.keep(path, text, written, next) })
   handle('history-size', () => history.size())
   ipcMain.handle('clear-history', async (e) => {
@@ -427,14 +451,14 @@ async function startFolder(): Promise<string | null> {
 }
 
 async function launch(argv: string[]): Promise<void> {
-  const read = async (path: string | null) => (path && existsSync(path) ? await readDoc(path).catch(() => null) : null)
-  const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => ({ id: draft.id, draft, file: await read(draft.path) })))
+  const read = async (path: string | null, encoding?: string) => (path && existsSync(path) ? await readDoc(path, encoding).catch(() => null) : null)
+  const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => ({ id: draft.id, draft, file: await read(draft.path, draft.of?.encoding) })))
   if (drafts.length) createWindow({ docs: drafts, folder: drafts[0].draft!.path ? null : await startFolder() })
   const before = state.reopen
   if (before.length) saveState({ reopen: [] })
   if (argv.includes('--updated')) {
     for (const { files, shown } of before) {
-      const docs = (await Promise.all(files.filter((p) => !whereOpen(p)).map(read))).flatMap((file): OpenDoc[] => (file ? [{ id: randomUUID(), file }] : []))
+      const docs = (await Promise.all(files.filter((p) => !whereOpen(p)).map((p) => read(p)))).flatMap((file): OpenDoc[] => (file ? [{ id: randomUUID(), file }] : []))
       if (docs.length) createWindow({ docs, shown: (docs.find((d) => d.file!.path === shown) ?? docs[0]).id })
     }
   }

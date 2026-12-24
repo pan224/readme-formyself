@@ -158,6 +158,8 @@ export interface Draft {
   path: string | null
   content: string
   time: number
+  /** The file as this text was made from it: another program can have changed it since. */
+  of?: Omit<DocFile, 'path' | 'content'>
 }
 
 /** An earlier text of a document. `time` is when it was written, `chars` its length without spaces. */
@@ -177,6 +179,8 @@ export interface OpenDoc {
   draft?: Draft | null
   /** It comes from another window, not from a crash. */
   moved?: boolean
+  /** The text of the draft was not unsaved; there is just no file to read it from. */
+  clean?: boolean
 }
 
 export interface InitialState {
@@ -254,7 +258,7 @@ export interface ImageMove { from: string; to: string }
 
 export type SaveResult =
   | { ok: true; file: DocFile }
-  | { ok: false; reason: 'cancelled' | 'conflict' | 'gone' | 'error'; message?: string }
+  | { ok: false; reason: 'cancelled' | 'conflict' | 'gone' | 'error'; message?: string; /** Of the file, if the attempt has changed it. */ mtime?: number }
 
 /** The API the preload script exposes as `window.cinnabar`. */
 export interface Bridge {
@@ -292,7 +296,7 @@ export interface Bridge {
   /** This window no longer has the document open. With `remember`, "Reopen Closed File" brings its file back. */
   closeDoc(id: string, remember: boolean): void
   /** Takes the document to a window of its own, with its unsaved text if there is any. */
-  moveDoc(id: string, unsaved: { content: string } | null): void
+  moveDoc(id: string, text: Pick<Draft, 'content' | 'of'> & { unsaved: boolean }): void
   closeWindow(force: boolean): void
   saveDraft(d: Draft): void
   removeDraft(id: string): void

@@ -70,6 +70,7 @@ interface Tab {
   guide?: boolean
 }
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
+const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
 const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
 const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
@@ -415,7 +416,7 @@ export class App {
   private recountSoon = debounce(() => this.find.updateCount(), 200)
   private autoSaveSoon = debounce(() => { if (this.dirty && this.file.path) void this.save({ quiet: true }) }, 1500)
   private draftSoon = debounce(() => {
-    if (this.dirty) window.cinnabar.saveDraft({ id: this.tab.id, path: this.file.path, content: this.editor.getText(), time: Date.now() })
+    if (this.dirty) window.cinnabar.saveDraft({ id: this.tab.id, path: this.file.path, content: this.editor.getText(), time: Date.now(), of: basis(this.file) })
     else window.cinnabar.removeDraft(this.tab.id)
     // Somebody who writes without a pause must not lose all of it.
   }, 2000, 20_000)
@@ -427,9 +428,10 @@ export class App {
 
   /** Shows a document for the first time. */
   private begin(tab: Tab): void {
-    const { file, draft, text, moved } = tab.fresh!
+    const { file, draft, text, moved, clean } = tab.fresh!
     tab.fresh = null
-    if (draft) this.recover(draft, file, !moved)
+    if (clean) this.editor.load(draft!.content)
+    else if (draft) this.recover(draft, file, !moved)
     else this.editor.load(text ?? file?.content ?? '')
     // The names fit the text as it was saved, not a draft that goes on from there.
     if (draft && file) this.images.adopt(true, parseMarkdown(file.content).doc)
@@ -438,10 +440,11 @@ export class App {
   }
 
   private recover(draft: Draft, file: DocFile | null, say: boolean): void {
-    // A file changed after the draft was kept must not be overwritten unasked: no file has mtime 0, so saving asks.
-    if (file) this.file = { ...about(file), mtime: file.mtime > draft.time ? 0 : file.mtime }
     this.editor.load(draft.content)
-    if (file && file.content.replace(/\r\n?/g, '\n') === draft.content) { this.dropDraft(); return }
+    if (file) this.file = about(file)
+    if (file && file.content.replace(/\r\n?/g, '\n') === draft.content && file.lineEnding === (draft.of ?? file).lineEnding) { this.dropDraft(); return }
+    // A file changed since must not be overwritten unasked: if the time is another one, saving asks. No file has mtime 0.
+    this.file = { ...this.file, ...draft.of, mtime: !file ? 0 : draft.of?.mtime ?? (file.mtime > draft.time ? 0 : file.mtime) }
     this.editor.markUnsaved()
     if (say) toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time') + (draft.path && !file ? tr('。原来的文件已被删除或移动。', '. The file itself was deleted or moved.') : ''))
   }
@@ -474,6 +477,7 @@ export class App {
     const before = tab.file.path
     if (before) movePlaces(before, path)
     tab.file.path = path
+    if (tab.news) tab.news.path = path
     if (tab !== this.tab || tab.left) {
       if (tab.fresh?.file) tab.fresh.file.path = path
       else tab.movedFrom ??= before
@@ -504,7 +508,7 @@ export class App {
 
   private makeTab(fresh: Fresh, id: string = crypto.randomUUID(), temp = false): Tab {
     const file = fresh.file ? about(fresh.file) : { path: fresh.draft?.path ?? null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
-    return { id, file, gone: !!fresh.draft?.path && !fresh.file, lost: null, temp, unsaved: !!fresh.draft, used: 0, fresh, left: null, folder: null, movedFrom: null }
+    return { id, file, gone: !!fresh.draft?.path && !fresh.file, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, folder: null, movedFrom: null }
   }
   /** By the time it is its turn, the tab may have been closed. */
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
@@ -654,13 +658,18 @@ export class App {
     await this.showNow(tab)
     // News about the file may have come up with it, and a question.
     if (tab !== this.tab || tab.left) return
-    const now = this.editor.getText()
+    const { editor } = this
+    const now = editor.getText()
     if (now === version.text) { toast(tr('现在的内容和这一版相同。', 'The document reads the same as this version.')); return }
     if (tab.file.path) await window.cinnabar.keepVersion(tab.file.path, now, this.dirty ? Date.now() : tab.file.mtime)
-    this.editor.replaceText(version.text)
+    const { doc } = editor.view.state
+    const write = (text: string) => { editor.replaceText(text); editor.compareSpelling(); this.onChange(true) }
+    write(version.text)
+    // Written in another way, it can still read the same, and then there is no step to undo.
+    const alike = !editor.source && editor.view.state.doc === doc
     if (!this.editor.source) { this.images.adopt(false); if (place) this.editor.place = place; this.editor.keepStill(inView) }
     this.editor.focus()
-    toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => this.run('undo') })
+    toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => { if (alike && editor.getText() === version.text) write(now); else this.run('undo') } })
   }
 
   /**
@@ -672,7 +681,7 @@ export class App {
     await this.leave()
     const { left, file, unsaved } = this.tab
     const text = left!.sheet.source?.state.doc.length ?? left!.sheet.state.doc.content.size - 2
-    const old = o.beside ? undefined : o.instead ?? (!file.path && !unsaved && text <= 0 ? this.tab : o.over ? this.tabs.find((t) => t.temp) : undefined)
+    const old = o.beside ? undefined : o.instead ?? (!file.path && !unsaved && text <= 0 ? this.tab : o.over ? this.tabs.find((t) => t.temp && !this.isUnsaved(t)) : undefined)
     if (old) { this.tabs.splice(this.tabs.indexOf(old), 1, tab); this.forget(old, false) } else this.tabs.splice(this.tabs.indexOf(this.tab) + 1, 0, tab)
     await this.enter(tab)
     if (o.line !== undefined) this.editor.jumpToLine(o.line)
@@ -708,8 +717,11 @@ export class App {
       if (tab.fresh.file) this.keepText(tab, tab.fresh.file.content, f.content)
       tab.fresh.file = f
       tab.file = about(f)
+      tab.news = undefined
+      this.drawTabs()
       return
     }
+    if (!f) tab.temp = false
     tab.news = f
     this.drawTabs()
   }
@@ -727,10 +739,10 @@ export class App {
     await this.leave()
     const { sheet } = tab.left!
     this.tabs = this.tabs.filter((t) => t !== tab)
-    const unsaved = tab.unsaved ? { content: this.editor.textOf(sheet) } : null
+    const text = { content: this.editor.textOf(sheet), of: basis(tab.file), unsaved: tab.unsaved }
     await this.enter(this.tabs.reduce((a, b) => (b.used > a.used ? b : a)))
     window.cinnabar.removeDraft(tab.id)
-    window.cinnabar.moveDoc(tab.id, unsaved)
+    window.cinnabar.moveDoc(tab.id, text)
   }
 
   private async tabMenu(id: string): Promise<void> {
@@ -762,10 +774,11 @@ export class App {
     await this.saving?.catch(() => false)
     if (!this.dirty) return true
     // When saving fails, go on to the question: it offers to leave without saving.
-    if (this.settings.autoSave && this.file.path && !this.tab.gone && await this.save()) return true
+    if (this.settings.autoSave && this.file.path && !this.tab.gone && await this.save() && !this.dirty) return true
     const choice = await window.cinnabar.confirmDiscard(this.name)
     if (choice === 'cancel') return false
-    if (choice === 'save') return this.save()
+    // What was typed meanwhile is asked about again.
+    if (choice === 'save') return await this.save() && this.settle()
     return true
   }
 
@@ -867,12 +880,13 @@ export class App {
       const pick = await window.cinnabar.confirm(tr('文件已不在原来的位置，可能它或它所在的文件夹被改名、移动或删除了。', 'The file is no longer where it was. It or its folder may have been renamed, moved or deleted.'), this.file.path ?? '', [tr('仍保存到这里', 'Save Here Again'), tr('另存为…', 'Save As…'), tr('取消', 'Cancel')], 1)
       return pick === 2 ? false : this.write({ as: pick === 1 })
     }
+    if (r.reason === 'error' && r.mtime) this.file.mtime = r.mtime
     if (r.reason === 'error') toast(tr('保存失败：', 'Could not save: ') + r.message)
     return false
   }
 
   private async externalChange(f: DocFile | null): Promise<void> {
-    if (!f) { if (!this.tab.gone) this.tab.lost = this.dirty ? null : this.editor.getText(); this.tab.gone = true; toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
+    if (!f) { if (!this.tab.gone) this.tab.lost = this.dirty ? null : this.editor.getText(); this.tab.gone = true; this.tab.temp = false; toast(tr('文件已被删除或移动，内容仍保留在此窗口中。', 'The file was deleted or moved. Its text is still open here.')); this.editor.markUnsaved(); this.syncState(); this.draftSoon(); return }
     // The news can be about a file this window has left, also by the time the question below is answered.
     const here = () => f.path.toLowerCase() === this.file.path?.toLowerCase()
     if (!here()) return
@@ -889,7 +903,7 @@ export class App {
       const pick = await window.cinnabar.confirm(tr(`“${this.name}”已被其他程序修改，是否重新加载？`, `"${this.name}" was changed by another program. Reload it?`), tr('重新加载会丢弃当前未保存的更改。', 'Reloading discards your unsaved changes.'), [tr('保留我的版本', 'Keep Mine'), tr('重新加载', 'Reload')], 0, 0)
       if (!here()) return
       // Having chosen, the next save may overwrite this version without asking again.
-      if (pick !== 1) { this.file.mtime = f.mtime; return }
+      if (pick !== 1) { this.file.mtime = f.mtime; void window.cinnabar.keepVersion(f.path, f.content, f.mtime).catch(console.error); return }
       this.keepText(this.tab, this.editor.getText())
     } else this.keepText(this.tab, this.editor.getText(), f.content)
     this.file = about(f)

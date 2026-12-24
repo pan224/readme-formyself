@@ -63,7 +63,9 @@ export function decode(buf: Buffer, forced?: string, partial = false): { content
 export async function readDoc(path: string, encoding?: string): Promise<DocFile> {
   // The time comes first: of a file that is written meanwhile, it must not be taken for that of the new text.
   const { mtimeMs: mtime } = await stat(path)
-  const buf = await readFile(path)
+  return docFrom(path, await readFile(path), mtime, encoding)
+}
+export function docFrom(path: string, buf: Buffer, mtime: number, encoding?: string): DocFile {
   if (!encoding && !bomOf(buf) && buf.subarray(0, 8000).includes(0) && !/^utf-16/i.test(chardet.detect(buf) ?? '')) throw new Error(tr('这不是文本文件。', 'This is not a text file.'))
   const d = decode(buf, encoding)
   const crlf = (d.content.match(/\r\n/g) ?? []).length

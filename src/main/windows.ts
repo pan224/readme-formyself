@@ -15,6 +15,8 @@ export interface Doc {
   id: string
   path: string | null
   mtime: number
+  /** The one chosen by the user, if it could not be told from the file. */
+  encoding: string | null
   dirty: boolean
   /** It is being saved: what the file looks like meanwhile is nobody else's doing. */
   writing: boolean
@@ -71,7 +73,7 @@ export const shownDoc = (w: Win | undefined): Doc | undefined => w?.docs.get(w.s
 /** The page names its documents itself, so an unknown name is a new one. */
 export function docOf(w: Win, id: string): Doc {
   let doc = w.docs.get(id)
-  if (!doc) w.docs.set(id, doc = { id, path: null, mtime: 0, dirty: false, writing: false, watcher: null })
+  if (!doc) w.docs.set(id, doc = { id, path: null, mtime: 0, encoding: null, dirty: false, writing: false, watcher: null })
   return doc
 }
 
@@ -135,7 +137,7 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   })
   const docs = init.docs?.length ? init.docs : [{ id: randomUUID(), file: null }]
   const w: Win = {
-    win, docs: new Map(docs.map(({ id, file, draft }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, dirty: !!draft, writing: false, watcher: null }])),
+    win, docs: new Map(docs.map(({ id, file, draft, clean }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, encoding: null, dirty: !!draft && !clean, writing: false, watcher: null }])),
     shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
     init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, links: null, context: null
   }
@@ -219,7 +221,7 @@ function watchFile(w: Win, doc: Doc): void {
     if (!mine()) return
     try {
       if ((await stat(path)).mtimeMs === doc.mtime) return
-      const file = await readDoc(path)
+      const file = await readDoc(path, doc.encoding ?? undefined)
       if (!mine()) return
       doc.mtime = file.mtime
       tell(w, 'file-changed', doc.id, file)
@@ -238,7 +240,8 @@ function watchFile(w: Win, doc: Doc): void {
       clearTimeout(timer)
       timer = setTimeout(look, 250)
     })
-    watcher.on('error', () => watcher.close())
+    // As when its folder is deleted. The next save makes a new one.
+    watcher.on('error', () => { watcher.close(); if (doc.watcher === watcher) doc.watcher = null })
   } catch { /* network drives may not support watching */ }
 }
 
@@ -309,12 +312,15 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
 }
 
 /** Takes a document out of a window into one of its own. Unsaved text goes the way it also takes after a crash. */
-export async function moveDoc(w: Win, id: string, unsaved: { content: string } | null): Promise<void> {
-  const path = w.docs.get(id)?.path ?? null
+export async function moveDoc(w: Win, id: string, { content, of, unsaved }: { content: string; of?: Draft['of']; unsaved: boolean }): Promise<void> {
+  const { path = null, encoding = null } = w.docs.get(id) ?? {}
   closeDoc(w, id, false)
-  const doc: OpenDoc = { id: randomUUID(), file: path ? await readDoc(path).catch(() => null) : null, moved: true }
-  if (unsaved) await saveDraft(doc.draft = { id: doc.id, path, content: unsaved.content, time: Date.now() })
-  createWindow({ docs: [doc] })
+  const doc: OpenDoc = { id: randomUUID(), file: path ? await readDoc(path, encoding ?? undefined).catch(() => null) : null, moved: true }
+  // A file that cannot be read just now must not leave the new window empty.
+  if (unsaved || !doc.file) doc.draft = { id: doc.id, path, content, time: Date.now(), of }
+  if (unsaved || path && !doc.file) await saveDraft(doc.draft!)
+  else if (!doc.file) doc.clean = true
+  docOf(createWindow({ docs: [doc] }), doc.id).encoding = encoding
 }
 
 export async function openDialog(from?: Win): Promise<void> {
