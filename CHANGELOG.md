@@ -2,7 +2,7 @@
 
 安装包在 [Releases](https://github.com/pan224/readme-formyself/releases)。
 
-## 未发布
+## 0.8.0（2026-12-24）
 
 **标签页**
 
