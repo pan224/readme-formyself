@@ -163,6 +163,8 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
       assert.equal(await t.page.evaluate(() => !!document.querySelector('.md-long')), lines > 1000)
       for (const caret of ['后', 'f(3)']) {
         await t.caret(caret)
+        // Bringing the caret into view takes a moment, and would undo scrolling in that very moment.
+        await t.page.waitForTimeout(80)
         const seen = []
         for (const part of [0.3, 0.6, 0.85]) seen.push(await inMiddle(part))
         const at = seen.map((x) => Number(/^f\((\d+)\)$/.exec(x)?.[1] ?? NaN))
