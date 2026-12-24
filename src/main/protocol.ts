@@ -53,6 +53,8 @@ export function handleScheme(reachable: (path: string) => boolean): void {
       return html === undefined ? notFound() : new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
     }
     if (!path || !existsSync(path)) return notFound()
+    // Chromium does not open such long paths, Node does.
+    if (path.length >= 260) return new Response(await readFile(path), { headers: extname(path).toLowerCase() === '.svg' ? { 'content-type': 'image/svg+xml' } : {} })
     return net.fetch(pathToFileURL(path).href, { headers: req.headers })
   })
 }

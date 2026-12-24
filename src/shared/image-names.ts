@@ -29,6 +29,38 @@ export function mayMention(text: string): (name: string) => boolean {
   return (name) => all.includes(name.normalize().toLowerCase())
 }
 
+/**
+ * Whether a text in the folder `dir` leads to a file, given by its full path: in other folders there can be files of the
+ * same name. Any way of writing the address counts, wherever it stands, so it says yes when in doubt.
+ */
+export function leadsTo(text: string, dir: string): (path: string) => boolean {
+  const parts = (p: string) => p.replace(/\\/g, '/').split('/').filter((x) => x && x !== '.')
+  const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
+  const all = [...new Set([plain, plain.replace(/&amp;/gi, '&'), plain.replace(/\\([!-/:-@[-`{-~])/g, '$1')])].map((t) => t.normalize().toLowerCase())
+  const here = parts(dir.normalize().toLowerCase())
+  const resolved = (address: string) => {
+    const a = parts(address.replace(/^file:\/*(?=[a-z]:)/, '').replace(/^file:/, ''))
+    const out = /^[a-z]:$/.test(a[0] ?? '') || /^[\\/]{2}|^file:/.test(address) ? [] : [...here]
+    for (const p of a) if (p === '..') out.pop(); else out.push(p)
+    return out.join('/')
+  }
+  return (path) => {
+    const to = parts(path.normalize().toLowerCase())
+    const name = to.at(-1)!
+    const full = to.join('/')
+    for (const t of all) for (let i = t.indexOf(name); i >= 0; i = t.indexOf(name, i + 1)) {
+      const before = t.slice(Math.max(0, i - 400), i).replace(/^[^]*[\n\r]/, '')
+      if (before && !/[\s\\/(<"'=[\]{}|>,:;]$/.test(before)) continue
+      // Nobody knows where the address begins, as folders may have spaces and brackets in their names.
+      for (const at of [0, ...Array.from(before.matchAll(/[\s(<"'=[\]{}|>,:;]/g), (m) => m.index + 1)]) {
+        const address = before.slice(at) + name
+        if (resolved(address) === full || /^[\\/](?![\\/])/.test(address) && full.endsWith('/' + parts(address).join('/'))) return true
+      }
+    }
+    return false
+  }
+}
+
 /** Counts how often a document names a file, as it is or percent-encoded. A longer name that ends the same is another file. */
 export function mentionCounter(text: string): (name: string) => number {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })

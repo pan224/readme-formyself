@@ -15,7 +15,7 @@ const packaged = process.env.CINNABAR_EXE
 const endTree = (child) => spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
 
 /** Starts the built app with a throwaway profile and working folder, or with those of an earlier start (`reuse`). */
-export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse, args = [] } = {}) {
+export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse, args = [], cwd } = {}) {
   const dir = reuse?.dir ?? mkdtempSync(join(tmpdir(), 'cinnabar-e2e-'))
   const work = join(dir, 'work')
   const profile = join(dir, 'profile')
@@ -32,6 +32,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     // The scale of the display would change results: at 200 % remembered heights are off by 1/128 px per block, which adds up.
     // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.
     args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--force-device-scale-factor=${process.env.CINNABAR_SCALE ?? 1}`, ...(packaged ? [] : [root]), ...args, ...(open ? [join(work, open)] : [])],
+    cwd: cwd && join(work, cwd),
     executablePath: packaged ?? join(root, 'node_modules/electron/dist/electron.exe'),
     env: { ...process.env, CINNABAR_USER_DATA: profile, CINNABAR_E2E: '1', ...env }
   })

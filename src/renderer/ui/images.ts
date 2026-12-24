@@ -295,8 +295,9 @@ export class ImageActions {
   async fileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal'): Promise<void> {
     const img = this.current()
     if (!img) { toast(tr('请先选中一张图片', 'Select an image first')); return }
-    if (op === 'delete' && await window.cinnabar.confirm(tr('删除图片文件？', 'Delete the image file?'), img.href, [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
-    const r = await window.cinnabar.imageFileOp(op, img.href, this.docPath())
+    const path = this.file(img.href)
+    if (op === 'delete' && await window.cinnabar.confirm(tr('删除图片文件？', 'Delete the image file?'), path ?? img.href, [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+    const r = await window.cinnabar.imageFileOp(op, img.href, path, this.docPath())
     if (!r.ok) { if (r.message) toast(r.message); return }
     if (op === 'delete') this.editor.run(editImage(this.editor, () => ''))
     else if (r.src) this.editor.run(this.setHref(r.src))

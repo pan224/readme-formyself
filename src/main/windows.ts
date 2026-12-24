@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, screen, shell, type ContextMenuParams, type Menu } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState, OpenDoc } from '../shared/types'
 import { cleanArg } from '../shared/args'
@@ -61,6 +61,8 @@ export function tell(w: Win | undefined, channel: string, ...args: unknown[]): v
 let onFocusChange: () => void = () => {}
 export const setFocusHook = (fn: () => void) => { onFocusChange = fn }
 
+/** Whether an error says that a file is not there, as opposed to one that cannot be read now. */
+export const isMissing = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
 const samePath = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
 const allDocs = () => allWins().flatMap((w) => [...w.docs.values()].map((doc) => ({ w, doc })))
 export const whereOpen = (path: string) => allDocs().find(({ doc }) => samePath(doc.path, path))
@@ -212,19 +214,29 @@ function watchFile(w: Win, doc: Doc): void {
   doc.watcher = null
   const path = doc.path!
   let timer: NodeJS.Timeout | undefined
+  const look = async (again: number | void) => {
+    const mine = () => doc.path === path && !doc.writing && w.docs.get(doc.id) === doc && !w.win.isDestroyed()
+    if (!mine()) return
+    try {
+      if ((await stat(path)).mtimeMs === doc.mtime) return
+      const file = await readDoc(path)
+      if (!mine()) return
+      doc.mtime = file.mtime
+      tell(w, 'file-changed', doc.id, file)
+    } catch (e) {
+      const { code } = e as NodeJS.ErrnoException
+      if (!mine()) return
+      if (isMissing(e)) { if (doc.mtime) { doc.mtime = 0; tell(w, 'file-changed', doc.id, null) } }
+      // Another program holds it while writing: that is neither gone nor known yet.
+      else if (code) { clearTimeout(timer); timer = setTimeout(look, again ?? 250, Math.min(8000, 2 * (again ?? 250))) }
+    }
+  }
   try {
     // Watch the folder: editors that save by rename would detach a watch on the file itself.
     const watcher = doc.watcher = watch(dirname(path), (_e, name) => {
       if (name && name.toLowerCase() !== basename(path).toLowerCase()) return
       clearTimeout(timer)
-      timer = setTimeout(async () => {
-        if (doc.path !== path || doc.writing || w.docs.get(doc.id) !== doc || w.win.isDestroyed()) return
-        const mtime = existsSync(path) ? statSync(path).mtimeMs : 0
-        if (mtime === doc.mtime) return
-        doc.mtime = mtime
-        const file = mtime ? await readDoc(path).catch(() => null) : null
-        tell(w, 'file-changed', doc.id, file)
-      }, 250)
+      timer = setTimeout(look, 250)
     })
     watcher.on('error', () => watcher.close())
   } catch { /* network drives may not support watching */ }
@@ -324,12 +336,17 @@ let drafts: Promise<void> = Promise.resolve()
 /** One after the other, or a draft that is still being written would come back after it was removed. */
 const inTurn = (work: () => Promise<unknown>): Promise<void> => (drafts = drafts.then(work).then(() => {}, () => { /* the text is still in its window */ }))
 export const draftsDone = (): Promise<void> => drafts
-export const saveDraft = (d: Draft): Promise<void> => inTurn(async () => {
+export const saveDraft = (d: Draft): Promise<void> => inTurn(() => writeDraft(d))
+async function writeDraft(d: Draft): Promise<void> {
   const path = draftPath(d.id)
   await mkdir(userDir('drafts'), { recursive: true })
   // In one step: a draft can be all there is of a text, and must not be lost while it is brought up to date.
   await writeFile(path + '.new', JSON.stringify(d), { flush: true })
   await rename(path + '.new', path)
+}
+/** After a file or folder was renamed: its unsaved text must not be recovered under the old name. */
+export const moveDrafts = (from: string, to: string): Promise<void> => inTurn(async () => {
+  for (const d of await pendingDrafts()) if (within(d.path, from)) await writeDraft({ ...d, path: to + d.path!.slice(from.length) })
 })
 export const removeDraft = (id: string): Promise<void> => inTurn(() => rm(draftPath(id), { force: true }))
 
@@ -346,5 +363,6 @@ export async function pendingDrafts(): Promise<Draft[]> {
 }
 
 /** Files and folders named on a command line; "Open with" may name any kind of file. In development Electron's own app path is among the arguments. */
-export const pathArgs = (argv: string[]) => argv.slice(1).map(cleanArg).filter((a) => !a.startsWith('-') && existsSync(a) &&
-  (app.isPackaged || resolve(a) !== resolve(app.getAppPath())))
+export const pathArgs = (argv: string[]) => argv.slice(1).map(cleanArg).filter((a) => !a.startsWith('-') && existsSync(a))
+  // In full, and with backslashes: pictures are looked for beside it, and it may be open under that name.
+  .map((a) => resolve(a)).filter((a) => app.isPackaged || a !== resolve(app.getAppPath()))

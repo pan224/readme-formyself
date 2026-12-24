@@ -254,7 +254,7 @@ export interface ImageMove { from: string; to: string }
 
 export type SaveResult =
   | { ok: true; file: DocFile }
-  | { ok: false; reason: 'cancelled' | 'conflict' | 'error'; message?: string }
+  | { ok: false; reason: 'cancelled' | 'conflict' | 'gone' | 'error'; message?: string }
 
 /** The API the preload script exposes as `window.cinnabar`. */
 export interface Bridge {
@@ -285,7 +285,7 @@ export interface Bridge {
   /** Reads a file for the document `id`. Null if it cannot be read, or is open in another tab or window, which then comes to the front. */
   openFile(id: string, path: string, encoding?: string): Promise<DocFile | null>
   openPath(path: string, newWindow: boolean): void
-  save(req: { id: string; path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; suggestedName: string }): Promise<SaveResult>
+  save(req: { id: string; path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; /** The file is known to be gone and shall come back. */ back?: boolean; suggestedName: string }): Promise<SaveResult>
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
   /** Resolves with the index of the chosen button. Escape chooses `cancelId`, by default the last one. */
   confirm(message: string, detail: string, buttons: string[], defaultId?: number, cancelId?: number): Promise<number>
@@ -334,7 +334,8 @@ export interface Bridge {
   carryImages(req: { from: string | null; to: string; copyTo: string | null; items: { src: string; waits: boolean; place: ImagePlace }[] }): Promise<(ImageMove & { original?: string })[]>
   /** Moves the images in the document's image folder that no document mentions to the Recycle Bin, after asking. `text` is the document as it is now. */
   cleanImages(req: { docPath: string; copyTo: string | null; text: string }): Promise<{ removed: string[]; message?: string }>
-  imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
+  /** `path` is the local file that the address leads to, if any. */
+  imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
   pathForFile(f: File): string
 
   exportDoc(r: ExportRequest): Promise<{ ok: boolean; path?: string; message?: string }>

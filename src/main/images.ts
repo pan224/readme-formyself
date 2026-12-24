@@ -8,9 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
-import { pendingDrafts, reachable } from './windows'
+import { draftsDone, pendingDrafts, reachable } from './windows'
 import { isMarkdown, readDoc, reason, uniquePath, walk } from './files'
-import { imageFolder, imageName, mayMention, mentionCounter } from '../shared/image-names'
+import { imageFolder, imageName, leadsTo, mayMention, mentionCounter } from '../shared/image-names'
 import { tr } from '../shared/i18n'
 import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
@@ -40,7 +40,8 @@ export function toSrc(path: string, docPath: string | null): string {
 /** Escapes only what would end or change an address: Chinese names stay readable in the source. */
 function address(path: string): string {
   if (settings.imageEscapeUrl) return path.replace(/[\s()#%"']/g, (c) => (/[()']/.test(c) ? '%' + c.charCodeAt(0).toString(16) : encodeURIComponent(c)))
-  return bracketed(path.replace(/#|%(?=[\da-f]{2})/gi, encodeURIComponent))
+  // One sign that has to be escaped makes every percent sign one that has a meaning.
+  return bracketed(/#|%(?=[\da-f]{2})|&(?=#?\w+;)/i.test(path) ? path.replace(/[#%]|&(?=#?\w+;)/g, encodeURIComponent) : path)
 }
 const bracketed = (src: string) => (/[\s()]/.test(src) ? `<${src}>` : src)
 
@@ -133,9 +134,9 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
   } catch (e) { return fail(e) }
 }
 
-export async function imageFileOp(op: string, src: string, docPath: string | null): Promise<Result> {
+/** `path` is the file that the page shows for this address, if it is a local one. */
+export async function imageFileOp(op: string, src: string, path: string | null, docPath: string | null): Promise<Result> {
   try {
-    const path = localPath(src, docPath)
     if (path && !reachable(path)) return { ok: false, message: NOT_REACHABLE() }
     if (op === 'copyTo' || op === 'moveTo') {
       const name = path ? basename(path) : `image-${stamp()}${extname(new URL(src).pathname) || '.png'}`
@@ -177,69 +178,103 @@ async function moveFiles(moves: ImageMove[]): Promise<void> {
   }
 }
 
-/** What documents were asked when they were read last, and which of these images they mention. An image that keeps its name makes every later save ask again. */
-const said = new Map<string, { mtime: number; size: number; asked: ReadonlySet<string>; yes: string[] }>()
-
-/** Which of these images other documents beside this one also show. Those must keep their names. */
-async function usedElsewhere(docPath: string, images: string[]): Promise<Set<string>> {
-  const dir = dirname(docPath)
-  const names = new Set(images.map((p) => basename(p)))
-  const look = async (path: string): Promise<string[]> => {
-    const info = await stat(path).catch(() => null)
-    if (!info?.isFile() || info.size > 5_000_000) return []
-    const old = said.get(path)
-    if (old && old.mtime === info.mtimeMs && old.size === info.size && [...names].every((name) => old.asked.has(name))) return old.yes
-    const text = await readDoc(path).then((d) => d.content, () => null)
-    // One that another program holds now is asked again.
-    if (text === null) return []
-    const mentions = mentionCounter(text)
-    const yes = [...names].filter((name) => mentions(name))
-    if (said.size > 20_000) said.clear()
-    said.set(path, { mtime: info.mtimeMs, size: info.size, asked: names, yes })
-    return yes
-  }
-  const others = (await readdir(dir).catch(() => [])).filter((name) => isMarkdown(name) && !same(join(dir, name), docPath))
-  // Several at a time: the user is waiting for the save.
-  const shown = new Set<string>()
-  while (others.length) for (const yes of await Promise.all(others.splice(0, 32).map((name) => look(join(dir, name))))) for (const name of yes) shown.add(name)
-  return new Set(images.filter((p) => shown.has(basename(p))).map((p) => p.toLowerCase()))
-}
-
 /** Files that may show an image of the folder beside them: documents, and what is exported from them. */
 const MAY_SHOW_IMAGES = /\.(?:html?|xhtml|tex|rst|adoc|org|textile|wiki|opml|ipynb|css|js|json|ya?ml)$/i
 const ENOUGH = 20_000
+const inside = (path: string, dir: string) => (path + sep).toLowerCase().startsWith((dir.endsWith(sep) ? dir : dir + sep).toLowerCase())
+
+/** Files that may show the images of a document: all in the folder of the side bar or in its own, and those one folder up. */
+async function* around(docPath: string, folder: string | null, accept: (name: string) => boolean, hidden = false): AsyncGenerator<string> {
+  const root = folder && inside(docPath, folder) ? folder : dirname(docPath)
+  const up = dirname(dirname(docPath))
+  if (!inside(up, root)) for (const name of await readdir(up).catch(() => [])) if (accept(name)) yield join(up, name)
+  yield* walk(root, accept, ENOUGH, hidden)
+}
+
+/** All unsaved text, also what a page has just sent. */
+const drafts = () => draftsDone().then(pendingDrafts)
+
+/** What files were asked when they were read last, and which of these images they lead to. An image that keeps its name makes every later save ask again. */
+const said = new Map<string, { mtime: number; size: number; asked: ReadonlySet<string>; yes: string[] }>()
+/** For images, in lower case, a file that led to them. */
+const shownBy = new Map<string, string>()
+
+/**
+ * Which of these images, in lower case, are also shown by other documents or in unsaved text. Those must keep their
+ * names. `folder` is the one in the side bar. With `quick`, only files that led to one before are asked.
+ */
+async function usedElsewhere(docPath: string, images: string[], folder: string | null, quick = false): Promise<Set<string>> {
+  const paths = images.map((p) => p.toLowerCase())
+  const shown = new Set<string>()
+  const leading = (text: string, path: string, asked: string[]) => {
+    const [leads, mentions] = [leadsTo(text, dirname(path)), mentionCounter(text)]
+    // Beside the document, the name alone will do.
+    return asked.filter((p) => leads(p) || same(dirname(path), dirname(docPath)) && mentions(basename(p)))
+  }
+  const look = async (path: string): Promise<string[]> => {
+    const info = await stat(path).catch(() => null)
+    if (!info?.isFile() || info.size > 20_000_000) return []
+    const old = said.get(path)
+    const known = old && old.mtime === info.mtimeMs && old.size === info.size ? old : null
+    if (known && paths.every((p) => known.asked.has(p))) return known.yes
+    let text: string
+    try { text = (await readDoc(path)).content } catch (e) {
+      // Nobody knows what stands in one that another program holds.
+      return (e as NodeJS.ErrnoException).code === 'EBUSY' ? paths : []
+    }
+    const asked = new Set([...paths, ...(known && known.asked.size < 5000 ? known.asked : [])])
+    const yes = leading(text, path, [...asked])
+    if (said.size > 2 * ENOUGH) said.clear()
+    said.set(path, { mtime: info.mtimeMs, size: info.size, asked, yes })
+    return yes
+  }
+  const take = async (files: string[]) => { for (const [i, yes] of (await Promise.all(files.map(look))).entries()) for (const p of yes) { shown.add(p); shownBy.set(p, files[i]) } }
+  for (const d of await drafts()) if (!d.path || !same(d.path, docPath)) for (const p of leading(d.content, d.path ?? '', paths)) shown.add(p)
+  if (quick) {
+    await take([...new Set(paths.flatMap((p) => shownBy.get(p) ?? []))].filter((p) => !same(p, docPath)))
+    return new Set(paths.filter((p) => shown.has(p)))
+  }
+  let count = 0
+  let batch: string[] = []
+  // Several at a time: the user is waiting for the save.
+  for await (const path of around(docPath, folder, (name) => isMarkdown(name) || /\.x?html?$/i.test(name))) {
+    if (++count >= ENOUGH) return new Set(paths)
+    if (same(path, docPath)) continue
+    if (batch.push(path) >= 32) { await take(batch); batch = [] }
+  }
+  await take(batch)
+  return new Set(paths.filter((p) => shown.has(p)))
+}
 
 /**
  * Images in the document's image folder that nothing mentions: not the document, as it is now or as it was saved,
- * no other file around it, and no unsaved text. `around` is the folder in the sidebar.
+ * no other file around it, and no unsaved text. `root` is the folder in the sidebar.
  */
-export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge['cleanImages']>[0], around: string | null): Promise<{ unused: string[]; folder: string } | { message: string }> {
+export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge['cleanImages']>[0], root: string | null): Promise<{ unused: string[]; folder: string } | { message: string }> {
   const folder = targetFolder(docPath, copyTo)
-  const inside = (path: string, dir: string) => (path + sep).toLowerCase().startsWith((dir.endsWith(sep) ? dir : dir + sep).toLowerCase())
   if (!folder || !inside(folder, dirname(docPath)) || same(folder, dirname(docPath))) return { message: tr('图片不在文档旁边单独的文件夹里，无法判断哪些没有用到。', 'The images are not in a folder of their own beside the document, so it is not clear which are unused.') }
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
   let unused = entries.filter((e) => e.isFile() && IMAGE_EXT.includes(extname(e.name).slice(1).toLowerCase())).map((e) => join(folder, e.name))
   const keep = (t: string) => { const mentions = mayMention(t); unused = unused.filter((p) => !mentions(basename(p))) }
   keep(text)
-  for (const d of await pendingDrafts()) keep(d.content)
+  for (const d of await drafts()) keep(d.content)
   const accept = (name: string) => isMarkdown(name) || MAY_SHOW_IMAGES.test(name)
-  const root = around && inside(docPath, around) ? around : dirname(docPath)
   let count = 0
-  const read = async (path: string) => {
-    const info = await stat(path).catch(() => null)
-    if (info?.isFile() && info.size < 20_000_000) keep(await readDoc(path).then((d) => d.content, () => readFile(path, 'utf8').catch(() => '')))
-  }
-  // A document one folder up can show these images as well.
-  for (const name of unused.length ? await readdir(dirname(dirname(docPath))).catch(() => []) : []) if (accept(name)) await read(join(dirname(dirname(docPath)), name))
-  if (unused.length) for await (const path of walk(root, accept, ENOUGH)) {
+  // Also what is hidden: `.draft.md`, or a folder `.old`.
+  if (unused.length) for await (const path of around(docPath, root, accept, true)) {
     if (++count >= ENOUGH) return { message: tr('这个文件夹里的文件太多，无法逐个确认图片有没有用到。', 'There are too many files in this folder to check whether the images are used.') }
-    await read(path)
+    const info = await stat(path).catch(() => null)
+    if (!info?.isFile() || info.size > 20_000_000) continue
+    try { keep(await readDoc(path).then((d) => d.content, () => readFile(path, 'utf8'))) } catch (e) {
+      // Pictures that only this file shows would be thrown away.
+      return { message: tr(`无法读取“${basename(path)}”，不能确认图片有没有用到：`, `"${basename(path)}" could not be read, so it is not clear which images are used: `) + reason(e) }
+    }
     if (!unused.length) break
   }
   return { unused, folder }
 }
 
-export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridge['arrangeImages']>[0]): Promise<ImageMove[]> {
+export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridge['arrangeImages']>[0], root: string | null): Promise<ImageMove[]> {
   const folder = targetFolder(docPath, copyTo)
   // In a folder shared by documents from anywhere, nobody can tell who else uses an image.
   if (!folder || isAbsolute(imageFolder(settings, copyTo, '') ?? '/')) return []
@@ -264,10 +299,11 @@ export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridg
       return { src: f.src, from: f.path, to: f.path }
     }).filter((m) => m.from !== m.to)
   }
-  let moves = place(new Set())
-  if (!moves.length) return []
-  const fixed = await usedElsewhere(docPath, files.map((f) => f.path))
-  if (fixed.size) moves = place(fixed)
+  const paths = files.map((f) => f.path)
+  if (!place(new Set()).length) return []
+  // An image that keeps its name is asked about at every save, and the folder can be large.
+  if (!place(await usedElsewhere(docPath, paths, root, true)).length) return []
+  const moves = place(await usedElsewhere(docPath, paths, root))
   try { await moveFiles(moves) } catch { return [] }
   // The way to the folder stays as the author wrote it.
   return moves.map((m) => ({ from: m.src, to: bracketed(m.src.slice(0, m.src.search(/[^\\/]*$/)).replaceAll('\\', '/') + address(basename(m.to)).replace(/^<(.*)>$/, '$1')) }))
@@ -311,16 +347,20 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
 }
 
 /** The files a document needs from its image folder when it moves to `target`, and the first name already taken there. */
-export async function imagesOf(docPath: string, target: string): Promise<{ moves: (ImageMove & { copy: boolean })[]; taken: string | null }> {
-  const setting = imageFolder(settings, null, basename(docPath, extname(docPath)))
+export async function imagesOf(docPath: string, target: string, root: string | null): Promise<{ moves: (ImageMove & { copy: boolean })[]; taken: string | null }> {
+  const saved = await readDoc(docPath).then((d) => d.content, () => '')
+  // Pictures that came since the last save go along as well, and those that were taken out until that is saved.
+  const texts = [...(await drafts()).filter((d) => d.path && same(d.path, docPath)).map((d) => d.content), saved]
+  const copyTo = /^typora-copy-images-to:[ \t]*(.+?)[ \t]*$/m.exec(/^\uFEFF?---\r?\n([^]*?)\r?\n---/.exec(texts[0])?.[1] ?? '')?.[1].replace(/^(["'])(.*)\1$/, '$2') ?? null
+  const setting = imageFolder(settings, copyTo, basename(docPath, extname(docPath)))
   const none = { moves: [], taken: null }
   if (!setting || isAbsolute(setting) || same(dirname(docPath), dirname(target))) return none
   const [here, there] = [resolve(dirname(docPath), setting), resolve(dirname(target), setting)]
-  const text = await readDoc(docPath).then((d) => d.content, () => '')
-  const mentions = mentionCounter(text)
+  if (same(here, there)) return none
+  const mentions = mentionCounter(texts.join('\n'))
   const names = (await readdir(here).catch(() => [] as string[])).filter((f) => IMAGE_EXT.includes(extname(f).slice(1).toLowerCase()) && mentions(f))
   if (!names.length) return none
-  const shared = await usedElsewhere(docPath, names.map((f) => join(here, f)))
+  const shared = await usedElsewhere(docPath, names.map((f) => join(here, f)), root)
   return {
     moves: names.map((f) => ({ from: join(here, f), to: join(there, f), copy: shared.has(join(here, f).toLowerCase()) })),
     taken: names.find((f) => existsSync(join(there, f))) ?? null

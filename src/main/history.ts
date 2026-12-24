@@ -11,6 +11,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
+import { bytesOf, textOf } from '../shared/bytes'
 import { countChars } from '../shared/count'
 import type { DocVersion } from '../shared/types'
 
@@ -85,7 +86,7 @@ export class History {
     const time = NAME.exec(id)?.[1]
     if (!time) return null
     try {
-      const text = (await promisify(gunzip)(await readFile(join(folder, id)))).toString('utf8')
+      const text = textOf(await promisify(gunzip)(await readFile(join(folder, id))))
       return (await this.names(folder)).filter((x) => x.time > +time).reduce(rewrite, text)
     } catch { return null }
   }
@@ -126,7 +127,7 @@ export class History {
       await writeFile(join(folder, 'path.txt'), path)
       const id = `${time}-${now}-${chars}.gz`
       // Half a file must not count as a version.
-      await writeFile(join(folder, 'new'), await promisify(gzip)(text))
+      await writeFile(join(folder, 'new'), await promisify(gzip)(bytesOf(text)))
       await rename(join(folder, 'new'), join(folder, id))
       const all = [...versions, { id, time, replaced: now, chars }]
       const old = new Set(outdated(all, now))

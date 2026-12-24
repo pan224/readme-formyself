@@ -35,7 +35,8 @@ await suite('exchange', {
     await wait(t, () => !window.__app.dirty)
     assert.equal(iconv.decode(readFileSync(join(t.work, 'gbk.md')), 'gb18030').trimEnd(), readme.trimEnd() + '新增一句')
     await open(t, 'broken.md')
-    assert.match(await t.text(), /^# 中文文档\n\n这里坏了一个字节\uFFFD，其余都好。/)
+    // Shown as \uFFFD, but still known.
+    assert.match(await t.text(), /^# 中文文档\n\n这里坏了一个字节\uDCFF，其余都好。/)
     const list = await t.page.evaluate((p) => window.cinnabar.listFiles(p), t.work)
     assert.match(list.find((f) => f.name === 'gbk2.md').excerpt, /标题 内容/)
   },

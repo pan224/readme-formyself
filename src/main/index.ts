@@ -2,14 +2,14 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { badName, fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo } from './links'
@@ -19,7 +19,7 @@ import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
-  allWins, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, loadPage, lockDown, moveDoc, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  allWins, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
   reachable, release, removeDraft, reveal, revealDoc, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
 } from './windows'
 
@@ -150,7 +150,11 @@ async function openExternal(w: Win | undefined, url: string, base: string | null
   let path: string
   try {
     path = /^file:/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url.replace(/[#?].*$/, ''))
-  } catch { return }
+  } catch {
+    // `100%.md`: a percent sign that stands for itself.
+    if (/^file:/i.test(url)) return
+    path = url.replace(/[#?].*$/, '')
+  }
   if (!isAbsolute(path) && !base) return
   path = resolve(dirname(base ?? ''), path)
   const server = serverOf(path)
@@ -163,7 +167,7 @@ async function openExternal(w: Win | undefined, url: string, base: string | null
   }
   const info = await stat(path).catch(() => null) ?? (extname(path) ? null : await stat(path + '.md').then((s) => { path += '.md'; return s }, () => null))
   if (!info) {
-    if (extname(path) && !isMarkdown(path)) {
+    if (extname(path) && !isMarkdown(path) || path.slice(parse(path).root.length).split(sep).some(badName)) {
       await dialog.showMessageBox(w!.win, { type: 'info', message: tr('找不到链接的文件', 'The linked file does not exist'), detail: path, noLink: true })
       return
     }
@@ -194,8 +198,10 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
       if (r.canceled || !r.filePath) return { ok: false, reason: 'cancelled' }
       path = r.filePath
     } else if (!req.force) {
-      const onDisk = await stat(path).then((s) => s.mtimeMs, () => null)
-      if (onDisk !== null && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
+      const onDisk = await stat(path).then((s) => s.mtimeMs, (e) => (isMissing(e) ? 0 : null))
+      if (onDisk && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
+      // Nobody is told when a folder above it gets another name. Writing now would make the old folder again, with one file in it.
+      if (onDisk === 0 && req.mtime && !req.back) return { ok: false, reason: 'gone' }
     }
     doc.writing = true
     // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
@@ -294,7 +300,8 @@ function registerIpc(): void {
   on('close-doc', (w, id: string, remember: boolean) => closeDoc(w, id, remember))
   on('move-doc', (w, id: string, unsaved: { content: string } | null) => moveDoc(w, id, unsaved))
   on('close-window', (w, force: boolean) => Promise.all([draftsDone(), history.done()]).then(() => { if (!w.win.isDestroyed()) { w.forceClose = force; w.win.close() } }))
-  on('save-draft', (_w, d: Draft) => saveDraft(d))
+  // A rename can be on its way to the page.
+  on('save-draft', (w, d: Draft) => saveDraft({ ...d, path: w.docs.get(d.id)?.path ?? d.path }))
   on('remove-draft', (_w, id: string) => removeDraft(id))
 
   handle('read-folder', (_w, path: string) => readFolder(path).catch(() => []))
@@ -314,12 +321,12 @@ function registerIpc(): void {
   on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })
   handle('file-op', async (w, op: string, path: string, arg?: string) => {
     // A document moved to another folder takes the images of its image folder with it, so its text stays right.
-    const images = op === 'move' && isMarkdown(path) ? await imagesOf(path, join(arg ?? '', basename(path))) : null
+    const images = op === 'move' && isMarkdown(path) ? await imagesOf(path, join(arg ?? '', basename(path)), w.folder) : null
     if (images?.taken) return { ok: false, message: tr(`目标的图片文件夹里已有同名图片：${images.taken}`, `The image folder there already has an image named ${images.taken}`) }
     const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
     const r = await fileOp(op, path, arg)
     if (r.ok && images) await moveAlong(images.moves)
-    if (r.ok && r.path && (op === 'rename' || op === 'move')) void history.moved(path, r.path).catch(console.error)
+    if (r.ok && r.path && (op === 'rename' || op === 'move')) { void history.moved(path, r.path).catch(console.error); void moveDrafts(path, r.path) }
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const { w: x, doc } of held.files) {
       // The window that asked for it knows.
@@ -351,7 +358,7 @@ function registerIpc(): void {
     const name = (src: string) => src.replace(/^<(.*)>$/, '$1').split(/[\\/]/).at(-1)!
     void history.renamed(docPath, Object.fromEntries(moves.map((m) => [name(m.from), name(m.to).replace(/[\s()]/g, (c) => '%' + c.charCodeAt(0).toString(16))]))).catch(console.error)
   }
-  handle('arrange-images', async (_w, req: Parameters<Bridge['arrangeImages']>[0]) => { const moves = await arrangeImages(req); noteNames(req.docPath, moves); return moves })
+  handle('arrange-images', async (w, req: Parameters<Bridge['arrangeImages']>[0]) => { const moves = await arrangeImages(req, w.folder); noteNames(req.docPath, moves); return moves })
   handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
     const found = await unusedImages(req, w.folder)
     if ('message' in found) return { removed: [], message: found.message }
@@ -386,7 +393,7 @@ function registerIpc(): void {
     return history.size()
   })
   handle('carry-images', (_w, req) => carryImages(req))
-  handle('image-file-op', (_w, op: string, src: string, docPath: string | null) => imageFileOp(op, src, docPath))
+  handle('image-file-op', (_w, op: string, src: string, path: string | null, docPath: string | null) => imageFileOp(op, src, path, docPath))
 
   handle('export-doc', async (w, r: ExportRequest) => {
     // Lets the end-to-end test export without a native dialog.

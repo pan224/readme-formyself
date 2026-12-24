@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chapterFinder, imageRefs, sectionNumbers } from '../../src/renderer/editor/image-refs'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { localFile, resolveSrc } from '../../src/renderer/editor/paths'
-import { chapterName, imageFolder, imageName, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
+import { chapterName, imageFolder, imageName, leadsTo, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
 import { defaultSettings, migrateSettings, sanitizeSettings } from '../../src/shared/settings'
 
 const opts = { refs: new Map() } as unknown as Parameters<typeof imageRefs>[1]
@@ -23,6 +23,16 @@ describe('image names', () => {
   it('are found in a text, whole and in either writing', () => {
     const count = mentionCounter('![](image_md/%E4%B8%80-1.png) <img src="二-1.png"> [x]: 11-1.png 一-1-猫.png')
     expect(['一-1.png', '二-1.png', '1-1.png', '11-1.png', '猫.png', '一-1-猫.png'].map(count)).toEqual([1, 1, 0, 1, 0, 1])
+  })
+  it('are told from files of the same name in other folders', () => {
+    const file = 'D:\\文 档\\w (1)\\image_md\\T-1.png'
+    const leads = (text: string, dir: string) => leadsTo(text, dir)(file)
+    for (const text of ['![](image_md/T-1.png)', '![](./image_md/T-1.png "t")', '<img src=image_md/T-1.png>', '[x]: image\\_md/T-1.png', '![](image_md\\T-1.png?v=2)', '![](IMAGE_MD/t-1.PNG)', '![](file:///D:/%E6%96%87%20档/w%20(1)/image_md/T-1.png)', '![](<D:/文 档/w (1)/image_md/T-1.png>)', '![](/image_md/T-1.png)']) expect(leads(text, 'D:\\文 档\\w (1)'), text).toBe(true)
+    expect(leads('![](../w%20%281%29/image_md/T-1.png)', 'D:\\文 档\\x')).toBe(true)
+    expect(leads('see <w (1)/image_md/T-1.png>', 'D:\\文 档')).toBe(true)
+    expect(leads('![](T-1.png)', 'D:\\文 档\\w (1)\\image_md')).toBe(true)
+    for (const [text, dir] of [['![](image_md/T-1.png)', 'D:\\文 档\\x'], ['![](image_md/T-1.png)', 'D:\\文 档'], ['![](T-1.png)', 'D:\\文 档\\w (1)'], ['![](image_md/XT-1.png)', 'D:\\文 档\\w (1)'], ['![](https://x.org/image_md/T-1.png)', 'D:\\文 档\\x']]) expect(leads(text, dir), text).toBe(false)
+    expect(leadsTo('![](//server/share/a.png)', 'D:\\x')('\\\\server\\share\\a.png')).toBe(true)
   })
   it('go to the folder of the settings or of the document', () => {
     expect(imageFolder(defaultSettings, null, 'a')).toBe('./image_md')

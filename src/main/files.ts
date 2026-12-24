@@ -2,9 +2,10 @@ import { app, shell } from 'electron'
 import chardet from 'chardet'
 import iconv from 'iconv-lite'
 import { constants, type Dirent } from 'node:fs'
-import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, sep } from 'node:path'
 import type { DocFile, FileEntry, FileSummary, LineEnding, SearchHit, SearchOptions, SearchResult } from '../shared/types'
+import { bytesOf, textOf } from '../shared/bytes'
 import { tr } from '../shared/i18n'
 import { settings } from './store'
 
@@ -42,36 +43,38 @@ const strict = (buf: Buffer, encoding: string, partial = false): string | null =
 /** `partial` allows the text to end in the middle of a character. */
 export function decode(buf: Buffer, forced?: string, partial = false): { content: string; encoding: string; bom: boolean } {
   const marked = bomOf(buf)
-  if (marked && (!forced || forced.toLowerCase() === marked)) return { content: iconv.decode(buf, marked), encoding: marked, bom: true }
+  if (marked && (!forced || forced.toLowerCase() === marked)) return { content: marked === 'utf-8' ? textOf(buf.subarray(3)) : iconv.decode(buf, marked), encoding: marked, bom: true }
   if (!forced) {
     const text = strict(buf, 'utf-8', partial)
     if (text !== null) return { content: text, encoding: 'utf-8', bom: false }
     // A few damaged bytes do not make it another encoding.
     const loose = new TextDecoder('utf-8').decode(buf)
     const bad = loose.match(/\uFFFD/g)?.length ?? 0
-    if (bad * 10 < (loose.match(/[^\x00-\x7f\uFFFD]/g)?.length ?? 0)) return { content: loose, encoding: 'utf-8', bom: false }
+    if (bad * 10 < (loose.match(/[^\x00-\x7f\uFFFD]/g)?.length ?? 0)) return { content: textOf(buf), encoding: 'utf-8', bom: false }
     const local = legacy()
     const localText = local ? strict(buf, local, partial) : null
     if (localText !== null) return { content: localText, encoding: local!, bom: false }
   }
   const guess = forced ?? chardet.detect(buf) ?? 'gb18030'
   const encoding = iconv.encodingExists(guess) ? guess.toLowerCase() : 'gb18030'
-  return { content: iconv.decode(buf, encoding), encoding, bom: false }
+  return { content: encoding === 'utf-8' ? textOf(buf) : iconv.decode(buf, encoding), encoding, bom: false }
 }
 
 export async function readDoc(path: string, encoding?: string): Promise<DocFile> {
-  const [buf, info] = await Promise.all([readFile(path), stat(path)])
+  // The time comes first: of a file that is written meanwhile, it must not be taken for that of the new text.
+  const { mtimeMs: mtime } = await stat(path)
+  const buf = await readFile(path)
   if (!encoding && !bomOf(buf) && buf.subarray(0, 8000).includes(0) && !/^utf-16/i.test(chardet.detect(buf) ?? '')) throw new Error(tr('这不是文本文件。', 'This is not a text file.'))
   const d = decode(buf, encoding)
   const crlf = (d.content.match(/\r\n/g) ?? []).length
   const lf = (d.content.match(/(?<!\r)\n/g) ?? []).length
-  return { path, ...d, lineEnding: !crlf && !lf ? settings.defaultLineEnding : crlf > lf ? 'crlf' : 'lf', mtime: info.mtimeMs }
+  return { path, ...d, lineEnding: !crlf && !lf ? settings.defaultLineEnding : crlf > lf ? 'crlf' : 'lf', mtime }
 }
 
 export async function writeDoc(path: string, doc: { content: string; encoding: string; bom: boolean; lineEnding: LineEnding }): Promise<DocFile> {
   const text = doc.content.replace(/\r\n?/g, '\n').replace(/\n/g, doc.lineEnding === 'crlf' ? '\r\n' : '\n')
   let { encoding, bom } = doc
-  let buf = iconv.encode(text, encoding, { addBOM: bom })
+  let buf = encoding === 'utf-8' && !text.isWellFormed() ? bytesOf(text, bom) : iconv.encode(text, encoding, { addBOM: bom })
   if (!encoding.startsWith('utf') && iconv.decode(buf, encoding) !== text) {
     // The old encoding cannot represent what was typed (emoji in a GBK file, say).
     encoding = 'utf-8'
@@ -102,8 +105,10 @@ export async function readFolder(path: string): Promise<FileEntry[]> {
   return out.filter((e) => e !== null)
 }
 
-/** The documents in a folder and all folders in it; with `accept`, other files too. Ends after `max` of them. */
-export async function* walk(root: string, accept = isMarkdown, max = MAX_FILES): AsyncGenerator<string> {
+/** What version control keeps for itself. */
+const REPOSITORY = new Set(['.git', '.svn', '.hg'])
+/** The documents in a folder and all folders in it; with `accept`, other files too, and with `hidden` those whose names begin with a dot. Ends after `max` of them. */
+export async function* walk(root: string, accept = isMarkdown, max = MAX_FILES, hidden = false): AsyncGenerator<string> {
   const queue = [root]
   /** Real paths of the folders reached through links: a link may lead back to a folder above it. */
   const linked = new Set([await realpath(root).catch(() => root)])
@@ -113,7 +118,7 @@ export async function* walk(root: string, accept = isMarkdown, max = MAX_FILES):
     const dirs = queue.splice(0, 32)
     const levels = await Promise.all(dirs.map((dir) => readdir(dir, { withFileTypes: true }).catch(() => [])))
     for (const [i, dir] of dirs.entries()) for (const e of levels[i]) {
-      if (!visible(e)) continue
+      if (hidden ? REPOSITORY.has(e.name) || SKIP_DIRS.has(e.name) : !visible(e)) continue
       const full = join(dir, e.name)
       if (e.isSymbolicLink()) {
         const target = await realpath(full).catch(() => null)
@@ -134,8 +139,8 @@ export async function showsInSidebar(root: string, name: string, renamed: boolea
   if (isMarkdown(name)) return true
   if (!renamed) return false
   const info = await stat(join(root, name)).catch(() => null)
-  // Of something that is gone only the name tells what it was; folders seldom have an extension.
-  return info ? info.isDirectory() : !extname(name)
+  // Of something that is gone only the name tells what it was. Folders have no extension, but may be called `2024.12`.
+  return info ? info.isDirectory() : !/\.[a-z]\w*$/i.test(name)
 }
 
 async function head(path: string, bytes: number): Promise<string> {
@@ -236,6 +241,14 @@ export async function fileNames(root: string): Promise<string[]> {
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)
+/** Whether two spellings that differ in capitals lead to one file. In some folders, those of WSL for example, they are two. */
+const sameFile = async (a: string, b: string): Promise<boolean> => {
+  if (a.toLowerCase() !== b.toLowerCase()) return false
+  const [x, y] = await Promise.all([a, b].map((p) => stat(p, { bigint: true })))
+  return x.ino === y.ino && x.dev === y.dev
+}
+/** Whether Windows cannot have a file of this name. A colon even hides the text in a stream of another file. */
+export const badName = (name: string): boolean => /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || !name.trim()
 
 export async function uniquePath(path: string): Promise<string> {
   const ext = extname(path)
@@ -248,14 +261,13 @@ export async function uniquePath(path: string): Promise<string> {
 type OpResult = { ok: boolean; path?: string; message?: string }
 
 export async function fileOp(op: string, path: string, arg = ''): Promise<OpResult> {
-  const badName = () => /[<>:"/\\|?*\x00-\x1f]/.test(arg) || /[. ]$/.test(arg) || !arg.trim()
   const taken = { ok: false, message: tr('同名文件已存在。', 'A file with that name already exists.') }
   try {
     switch (op) {
       case 'newFile': case 'newFolder': case 'rename': {
-        if (badName()) return { ok: false, message: tr('文件名包含无效字符。', 'The name contains invalid characters.') }
+        if (badName(arg)) return { ok: false, message: tr('文件名包含无效字符。', 'The name contains invalid characters.') }
         const target = join(op === 'rename' ? dirname(path) : path, arg)
-        if (await exists(target) && target.toLowerCase() !== path.toLowerCase()) return taken
+        if (await exists(target) && !(op === 'rename' && await sameFile(target, path))) return taken
         if (op === 'newFile') await writeFile(target, '', { flag: 'wx' })
         else if (op === 'newFolder') await mkdir(target)
         else await rename(path, target)
@@ -271,7 +283,7 @@ export async function fileOp(op: string, path: string, arg = ''): Promise<OpResu
       }
       case 'duplicate': {
         const target = await uniquePath(path)
-        if ((await stat(path)).isDirectory()) await cp(path, target, { recursive: true })
+        if ((await stat(path)).isDirectory()) await cp(path, target, { recursive: true }).catch(async (e) => { await rm(target, { recursive: true, force: true }).catch(() => {}); throw e })
         else await copyFile(path, target, constants.COPYFILE_EXCL)
         return { ok: true, path: target }
       }

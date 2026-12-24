@@ -15,6 +15,8 @@ export interface SidebarHost {
   jump(index: number): void
   /** The user chose this folder. */
   setFolder(path: string): void
+  /** Does something with files while no document is being saved. */
+  still<T>(work: () => Promise<T>): Promise<T>
   /** The open file, or a folder containing it, was renamed or moved here. */
   moved(from: string, to: string): void
   /** Shows the earlier versions of a file. */
@@ -370,9 +372,12 @@ export class Sidebar {
   // File operations -------------------------------------------------------------------------------
 
   private async op(op: Parameters<typeof window.cinnabar.fileOp>[0], path: string, arg?: string): Promise<string | null> {
-    const r = await window.cinnabar.fileOp(op, path, arg)
+    const r = await this.host.still(async () => {
+      const r = await window.cinnabar.fileOp(op, path, arg)
+      if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.moved(path, r.path)
+      return r
+    })
     if (!r.ok && r.message) toast(r.message)
-    if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.moved(path, r.path)
     if (r.ok && op === 'trash') this.host.trashed(path)
     await this.refresh()
     return r.ok ? r.path ?? path : null
@@ -403,10 +408,13 @@ export class Sidebar {
     if (path && op === 'newFile') this.host.open(path)
   }
 
-  private async rename(e: { path: string; name: string }): Promise<void> {
+  private async rename(e: { path: string; name: string; isDir: boolean }): Promise<void> {
     const row = this.body.querySelector<HTMLElement>(`[data-path="${CSS.escape(e.path)}"]`)
     const name = await this.edit(row, e.name, row?.style.paddingLeft ?? '10px')
-    if (name && name !== e.name) await this.op('rename', e.path, name)
+    if (!name || name === e.name) return
+    // Without its extension a document would no longer be shown here.
+    const lost = !e.isDir && !/\.[a-z]\w*$/i.test(name)
+    await this.op('rename', e.path, lost ? name + /\.[^.]+$/.exec(e.name)?.[0] : name)
   }
 
   private async dropOn(e: DragEvent, dir: string): Promise<void> {
