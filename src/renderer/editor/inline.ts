@@ -41,6 +41,8 @@ export interface InlineOptions {
   sup: boolean
   highlight: boolean
   refs: ReadonlyMap<string, LinkRef>
+  /** Labels of the notes there are: `[^0-9]` is text if there is none of that name. Without this, all count that look like one. */
+  notes?: ReadonlySet<string>
 }
 
 export const emojiMap: Record<string, string> = emojiData
@@ -74,7 +76,7 @@ const FOOTNOTE = /^\[\^([^\]\s]+)\]/
 export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp'])
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'wbr', 'source', 'track', 'embed'])
 
-export const normalizeLabel = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase()
+export const normalizeLabel = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase()
 
 const node = (type: InlineType, from: number, to: number, openEnd: number, closeStart: number, extra: Partial<InlineNode> = {}): InlineNode =>
   ({ type, from, to, openEnd, closeStart, children: [], ...extra })
@@ -99,13 +101,16 @@ function flanking(text: string, from: number, to: number, ch: string): { canOpen
   return { canOpen: left && (!right || puB), canClose: right && (!left || puA) }
 }
 
+/** What ends an address. Other spaces, such as the wide one of Chinese, are part of it. */
+const SPACE = /[\x00-\x20\x7f]/
+
 const unescapeText = (s: string): string =>
   s.replace(/\\([!-/:-@[-`{-~])|&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/gi, (m, esc) => esc ?? decodeEntity(m) ?? m)
 
 /** Parses `(dest "title")` starting at the opening paren. */
 function parseTarget(text: string, pos: number, lenient: boolean): { end: number; href: string; title: string; hrefAt?: [number, number] } | null {
   let i = pos + 1
-  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++ }
+  const ws = () => { while (i < text.length && SPACE.test(text[i])) i++ }
   ws()
   let href = ''
   const begin = i
@@ -120,7 +125,7 @@ function parseTarget(text: string, pos: number, lenient: boolean): { end: number
     for (; i < text.length; i++) {
       const c = text[i]
       if (c === '\\' && i + 1 < text.length && ASCII_PUNCT.test(text[i + 1])) { i++; continue }
-      if (/\s/.test(c)) break
+      if (SPACE.test(c)) break
       if (c === '(') depth++
       else if (c === ')') { if (depth === 0) break; depth-- }
     }
@@ -211,6 +216,7 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
   const parts: Part[] = []
   const len = text.length
   let i = 0
+  const footnote = (at: number) => { const m = FOOTNOTE.exec(text.slice(at)); return m && (opts.notes?.has(m[1]) ?? true) ? m : null }
 
   while (i < len) {
     const ch = text[i]
@@ -291,10 +297,17 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
         break
       }
       case '!':
-        if (text[i + 1] === '[') { parts.push({ bracket: true, image: true, from: i, to: i + 2, active: true }); i += 2; continue }
+        if (text[i + 1] === '[') {
+          // `Really![^1]` has a note after it, `![^1](a.png)` is a picture.
+          const note = footnote(i + 1)
+          if (note && !/[[(]/.test(text[i + 1 + note[0].length] ?? '')) break
+          parts.push({ bracket: true, image: true, from: i, to: i + 2, active: true })
+          i += 2
+          continue
+        }
         break
       case '[': {
-        const m = FOOTNOTE.exec(text.slice(i))
+        const m = footnote(i)
         if (m) { parts.push(node('footnote', i, i + m[0].length, i + 2, i + m[0].length - 1, { value: m[1] })); i += m[0].length; continue }
         parts.push({ bracket: true, image: false, from: i, to: i + 1, active: true })
         i++

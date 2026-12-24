@@ -2,6 +2,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { n, schema } from './schema'
 import { emptyOrigin, type Origin } from './origin'
+import { parseMarkdown } from './parse'
 import { alignTag, loneTag, readsAsHtml } from './tags'
 
 export interface SerializeOptions {
@@ -51,11 +52,21 @@ function htmlCloser(text: string): string {
   return text.includes(close) ? '' : close
 }
 
+/**
+ * The text of a paragraph. One that begins with `<!--` or `<pre>` would make HTML of everything below it, so that is
+ * escaped, unless a block further on ends it: then it is meant.
+ */
+function paragraphText(text: string, later: (test: (x: PMNode) => boolean) => boolean): string {
+  const closer = htmlCloser(text)
+  const escaped = closer && !(closer.length > 1 && later((x) => x.textContent.includes(closer)))
+  return guardParagraph(escaped ? text.replace('<', '\\<') : text)
+}
+
 const OPEN_MATH = /^[ \t]*\$\$(?!.*\S.*\$\$\s*$)/m
 const INDENTED = /^(?: {4}| {0,3}\t)/
 
 function mentionsMath(node: PMNode): boolean {
-  return node.type === n.math_block || (node.isTextblock ? node.textContent.includes('$$') : node.children.some(mentionsMath))
+  return node.type === n.math_block || !!node.attrs.lang?.includes('$$') || (node.isTextblock ? node.textContent.includes('$$') : node.children.some(mentionsMath))
 }
 
 /**
@@ -156,7 +167,7 @@ export class Serializer {
     kids.forEach((child, i) => {
       if (prev) out += this.separator(prev, child, tight)
       // Dashes or stars after a bullet would all be read as one rule: "- ---".
-      out += child.type === n.hr && parent.type === n.list_item ? '___' : this.block(child, solid, i === 0 && parent.type === n.doc)
+      out += child.type === n.hr && parent.type === n.list_item ? '___' : this.block(child, solid, i === 0 && parent.type === n.doc, null, (test) => kids.slice(i + 1).some(test))
       if (!isBlank(child)) solid = child
       prev = child
     })
@@ -168,12 +179,12 @@ export class Serializer {
     return tight && canFollowDirectly(prev, next) ? '\n' : '\n\n'
   }
 
-  /** `fixed` is a following block whose text is already decided. */
-  block(node: PMNode, prev: PMNode | null | undefined = null, first = false, fixed: PMNode | null = null): string {
+  /** `fixed` is a following block whose text is already decided; `later` looks for one among all that follow. */
+  block(node: PMNode, prev: PMNode | null | undefined = null, first = false, fixed: PMNode | null = null, later: (test: (x: PMNode) => boolean) => boolean = () => false): string {
     const text = node.textContent
     switch (node.type) {
       case n.paragraph:
-        return guardParagraph(text)
+        return paragraphText(text, later)
       case n.heading: {
         const line = text.replace(/\s*\n\s*/g, ' ').trim()
         if (this.opts.headingStyle === 'setext' && node.attrs.level <= 2 && line) {
@@ -301,10 +312,13 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     const below = (test: (x: PMNode) => boolean) => { for (let j = settled ? end : i + 1; j < end; j++) if (test(doc.child(j))) return true; return false }
     const kept = at === undefined ? null : origin.blocks[at].src
     const moved = at !== undefined && (!prevKept || origin.blocks[at - 1]?.node !== prev)
-    prevKept = kept !== null && !needsRewrite(child, kept, moved, solid, below, ser)
+    // Right below the definition of a link, a line is text that anywhere else would begin a list or be code.
+    const bound = moved && at! > 0 && child.type === n.paragraph && origin.blocks[at! - 1].node.type === n.link_def &&
+      !/\n[ \t]*\n/.test(origin.blocks[at!].sep) && parseMarkdown(kept!).doc.child(0).type !== n.paragraph
+    prevKept = kept !== null && !bound && !needsRewrite(child, kept, moved, solid, below, ser)
     // A single line break was enough between the two blocks that were here; it may not be between these.
     const joins = i > 0 && (moved || at === undefined) && !/\n[ \t]*\n/.test(sep)
-    const src = prevKept ? kept! : ser.block(child, solid?.node, i === 0, after && known.has(after) ? after : null)
+    const src = prevKept ? kept! : ser.block(child, solid?.node, i === 0, after && known.has(after) ? after : null, below)
     const continues = INDENTED.test(src) || child.type === n.heading && !/^ {0,3}#/.test(src)
     if (joins && (ser.separator(prev!, child, true) !== '\n' || continues && prev!.type !== n.fence)) sep = '\n\n'
     if (!isBlank(child)) solid = { node: child, src }

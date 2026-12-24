@@ -39,17 +39,6 @@ function mathBlock(s: StateBlock, start: number, end: number, silent: boolean): 
   return true
 }
 
-function linkDef(s: StateBlock, start: number, _end: number, silent: boolean): boolean {
-  const text = lineText(s, start)
-  if (isIndented(s, start) || !LINK_DEF.test(text)) return false
-  if (silent) return true
-  const t = s.push('link_def', '', 0)
-  t.content = text.trimEnd()
-  t.map = [start, start + 1]
-  s.line = start + 1
-  return true
-}
-
 /** Same technique as markdown-it-footnote: re-tokenize the body with a 4-space block indent. */
 function footnoteDef(s: StateBlock, start: number, end: number, silent: boolean): boolean {
   const m = /^\[\^([^\]\s]+)\]:/.exec(lineText(s, start))
@@ -74,19 +63,32 @@ function footnoteDef(s: StateBlock, start: number, end: number, silent: boolean)
   return true
 }
 
-const LINK_DEF = /^\[(?!\^)((?:[^[\]\\]|\\.)+)\]:\s*(?:<([^<>\n]*)>|(\S+))(?:\s+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\(((?:[^()\\]|\\.)*)\)))?\s*$/
-
-export function parseLinkDef(text: string): (LinkRef & { label: string }) | null {
-  const m = LINK_DEF.exec(text)
-  return m && { label: normalizeLabel(m[1]), href: m[2] ?? m[3] ?? '', title: m[4] ?? m[5] ?? m[6] ?? '' }
-}
-
 const md = new MarkdownIt({ html: true })
 md.core.ruler.enableOnly(['normalize', 'block'])
-md.block.ruler.disable('reference')
+// Addresses stay as they are written; `html.ts` and `paths.ts` look after what is dangerous or has to be encoded.
+md.normalizeLink = (url) => url
+md.validateLink = () => true
 md.block.ruler.before('fence', 'math_block', mathBlock, { alt: ['paragraph', 'blockquote', 'list'] })
-md.block.ruler.before('html_block', 'footnote_def', footnoteDef, { alt: ['paragraph'] })
-md.block.ruler.after('footnote_def', 'link_def', linkDef)
+// Before link definitions, which would take `[^1]: text` for one of theirs.
+md.block.ruler.before('reference', 'footnote_def', footnoteDef, { alt: ['paragraph'] })
+md.core.ruler.push('definitions', (s) => {
+  // The library knows only in which lines a definition stands. What a quote or list puts before them is no part of it.
+  let lines: string[] | undefined
+  for (const t of s.tokens) {
+    if (t.type !== 'reference_definition') continue
+    const [first, ...rest] = (lines ??= s.src.split('\n')).slice(...t.map!)
+    t.content = [DEFINITION.exec(first)?.[0] ?? first.trimStart(), ...rest.map((l) => l.replace(/^[ \t>]+/, ''))].join('\n').trimEnd()
+  }
+})
+/** From the bracket that opens the label, not that of a note the definition stands in. The label may go on in the next line. */
+const DEFINITION = /\[(?!\^)(?:[^[\]\\]|\\.)*(?:\]:.*|\\?)$/
+
+/** What the text of a definition defines. More than one if the user has written another line into it. */
+export function linkDefs(text: string): [label: string, ref: LinkRef][] {
+  const env: { references?: Record<string, LinkRef> } = {}
+  md.parse(text, env)
+  return Object.entries(env.references ?? {}).map(([label, { href, title }]) => [normalizeLabel(label), { href, title }])
+}
 
 const TASK = /^\[([ xX])\](?:[ \t]+|$)/
 let alertsOn = true
@@ -196,7 +198,7 @@ class Builder {
         if (aligned) return aligned
         return IMG_ONLY.test(html) ? paragraph(html.trim()) : n.html_block.create(null, textNodes(html))
       }
-      case 'link_def':
+      case 'reference_definition':
         return n.link_def.create(null, textNodes(t.content))
       case 'footnote_open':
         return n.footnote_def.create({ label: t.info }, this.children('footnote_close'))

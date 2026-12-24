@@ -88,10 +88,11 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         return `<a href="${escapeHtml(safeHref(x.href!))}">${plain(x.openEnd, x.closeStart)}</a>`
       case 'footnote': {
         const id = x.value!
-        let i = ctx.footnotes.indexOf(id)
-        if (i < 0) i = ctx.footnotes.push(id) - 1
+        const known = ctx.footnotes.indexOf(id)
+        const i = known < 0 ? ctx.footnotes.push(id) - 1 : known
         if (o.convert) return `<span id="md-note-${i + 1}">.</span>`
-        return `<sup class="md-footnote"><a href="#fn-${i + 1}" id="fnref-${i + 1}">${i + 1}</a></sup>`
+        // The way back from the note leads to the first place.
+        return `<sup class="md-footnote"><a href="#fn-${i + 1}"${known < 0 ? ` id="fnref-${i + 1}"` : ''}>${i + 1}</a></sup>`
       }
       case 'emoji': case 'entity': return escapeHtml(x.value!)
       case 'escape': return plain(x.openEnd, x.closeStart)
@@ -174,11 +175,20 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
   const ctx: InlineContext = { footnotes: [], keep }
   const inline = (node: PMNode) => renderInline(node.textContent, o, ctx)
 
+  /** `tight`: paragraphs without space around them, unless there are two that would run together. */
   const children = (node: PMNode, tight = false): string => {
+    const bare = tight && !node.children.some((c, i) => i && c.type === n.paragraph && node.child(i - 1).type === n.paragraph)
     let out = ''
-    for (const c of node.children) out += tight && c.type === n.paragraph ? inline(c) : block(c)
+    for (const c of node.children) out += bare && c.type === n.paragraph ? inline(c) : block(c)
     return out
   }
+  const item = (node: PMNode, tight: boolean): string => {
+    const body = children(node, tight)
+    if (node.attrs.checked === null) return `<li>${body}</li>\n`
+    const box = o.convert ? (node.attrs.checked ? '☒' : '☐') : `<input type="checkbox" disabled${node.attrs.checked ? ' checked' : ''} />`
+    return `<li${o.convert ? '' : ' class="task-list-item"'}>${body.replace(/^(\s*<p>)?/, (p) => `${p}${box} `)}</li>\n`
+  }
+  const items = (list: PMNode): string => list.children.map((c) => item(c, list.attrs.tight)).join('')
   const block = (node: PMNode): string => {
     const text = node.textContent
     switch (node.type) {
@@ -194,15 +204,9 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
           : `<blockquote>${children(node)}</blockquote>\n`
       }
       case n.aligned: return `<div align="${node.attrs.align}">\n${children(node)}</div>\n`
-      case n.bullet_list: return `<ul>\n${children(node)}</ul>\n`
-      case n.ordered_list: return `<ol${node.attrs.start === 1 ? '' : ` start="${node.attrs.start}"`}>\n${children(node)}</ol>\n`
-      case n.list_item: {
-        // Tightness lives on the list, but the item only sees itself; loose items keep their <p>.
-        const body = children(node, node.childCount === 1 || node.child(0).type === n.paragraph && node.children.slice(1).every((c) => c.type !== n.paragraph))
-        if (node.attrs.checked === null) return `<li>${body}</li>\n`
-        if (o.convert) return `<li>${body.replace(/^(\s*<p>)?/, `$1${node.attrs.checked ? '☒' : '☐'} `)}</li>\n`
-        return `<li class="task-list-item"><input type="checkbox" disabled${node.attrs.checked ? ' checked' : ''} /> ${body}</li>\n`
-      }
+      case n.bullet_list: return `<ul>\n${items(node)}</ul>\n`
+      case n.ordered_list: return `<ol${node.attrs.start === 1 ? '' : ` start="${node.attrs.start}"`}>\n${items(node)}</ol>\n`
+      case n.list_item: return item(node, true)
       case n.fence:
         if (o.convert) return `<pre class="${escapeHtml(langOf(node.attrs.lang))}"><code>${escapeHtml(text)}</code></pre>\n`
         return keep(ready.get(node) ?? fenceHtml(langOf(node.attrs.lang), escapeHtml(text)))

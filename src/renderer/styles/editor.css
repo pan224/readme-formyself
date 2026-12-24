@@ -93,7 +93,9 @@
 .md-def-content > p { margin: 0 0 .4em; }
 
 /* Structure */
-.md-hr { padding: 4px 0; cursor: pointer; }
+/* The margins of the line inside count as in an exported page, so there is no padding; what can be clicked is wider. */
+.md-hr { position: relative; cursor: pointer; }
+.md-hr::before { content: ''; position: absolute; inset: -6px 0; }
 .md-toc { padding: 6px 12px; border: 1px dashed transparent; }
 .md-toc:hover, .md-toc.ProseMirror-selectednode { border-color: var(--md-char-color); }
 #write .md-toc-empty { color: var(--md-char-color); }

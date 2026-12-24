@@ -12,19 +12,21 @@ import { columnStyles } from './columns'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { later } from './later'
 import { hasInline, isSourceBlock, n } from './schema'
-import { parseLinkDef } from './parse'
+import { linkDefs } from './parse'
 import { renderMath, safeStyle } from './render'
 import { styleAttrs } from './html'
 import { tr as t } from '../../shared/i18n'
 
 export interface LiveContext {
-  inline(): Omit<InlineOptions, 'refs'>
+  inline(): Omit<InlineOptions, 'refs' | 'notes'>
   src(src: string): string
 }
 
 interface LiveState {
   deco: DecorationSet
   refs: ReadonlyMap<string, LinkRef>
+  notes: ReadonlySet<string>
+  /** Tells whether links and notes are still the same ones. */
   refsKey: string
   /** Position of the textblock whose spans may be revealed, or -1. */
   active: number
@@ -41,7 +43,8 @@ const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
 const MANY = 60
 
 export function inlineOptions(state: EditorState, ctx: LiveContext): InlineOptions {
-  return { ...ctx.inline(), refs: liveKey.getState(state)?.refs ?? new Map() }
+  const live = liveKey.getState(state)
+  return { ...ctx.inline(), refs: live?.refs ?? new Map(), notes: live?.notes ?? new Set() }
 }
 
 /** Parse tree of one textblock, cached on the (immutable) node. */
@@ -62,17 +65,38 @@ export function treeAt(state: EditorState, node: PMNode, ctx: LiveContext): Inli
   return inlineTree(node, inlineOptions(state, ctx), liveKey.getState(state)?.refsKey)
 }
 
-function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; key: string } {
+interface Defs { refs: ReturnType<typeof linkDefs>; notes: string[]; key: string }
+const NONE: Defs = { refs: [], notes: [], key: '' }
+const defs = new WeakMap<PMNode, Defs>()
+/** The definitions of links and notes in a top-level block, also in its quotes and lists. */
+function defsIn(block: PMNode): Defs {
+  if (block.isTextblock && block.type !== n.link_def) return NONE
+  const known = defs.get(block)
+  if (known) return known
+  const all: Defs = { refs: [], notes: [], key: '' }
+  const look = (c: PMNode) => {
+    if (c.type === n.link_def) { all.refs.push(...linkDefs(c.textContent)); all.key += c.textContent + '\n' }
+    if (c.type === n.footnote_def) { all.notes.push(c.attrs.label); all.key += `^${c.attrs.label}\n` }
+    return !c.isTextblock
+  }
+  if (look(block)) block.descendants(look)
+  const found = all.key ? all : NONE
+  defs.set(block, found)
+  return found
+}
+
+function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; notes: Set<string>; key: string } {
   const refs = new Map<string, LinkRef>()
+  const notes = new Set<string>()
   let key = ''
-  const look = (parent: PMNode) => parent.forEach((c) => {
-    if (c.type === n.aligned) look(c)
-    if (c.type !== n.link_def) return
-    const d = parseLinkDef(c.textContent)
-    if (d && !refs.has(d.label)) { refs.set(d.label, d); key += c.textContent + '\n' }
+  doc.forEach((block) => {
+    const found = defsIn(block)
+    if (found === NONE) return
+    key += found.key
+    for (const [label, ref] of found.refs) if (!refs.has(label)) refs.set(label, ref)
+    for (const label of found.notes) notes.add(label)
   })
-  look(doc)
-  return { refs, key }
+  return { refs, notes, key }
 }
 
 const SIDES = ['top', 'right', 'bottom', 'left']
@@ -303,9 +327,9 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
   /** Text that was moved with the mouse was not decorated meanwhile. */
   let skipped = false
 
-  const forBlock = (node: PMNode, pos: number, state: EditorState, active: number, refs: ReadonlyMap<string, LinkRef>, refsKey: string) => {
+  const forBlock = (node: PMNode, pos: number, state: EditorState, active: number, { refs, notes, refsKey }: Pick<LiveState, 'refs' | 'notes' | 'refsKey'>) => {
     const sel = pos === active ? { from: state.selection.from - pos - 1, to: state.selection.to - pos - 1 } : null
-    return decorate(node, pos + 1, sel, inlineTree(node, { ...ctx.inline(), refs }, refsKey), ctx)
+    return decorate(node, pos + 1, sel, inlineTree(node, { ...ctx.inline(), refs, notes }, refsKey), ctx)
   }
 
   /** Decorations of the top-level blocks the caret is not in, as `full` made them. */
@@ -314,9 +338,10 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
   /** `anew`: paths or settings have changed too, which the blocks do not show. */
   const full = (state: EditorState, prev?: LiveState, anew = false): LiveState => {
     if (anew) made = new WeakMap()
-    const { refs: found, key } = collectRefs(state.doc)
+    const found = collectRefs(state.doc)
+    const { key } = found
     // What was worked out with them is remembered together with them.
-    const refs = prev?.refsKey === key ? prev.refs : found
+    const { refs, notes } = prev?.refsKey === key ? prev : found
     const active = activeBlock(state)
     const deco = eachBlock(state.doc, (block, offset) => {
       const inside = active >= offset && active < offset + block.nodeSize
@@ -327,7 +352,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
         // Counted from the inside of the top-level block.
         const start = pos - offset
         const sel = pos === active ? { from: state.selection.from - pos - 1, to: state.selection.to - pos - 1 } : null
-        all.push(...decorate(node, start, sel, inlineTree(node, { ...ctx.inline(), refs }, key), ctx))
+        all.push(...decorate(node, start, sel, inlineTree(node, { ...ctx.inline(), refs, notes }, key), ctx))
       }
       if (hasInline(block)) add(block, offset)
       else block.descendants((node, pos) => { if (hasInline(node)) add(node, offset + 1 + pos); return !node.isTextblock })
@@ -335,7 +360,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
       if (!inside) made.set(block, { set, refsKey: key })
       return set
     })
-    return { deco, refs, refsKey: key, active }
+    return { deco, refs, notes, refsKey: key, active }
   }
 
   const apply = (tr: Transaction, prev: LiveState, _old: EditorState, state: EditorState): LiveState => {
@@ -344,7 +369,8 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     if (tr.steps.length > MANY && !frozen) return full(state, prev)
     if (!tr.docChanged && !tr.selectionSet && !meta) return prev
 
-    let { deco, refs, refsKey } = prev
+    let { deco } = prev
+    const { refs, notes, refsKey } = prev
     if (tr.docChanged) {
       const next = collectRefs(state.doc)
       if (next.key !== refsKey) return full(state, prev)
@@ -353,7 +379,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     const oldActive = prev.active < 0 ? -1 : tr.mapping.map(prev.active)
     if (frozen && !meta) {
       skipped ||= tr.docChanged
-      return { deco, refs, refsKey, active: oldActive }
+      return { deco, refs, notes, refsKey, active: oldActive }
     }
 
     const dirty = new Set<number>()
@@ -378,9 +404,9 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
       // quadratic. In one step, a decoration of the whole text, such as that of an image alone in a paragraph, would stay.
       const { size } = node.content
       if (size) deco = deco.map(new Mapping([new StepMap([pos + 1, size, 0]), new StepMap([pos + 1, 0, size])]), state.doc)
-      add.push(...forBlock(node, pos, state, active, refs, refsKey))
+      add.push(...forBlock(node, pos, state, active, prev))
     }
-    return { deco: deco.add(state.doc, add), refs, refsKey, active }
+    return { deco: deco.add(state.doc, add), refs, notes, refsKey, active }
   }
 
   return new Plugin<LiveState>({

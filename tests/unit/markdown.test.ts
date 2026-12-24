@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMarkdown } from '../../src/renderer/editor/parse'
+import { linkDefs, parseMarkdown } from '../../src/renderer/editor/parse'
 import { Serializer, serializeMarkdown } from '../../src/renderer/editor/serialize'
 import { emptyOrigin } from '../../src/renderer/editor/origin'
 import { n, schema } from '../../src/renderer/editor/schema'
@@ -269,5 +269,45 @@ describe('pictures and aligned text', () => {
     const item = parseMarkdown(text).doc.child(0).child(0)
     expect(item.children.map((c) => c.type.name)).toEqual(['aligned'])
     expect(new Serializer().block(parseMarkdown(text).doc.child(0)) + '\n').toBe(text)
+  })
+  it('definitions of links are read as other programs do', () => {
+    const texts = (md: string) => { const out: string[] = []; parseMarkdown(md).doc.descendants((x) => { if (x.type === n.link_def) out.push(x.textContent) }); return out }
+    for (const [md, want] of [
+      ['[a]: /x "t"\n[b]: /y\n', ['[a]: /x "t"', '[b]: /y']],
+      ['[a]: /x\n  "a title below"\ntext\n', ['[a]: /x\n"a title below"']],
+      ['[long\nlabel]:\n   <my file.md>\n', ['[long\nlabel]:\n<my file.md>']],
+      ['> [a]: /x\n>   (t)\n', ['[a]: /x\n(t)']],
+      ['- text\n\n  [a]: /x\n', ['[a]: /x']],
+      ['[^1]: [a]: /x\n', ['[a]: /x']],
+      ['[^1]: a note\n', []], ['[a]: <b>(c)\n', []], ['[a]: /x more\n', []], ['text\n[a]: /x\n', []]
+    ] as const) {
+      expect(texts(md), md).toEqual(want)
+      const { doc, origin } = parseMarkdown(md)
+      expect(serializeMarkdown(doc, origin).text).toBe(md)
+      expect(texts(serializeMarkdown(doc, emptyOrigin()).text), md).toEqual(want)
+    }
+    expect(linkDefs('[Ein  Wort]: /b\\*r&auml; "say \\"hi\\""')).toEqual([['EIN WORT', { href: '/b*rä', title: 'say "hi"' }]])
+    expect(linkDefs('no definition')).toEqual([])
+  })
+  it('a paragraph that begins like HTML without an end does not take in the rest', () => {
+    const write = (...texts: string[]) => serializeMarkdown(schema.node('doc', null, texts.map((t) => n.paragraph.create(null, schema.text(t)))), emptyOrigin()).text
+    for (const open of ['<!-- note', '<pre> is a tag', '<script', '<?php', '<!DOCTYPE']) {
+      expect(write(open, 'a > b', 'end')).toBe(`\\${open}\n\na > b\n\nend\n`)
+      expect(parseMarkdown(write(open, 'end')).doc.children.map((c) => c.type.name), open).toEqual(['paragraph', 'paragraph'])
+    }
+    // Somebody writes a comment over several paragraphs.
+    expect(write('<!-- one', 'two -->', 'end')).toBe('<!-- one\n\ntwo -->\n\nend\n')
+    expect(write('<!-- all --> text', 'end')).toBe('<!-- all --> text\n\nend\n')
+  })
+  it('text right below a definition stays text when the definition goes', () => {
+    for (const [md, want] of [['[r]: x\n+\n\nend\n', '\\+\n\nend\n'], ['[r]: x\n    indented\n\nend\n', 'indented\n\nend\n'], ['[r]: x\n\n    code\n\nend\n', '    code\n\nend\n']]) {
+      const { doc, origin } = parseMarkdown(md)
+      expect(serializeMarkdown(doc.copy(doc.content.cut(doc.child(0).nodeSize)), origin).text).toBe(want)
+    }
+  })
+  it('a definition that was changed does not take the text below for its title', () => {
+    const { doc, origin } = parseMarkdown('[a]: /x\n"quoted" text\n\nend\n')
+    const changed = doc.type.create(null, [n.link_def.create(null, schema.text('[a]: /y')), n.paragraph.create(null, schema.text('"quoted"')), doc.child(2)])
+    expect(serializeMarkdown(changed, origin).text).toBe('[a]: /y\n\n"quoted"\n\nend\n')
   })
 })

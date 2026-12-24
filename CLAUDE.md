@@ -37,7 +37,7 @@ Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there
 - `editor/live.ts` turns it into decorations that style the text and hide the markers, except in the span the caret touches. It is frozen during IME composition and mouse drags; redrawing then breaks both.
 - `editor/html.ts` turns it into HTML for export, clipboard and previews.
 
-New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only), `schema.ts`, `serialize.ts` and `html.ts`.
+Links by reference and notes depend on the rest of the document: `collectRefs` in `live.ts` gathers `refs` and `notes`, and `[^x]` without a note of that name is text. New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only), `schema.ts`, `serialize.ts` and `html.ts`.
 
 Code, math, HTML and front matter blocks are ProseMirror nodes shown through an embedded CodeMirror (`editor/nodeviews.ts`). Source mode is a separate CodeMirror over the whole text; `Editor.source` is non-null while it is active, and most commands must handle that case.
 
@@ -134,4 +134,4 @@ Folded up (`form` is `strip`) it is one column of the same buttons, by CSS alone
 
 ### Environment variables for tests
 
-`CINNABAR_USER_DATA` (profile folder), `CINNABAR_E2E` (no focus stealing, no recent-file entries), `CINNABAR_EXPORT_TO` (export path prefix, skips the save dialog), `CINNABAR_UPDATE_FROM` (address to update from, only with `CINNABAR_E2E`), `CINNABAR_UPDATE_MIRRORS` (mirrors for that, separated by spaces), `CINNABAR_UPDATE_INTO` (the `resources` folder that an update without the installer goes into; without it tests are only offered the installer), `CINNABAR_SCALE` (display scale for the e2e harness, otherwise 1 whatever the display has; at others the exact comparisons in `long` and `switching` fail by fractions of a pixel). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.
+`CINNABAR_USER_DATA` (profile folder), `CINNABAR_E2E` (no focus stealing, hands off the list of recent files at the taskbar, which all copies of the app share), `CINNABAR_EXPORT_TO` (export path prefix, skips the save dialog), `CINNABAR_UPDATE_FROM` (address to update from, only with `CINNABAR_E2E`), `CINNABAR_UPDATE_MIRRORS` (mirrors for that, separated by spaces), `CINNABAR_UPDATE_INTO` (the `resources` folder that an update without the installer goes into; without it tests are only offered the installer), `CINNABAR_SCALE` (display scale for the e2e harness, otherwise 1 whatever the display has; at others the exact comparisons in `long` and `switching` fail by fractions of a pixel). The e2e harness cancels and reports any native dialog a step did not prepare with `t.answer` or `t.saveTo`.

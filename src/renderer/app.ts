@@ -543,7 +543,7 @@ export class App {
         }
         return !x.isTextblock
       })
-      tip.innerHTML = html || `<p>${tr('未定义的脚注', 'Undefined footnote')}</p>`
+      tip.innerHTML = html
       tip.hidden = false
       const r = ref.getBoundingClientRect()
       tip.style.left = `${Math.min(r.left, window.innerWidth - tip.offsetWidth - 12)}px`

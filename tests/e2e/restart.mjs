@@ -46,10 +46,16 @@ const card = () => t.page.locator('#update-card').innerText()
 const says = (text) => t.page.waitForFunction((x) => { const c = document.getElementById('update-card'); return !c.hidden && c.innerText.includes(x) }, text, { timeout: 8000 })
 const press = (name) => t.page.locator('#update-card button', { hasText: name }).click()
 const until = async (what, fn, ms = 10_000) => { for (const end = Date.now() + ms; ;) { if (await fn()) return; if (Date.now() > end) throw new Error('did not happen: ' + what); await new Promise((r) => setTimeout(r, 100)) } }
+const processes = () => {
+  const all = JSON.parse(spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json @(Get-CimInstance Win32_Process -Filter "Name='electron.exe' OR Name='Cinnabar.exe'" | Select-Object ProcessId, ParentProcessId, CommandLine)`], { encoding: 'utf8', windowsHide: true }).stdout || '[]')
+  return { all, ours: all.filter((p) => p.CommandLine?.includes(t.profile)) }
+}
+/** Every window has a process of its own. */
+const windows = () => processes().ours.filter((p) => p.CommandLine.includes('--type=renderer')).length
 /** The app that comes back is not one of Playwright's: its child processes name the profile. Returns how many there are, and can end them. */
 const returned = (end) => {
-  const all = JSON.parse(spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json @(Get-CimInstance Win32_Process -Filter "Name='electron.exe' OR Name='Cinnabar.exe'" | Select-Object ProcessId, ParentProcessId, CommandLine)`], { encoding: 'utf8', windowsHide: true }).stdout || '[]')
-  const mine = new Set(all.filter((p) => p.CommandLine?.includes(t.profile)).map((p) => p.ParentProcessId))
+  const { all, ours } = processes()
+  const mine = new Set(ours.map((p) => p.ParentProcessId))
   const found = all.filter((p) => mine.has(p.ProcessId) && / --updated\b/.test(p.CommandLine))
   if (end) for (const p of found) spawnSync('taskkill', ['/PID', String(p.ProcessId), '/T', '/F'])
   return found.length
@@ -107,13 +113,9 @@ await step('a restart brings the new version, with the files that were open', as
   const gone = new Promise((r) => t.app.process().once('exit', r))
   await press('现在重启')
   await gone
-  const file = join(t.profile, 'state.json')
-  const state = () => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return { reopen: ['being written'], recentFiles: [] } } }
-  // Only what the new one opens is to be in the list.
-  assert.equal(state().reopen.length, 2)
-  writeFileSync(file, JSON.stringify({ ...state(), recentFiles: [] }))
+  const state = () => { try { return JSON.parse(readFileSync(join(t.profile, 'state.json'), 'utf8')) } catch { return { reopen: ['being written'] } } }
   await until('the app is back', () => program('app.asar') === 'program 99.3.0' && returned() === 1)
-  await until('its files are open', () => !state().reopen.length && state().recentFiles.map((f) => f.slice(-4)).sort().join() === 'a.md,b.md')
+  await until('its files are open', () => !state().reopen.length && windows() === 2)
   assert.equal(returned(true), 1)
 })
 await t.close()

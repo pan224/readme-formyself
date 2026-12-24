@@ -78,7 +78,8 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   openRecent: (w, path) => openPath(String(path), { from: w }),
   clearRecent: () => {
     saveState({ recentFiles: [], recentFolders: [] })
-    app.clearRecentDocuments()
+    // The list at the taskbar belongs to every copy of the app, also to the one that is installed.
+    if (!process.env.CINNABAR_E2E) app.clearRecentDocuments()
     // The places in documents are kept by the pages, which share them.
     tell(allWins()[0], 'cmd', 'forgetPlaces')
     refreshMenu()

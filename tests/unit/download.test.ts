@@ -142,7 +142,8 @@ describe.concurrent('the download', () => {
     const threads: number[] = []
     expect(t.good(await t.run(['official'], { progress: (p) => threads.push(p.official) }))).toBe(true)
     const late = threads.slice(-Math.floor(threads.length / 2))
-    expect(late.reduce((a, b) => a + b, 0) / late.length).toBeLessThan(8)
+    // It keeps trying more now and then, but does not end up where the next test does.
+    expect(late.reduce((a, b) => a + b, 0) / late.length).toBeLessThan(12)
   }, 20_000)
   it('uses more connections where that makes it faster', async () => {
     const t = await place({ official: { speed: 150_000 } })

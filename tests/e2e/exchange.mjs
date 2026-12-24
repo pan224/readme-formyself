@@ -91,6 +91,36 @@ await suite('exchange', {
     assert.equal(names.filter((x) => x === 'twice.log').length, 1)
     for (const w of t.app.windows()) if (await w.evaluate(() => window.__app?.name) === 'twice.log') await w.evaluate(() => window.__app.run('close')).catch(() => {})
   },
+  'lists, notes and links come out as they are on the page': async (t) => {
+    const lists = '- 甲\n- 乙\n  - 丙\n\n---\n\n- 甲\n\n- 乙\n\n  - 丙\n\n---\n\n- [x] 甲\n- [ ] 乙\n\n---\n\n- [x] 甲\n\n- [ ] 乙\n\n---\n\n- [ ] 甲\n\n  乙\n\n---\n\n1. 甲\n\n   乙\n2. 丙\n'
+    await t.load(`${lists}\n后\n`)
+    // Where every line of text stands, counted from the first one.
+    const measure = `(() => { const out = []; const w = document.createTreeWalker(document.getElementById('write'), NodeFilter.SHOW_TEXT); for (let x; (x = w.nextNode());) if (/^\\s*[甲乙丙后]\\s*$/.test(x.data)) { const r = document.createRange(); r.selectNodeContents(x); out.push(Math.round(r.getBoundingClientRect().top)) } return out.map((y) => y - out[0]) })()`
+    const here = await t.page.evaluate(measure)
+    writeFileSync(join(t.work, 'lists.html'), await t.page.evaluate(() => window.__app.exportHtml('html')))
+    const there = await t.app.evaluate(async ({ BrowserWindow }, [f, m]) => { const w = new BrowserWindow({ width: 1100, height: 800, show: false }); await w.loadFile(f); const r = await w.webContents.executeJavaScript(m); w.destroy(); return r }, [join(t.work, 'lists.html'), measure])
+    assert.equal(here.length, 16)
+    here.forEach((y, i) => assert.ok(Math.abs(y - there[i]) <= 1, `line ${i}: ${here} on the page, ${there} exported`))
+
+    const html = async (md) => { await t.load(md); return t.page.evaluate(async () => new DOMParser().parseFromString(await window.__app.exportHtml('html-plain'), 'text/html').body.innerHTML.replace(/\s+/g, ' ')) }
+    assert.match(await html('- [x] 甲\n\n- 乙\n'), /<li class="task-list-item"><p><input [^>]*> 甲<\/p> <\/li> <li><p>乙<\/p>/)
+    const notes = await html('好![^1] 再看[^1]，用 `[^0-9]` 或 [^0-9] 匹配\n\n[^1]: 第一段\n\n    第二段\n')
+    assert.match(notes, /好!<sup class="md-footnote"><a href="#fn-1" id="fnref-1">1<\/a><\/sup> 再看<sup class="md-footnote"><a href="#fn-1">1<\/a><\/sup>，用 <code>\[\^0-9\]<\/code> 或 \[\^0-9\] 匹配/)
+    assert.match(notes, /<p>第一段<\/p> <p>第二段<\/p>/)
+    assert.match(await html('看[甲]和[乙]\n\n> [甲]: a.md\n>   "标题"\n\n[乙]:\nb\\*.md\n'), /看<a href="a.md" title="标题">甲<\/a>和<a href="b\*.md">乙<\/a>/)
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write > p .md-link')].map((x) => x.dataset.href)), ['a.md', 'b*.md'])
+    // A note that comes later makes one of what was text until then.
+    await t.load('甲[^a]\n\n乙\n')
+    const shown = () => t.page.evaluate(() => document.querySelectorAll('#write .md-footnote').length)
+    assert.equal(await shown(), 0)
+    await t.caret('乙', 1)
+    await t.press('Enter')
+    await t.type('[^a]: 注')
+    await t.press('Enter')
+    assert.equal(await shown(), 1)
+    await t.press('Control+z')
+    assert.equal(await shown(), 0)
+  },
   'HTML around ordinary blocks stays around them': async (t) => {
     await open(t, 'a.md')
     await t.load('<details>\n<summary>更多</summary>\n\n里面 $x^2$\n\n```js\nlet a = 1\n```\n\n</details>\n\n外面[^1] ![两\n行](pic%201.png)\n\n# 甲\n\n[^1]: 注\n\n    # 注里的标题\n\n# title\n')

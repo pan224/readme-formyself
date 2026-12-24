@@ -49,8 +49,8 @@
 :where(#write) > :first-child { margin-top: .4em; }
 :where(#write) blockquote { padding: 0 0 0 1.1em; border-left: 3px solid var(--table-border-color); color: var(--meta-content-color); }
 :where(#write) blockquote > :first-child { margin-top: 0; } :where(#write) blockquote > :last-child { margin-bottom: 0; }
-:where(#write) li > :is(ul, ol) { margin: 0; }
-:where(#write) li > p { margin: .5em 0; }
+:where(#write) :is(li, .task-list-content) > :is(ul, ol) { margin: 0; }
+:where(#write) :is(li, .task-list-content) > p { margin: .5em 0; }
 :where(#write) :is(code, pre, kbd, .md-fences, .md-source) { text-autospace: no-autospace; text-spacing-trim: space-all; }
 :where(#write) img { max-width: 100%; vertical-align: middle; }
 :where(#write) a { color: var(--primary-color); }
@@ -82,14 +82,14 @@
 :where(#write) hr { height: 2px; padding: 0; margin: 16px 0; border: 0; background: var(--table-border-color); }
 :where(#write) ul, :where(#write) ol { padding-left: 30px; }
 :where(#write) .task-list-item { position: relative; list-style: none; }
-:where(#write) .task-list-item > input {
+:where(#write) :is(.task-list-item, .task-list-item > p) > input {
   position: absolute; left: -1.55em; top: calc(.5lh - .53em); margin: 0; width: 1.06em; height: 1.06em; font-size: inherit; line-height: inherit;
   appearance: none; border: 1.5px solid var(--md-char-color); border-radius: 3px;
 }
-:where(#write) .task-list-item > input:checked { background: var(--primary-color); border-color: var(--primary-color); }
-:where(#write) .task-list-item > input:checked::before { content: ''; position: absolute; left: .27em; top: .06em; width: .22em; height: .48em; border: solid var(--on-primary-color); border-width: 0 .13em .13em 0; transform: rotate(45deg); }
-:where(#write) li.task-list-item > input + div > p:first-child { margin-top: 0; }
-:where(#write) li.task-list-item:has(> input:checked) { color: var(--meta-content-color); }
+:where(#write) :is(.task-list-item, .task-list-item > p) > input:checked { background: var(--primary-color); border-color: var(--primary-color); }
+:where(#write) :is(.task-list-item, .task-list-item > p) > input:checked::before { content: ''; position: absolute; left: .27em; top: .06em; width: .22em; height: .48em; border: solid var(--on-primary-color); border-width: 0 .13em .13em 0; transform: rotate(45deg); }
+:where(#write) :is(li.task-list-item, li.task-list-item > .task-list-content) > p:first-child { margin-top: 0; }
+:where(#write) li.task-list-item:is(:has(> input:checked), :has(> p > input:checked)) { color: var(--meta-content-color); }
 :where(#write) .md-toc { margin: 1em 0; }
 :where(#write) .md-toc-item { margin: 0; padding: 2px 0; }
 :where(#write) .md-toc-item a { text-decoration: none; color: var(--text-color); }

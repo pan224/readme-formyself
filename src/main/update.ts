@@ -199,6 +199,8 @@ export const closeCancelled = (): void => { restart = null }
 
 function finish(): void {
   if (!ready || !release) return
+  // Somebody has cleared away what was laid ready. It is downloaded still, and the next start finds it.
+  if ('files' in ready && !existsSync(join(beside(), String(ready.files.length - 1)))) return
   if (restart) saveState({ reopen: restart.flatMap((w) => w.path ?? []) })
   const how = { detached: true, stdio: 'ignore', windowsHide: true } as const
   if ('installer' in ready) { spawn(ready.installer, ['--updated', ...(restart ? ['--force-run'] : [])], how).unref(); return }

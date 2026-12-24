@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { inlineText, nodesAt, parseInline, type InlineNode, type InlineOptions } from '../../src/renderer/editor/inline'
+import { inlineText, nodesAt, normalizeLabel, parseInline, type InlineNode, type InlineOptions } from '../../src/renderer/editor/inline'
 
-const opts: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map([['ref', { href: 'http://r', title: '' }]]) }
+const opts: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map([[normalizeLabel('ref'), { href: 'http://r', title: '' }]]) }
 const show = (text: string, nodes: InlineNode[] = parseInline(text, opts)): string =>
   nodes.map((x) => `${x.type}(${x.children.length ? show(text, x.children) + '|' : ''}${text.slice(x.openEnd, x.closeStart)})`).join(' ')
 
@@ -52,6 +52,17 @@ describe('inline parser', () => {
     const t = 'x **a *b* c**'
     expect(nodesAt(parseInline(t, opts), 7).map((x) => x.type)).toEqual(['em', 'strong'])
     expect(nodesAt(parseInline(t, opts), 0)).toEqual([])
+  })
+  it('notes are those that exist', () => {
+    const some = { ...opts, notes: new Set(['1']) }
+    const kinds = (t: string) => parseInline(t, some).map((x) => x.type)
+    expect(kinds('a[^1] and [^0-9] as in a pattern')).toEqual(['footnote'])
+    expect(kinds('Really![^1]')).toEqual(['footnote'])
+    expect(kinds('![^1](a.png) ![^2](b.png)')).toEqual(['image', 'image'])
+    expect(kinds('[^2](b.md)')).toEqual(['link'])
+  })
+  it('wide spaces are part of an address', () => {
+    expect(parseInline('[a](笔记\u3000一.md "t") ![b](图\u00a01.png)', opts).map((x) => [x.href, x.title])).toEqual([['笔记\u3000一.md', 't'], ['图\u00a01.png', '']])
   })
   it('stays fast on pathological input', () => {
     const t0 = performance.now()

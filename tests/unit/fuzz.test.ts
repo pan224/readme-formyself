@@ -35,10 +35,10 @@ function markdown(r: () => number): string {
   return Array.from({ length: 1 + Math.floor(r() * 5) }, () => block(0)).join(pick(['\n\n', '\n', '\n\n\n'])) + pick(['', '\n', '\n\n'])
 }
 
-/** Not expressible: `$$` inside a formula. The two loose halves of an aligned block become one when they meet, as they do in a browser. Also skipped: definitions and tables swallowed by the line above ("lazy" continuation) become blocks of their own once rewritten. */
+/** Not expressible: `$$` inside a formula. The two loose halves of an aligned block become one when they meet, as they do in a browser. Also skipped: a tag indented below a definition, which is text only there; and definitions and tables swallowed by the line above ("lazy" continuation) become blocks of their own once rewritten. */
 const swallowed = (doc: PMNode): boolean => {
   let found = false
-  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$') || node.type.name === 'html_block' && /^<div align="center">$/.test(node.textContent.trim())) found = true; if (node.type.name === 'paragraph' && /^(?:\[\^?\w+\]:|\|.*\|$|\|.*\n\|[ \t]*:?-)/m.test(node.textContent)) found = true })
+  doc.descendants((node) => { if (node.type.name === 'math_block' && node.textContent.includes('$$') || node.type.name === 'html_block' && /^<div align="center">$/.test(node.textContent.trim())) found = true; if (node.type.name === 'paragraph' && /^(?:<div>|\[\^?\w+\]:|\|.*\|$|\|.*\n\|[ \t]*:?-)/m.test(node.textContent)) found = true })
   return found
 }
 
@@ -53,7 +53,7 @@ const RUNS = Number(process.env.FUZZ_RUNS ?? 4000)
 const BASE = Number(process.env.FUZZ_SEED ?? 0)
 /** What the document says: escapes, marker characters and list spacing are left out. */
 const shape = (node: PMNode): unknown => {
-  if (node.isTextblock) return [node.type.name, node.attrs.level, node.attrs.lang?.trim(), node.textContent.replace(/\\([!-/:-@[-`{-~]|\n)/g, '$1').trim()]
+  if (node.isTextblock) return [node.type.name, node.attrs.level, node.attrs.lang?.trim(), node.textContent.replace(/ +(?=\n)/g, '').replace(/\\([!-/:-@[-`{-~]|\n)/g, '$1').trim()]
   const { marker: _m, tight: _t, ...attrs } = node.attrs
   // Blank paragraphs inside lists and quotes have no notation.
   const last = node.childCount - 1
@@ -96,9 +96,10 @@ describe('random documents', () => {
       if (!doc.child(at).isTextblock) continue
       const next = state.tr.insertText('Z', pos + 1).doc
       const out = serializeMarkdown(next, origin).text
-      // A lone "$$" is escaped as soon as something below it changes, in case that closes it. A table that starts like a list gets its outer pipes as soon as something above it changes.
+      // A lone "$$" is escaped as soon as something below it changes, in case that closes it. A table that starts like a list gets its outer pipes as soon as something above it changes, and a line right below a definition of a link may be text only there.
       const looksLikeList = (b: { node: PMNode; src: string }) => b.node.type.name === 'table' && /^ {0,3}(?:[-+*]|\d+[.)])\s/.test(b.src)
-      origin.blocks.forEach((b, i) => { if (i !== at && !out.includes(b.src) && !looksLikeList(b) && !(b.node.type.name !== 'math_block' && /^[ \t]*\$\$/m.test(b.src))) expect({ s, text, out, missing: b.src }).toBeNull() })
+      const bound = (i: number) => i > 0 && origin.blocks[i].node.type.name === 'paragraph' && origin.blocks[i - 1].node.type.name === 'link_def'
+      origin.blocks.forEach((b, i) => { if (i !== at && !bound(i) && !out.includes(b.src) && !looksLikeList(b) && !(b.node.type.name !== 'math_block' && /^[ \t]*\$\$/m.test(b.src))) expect({ s, text, out, missing: b.src }).toBeNull() })
     }
   })
 
