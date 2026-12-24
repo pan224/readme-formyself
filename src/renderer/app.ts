@@ -8,7 +8,7 @@ import { countChars } from '../shared/count'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
-import { Editor, type Place, type Sheet } from './editor/editor'
+import { Editor, type InView, type Place, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
@@ -146,7 +146,7 @@ export class App {
       show: (entry) => void this.showVersion(entry),
       restore: () => void this.inTurn(() => this.restore()),
       copy: () => { if (this.version) { window.cinnabar.writeClipboard({ text: this.version.text }); toast(tr('已复制这一版的全文', 'Copied the whole text of this version')) } },
-      mark: () => void this.inTurn(async () => { if (this.version) this.peek(this.editor.place) }),
+      mark: () => void this.inTurn(async () => { if (this.version) this.peek(this.editor.place, this.editor.inView) }),
       step: (by) => this.stepChange(by),
       open: (open) => void this.inTurn(() => this.openHistory(open))
     })
@@ -610,20 +610,21 @@ export class App {
       if (!entry) { await this.showNow(tab); return }
       const text = await window.cinnabar.versionText(tab.file.path!, entry.id)
       if (text === null) { toast(tr('这个版本已经不在了。', 'This version is no longer there.')); await this.listVersions(); return }
-      const { place } = this.editor
+      const { place, inView } = this.editor
       await this.leave()
       this.setVersion({ entry, text, changes: [], at: -1 })
-      this.peek(place)
+      this.peek(place, inView)
       this.find.reapply()
       this.pushMenu()
     })
   }
-  private peek(place: Place | null): void {
+  private peek(place: Place | null, inView: InView): void {
     const { version } = this
     if (!version) return
     version.changes = this.editor.peek(version.text, this.tab.left!.sheet, this.history.marked)
     this.editor.place = place ?? { caret: 0, block: 0, above: 0 }
     if (!place) $('content').scrollTop = 0
+    this.editor.keepStill(inView)
     version.at = -1
     this.stepChange(0)
   }
@@ -646,7 +647,7 @@ export class App {
   private async restore(): Promise<void> {
     const { version, tab } = this
     if (!version) return
-    const place = this.editor.place
+    const { place, inView } = this.editor
     await this.showNow(tab)
     // News about the file may have come up with it, and a question.
     if (tab !== this.tab || tab.left) return
@@ -654,7 +655,7 @@ export class App {
     if (now === version.text) { toast(tr('现在的内容和这一版相同。', 'The document reads the same as this version.')); return }
     if (tab.file.path) await window.cinnabar.keepVersion(tab.file.path, now, this.dirty ? Date.now() : tab.file.mtime)
     this.editor.replaceText(version.text)
-    if (!this.editor.source) { this.images.adopt(false); if (place) this.editor.place = place }
+    if (!this.editor.source) { this.images.adopt(false); if (place) this.editor.place = place; this.editor.keepStill(inView) }
     this.editor.focus()
     toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => this.run('undo') })
   }

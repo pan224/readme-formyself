@@ -203,6 +203,58 @@ await step('a drawer at the foot of the side bar: clicked open, pulled up, and c
   await until(() => !document.getElementById('sidebar').hidden && document.querySelector('#history.open'))
 })
 
+/** Chooses a version, and returns where the blocks that are in both stood after every frame, as far as it changed. */
+const watch = (row) => t.page.evaluate((k) => new Promise((done) => {
+  const blocks = () => {
+    const box = document.getElementById('content').getBoundingClientRect()
+    const out = {}
+    for (const el of document.querySelector('#write').children) {
+      const r = el.getBoundingClientRect()
+      if (r.bottom > box.top && r.top < box.bottom) out[el.textContent.slice(0, 12)] = [r.left, r.top, r.height]
+    }
+    return out
+  }
+  const began = performance.now()
+  const moved = []
+  let last = blocks()
+  // After the frame has been painted.
+  const { port1, port2 } = new MessageChannel()
+  port1.onmessage = () => {
+    const now = blocks()
+    const by = Math.max(0, ...Object.keys(now).filter((x) => last[x]).flatMap((x) => now[x].map((v, i) => Math.abs(v - last[x][i]))))
+    const kept = Object.keys(now).filter((x) => last[x]).length
+    if (by > 0.02 || !kept) moved.push(`${Math.round(performance.now() - began)} ms: ${kept ? by.toFixed(3) : 'elsewhere'}`)
+    last = now
+    if (performance.now() - began < 900) requestAnimationFrame(() => port2.postMessage(0))
+    else done({ moved, kept: kept || 0 })
+  }
+  document.querySelectorAll('.history-list button')[k].click()
+  requestAnimationFrame(() => port2.postMessage(0))
+}), row)
+
+const many = (word) => '# 长文\n\n' + Array.from({ length: 120 }, (_, i) => `## 第 ${i} 节\n\n${'这里是一些普通的文字，用来把一行写满。'.repeat(1 + i % 5)} $x_${i}^2$。\n\n第 ${i} 段，${i % 9 === 4 ? word : '不变'}。\n\n\`\`\`js\nconst a${i} = 1\n\`\`\`\n\n| 甲 | 乙 |\n| --- | --- |\n| ${i} | 一格 |\n`).join('\n')
+const few = (n) => '# 短文\n\n' + Array.from({ length: n }, (_, i) => `第 ${i} 段。`).join('\n\n') + '\n'
+await step('the text stands still while one version after the other is chosen', { files: { 'long.md': many('现在'), 'short.md': few(3), 'pic.png': png }, open: 'long.md', settings: { sidebarVisible: true, sidebarMode: 'files' } }, async () => {
+  seed('long.md', [many('早先'), 1], [many('以前'), 3])
+  // One with a scroll bar, one without.
+  seed('short.md', [few(3).replace('第 1 段', '第 1 段落'), 1], [few(3) + few(33).split('\n\n').slice(4).join('\n\n'), 3])
+  await openPanel()
+  assert.equal(await t.page.evaluate(() => !!document.querySelector('.md-long')), true)
+  for (const section of [40, 76]) {
+    // Not at a whole pixel.
+    await t.page.evaluate((n) => { const h = [...document.querySelectorAll('#write > h2')].find((x) => x.textContent.includes(`第 ${n} 节`)); document.getElementById('content').scrollTop += h.getBoundingClientRect().top - 190.4 }, section)
+    await t.page.waitForTimeout(500)
+    for (const row of [1, 2, 1, 0]) assert.deepEqual((await watch(row)).moved, [], `section ${section}, row ${row}`)
+  }
+  await t.page.locator('.file-node', { hasText: 'short' }).click()
+  await until(() => window.__app.name === 'short.md' && document.querySelectorAll('.history-list button').length === 3)
+  for (const row of [1, 2, 1, 0]) assert.deepEqual((await watch(row)).moved, [], `short, row ${row}`)
+  // At the very top the bar covers no text, and the first change is not below it either.
+  await version(1)
+  const [bar, first] = await t.page.evaluate(() => ['#version-bar', '#write > h1'].map((x) => document.querySelector(x).getBoundingClientRect()).map((r, i) => (i ? r.top : r.bottom)))
+  assert.ok(first >= bar, `${first} ${bar}`)
+})
+
 await step('works from source mode, and with several documents', { settings: { sidebarVisible: true, sidebarMode: 'files' } }, async () => {
   seed('a.md', [old, 2])
   seed('b.md', ['# 乙\n\n从前\n', 30])
@@ -215,8 +267,8 @@ await step('works from source mode, and with several documents', { settings: { s
   assert.equal(await t.page.locator('#source').isVisible(), true)
   await version(1)
   await t.page.locator('.version-restore').click()
-  await live()
-  assert.equal(await t.text(), old)
+  // The present text is kept first, which takes a moment.
+  await until((x) => !window.__app.version && window.__app.editor.getText() === x, old)
   await t.press('Control+z')
   assert.equal(await t.text(), now)
   // Another file: the list is about that one.

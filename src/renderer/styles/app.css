@@ -44,7 +44,8 @@ body:is(.has-sidebar, .has-toolbox, .has-tabs) #titlebar { background: var(--sid
 .menu-separator { height: 1px; margin: 5px 9px; background: rgba(128, 128, 128, .25); }
 #main { position: relative; min-width: 0; min-height: 0; grid-area: 3 / 2; }
 body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #main { border-top: var(--window-border); }
-#content, #source { position: absolute; inset: 0; overflow: auto; }
+/* The text stays where it is when a scroll bar comes or goes. */
+#content, #source { position: absolute; inset: 0; overflow: auto; scrollbar-gutter: stable; }
 #content { cursor: text; }
 
 /* Tabs: the one in view is part of the page below it. */
@@ -98,7 +99,8 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .version-count { margin-right: 4px; font-variant-numeric: tabular-nums; }
 .version-steps.none button { display: none; }
 .has-version .tool-scroll { opacity: .4; }
-.has-version #content { top: 42px; }
+/* The bar lies over the margin above the text, so that nothing moves when it comes and goes. */
+.has-version #content::-webkit-scrollbar-track { margin-top: 42px; }
 .has-version #find-bar { top: 42px; }
 @container (max-width: 560px) { #version-bar > div { gap: 6px; padding-left: 10px; } #version-bar .version-copy { display: none; } }
 @container (max-width: 420px) { .version-count, #version-bar label span { display: none; } }

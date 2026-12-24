@@ -65,6 +65,11 @@ function blockOf(place: Place, doc: PMNode): number {
   return block
 }
 
+/** The blocks in view, and how far each is from the upper edge. */
+export type InView = { node: PMNode; index: number; top: number }[]
+/** How much of the text the bar above an earlier version covers; the same as in app.css. */
+const COVER = 42
+
 /** A document as it was left, to go on with where one was: its text, what can be undone, the selection, the part in view and source mode. */
 export interface Sheet {
   state: EditorState
@@ -183,8 +188,8 @@ export class Editor implements LiveContext {
         if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
       },
       handleScrollToSelection: () => (this.offscreen.drawAround(view.state.selection.$head.index(0)), this.typewriter && host.settings().typewriterAlwaysCenter ? (this.centerCaret(), true) : false),
-      scrollThreshold: { top: 40, bottom: 60, left: 0, right: 0 },
-      scrollMargin: { top: 40, bottom: 80, left: 0, right: 0 },
+      scrollThreshold: { top: 40 + this.cover, bottom: 60, left: 0, right: 0 },
+      scrollMargin: { top: 40 + this.cover, bottom: 80, left: 0, right: 0 },
       handleDrop: (view, e, _slice, moved) => {
         if (moved) return false
         const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? view.state.selection.from
@@ -265,8 +270,40 @@ export class Editor implements LiveContext {
   }
   private bringToTop({ block, above }: { block: number; above: number }): void {
     const box = this.view.dom.children[block]?.getBoundingClientRect()
-    if (box) this.content.scrollTop += box.top + above * box.height - this.content.getBoundingClientRect().top
+    if (box) this.offscreen.scrollBy(box.top + above * box.height - this.content.getBoundingClientRect().top)
   }
+
+  /** What is in view, for `keepStill`. */
+  get inView(): InView {
+    if (this.source) return []
+    const { doc } = this.view.state
+    const { top, bottom } = this.content.getBoundingClientRect()
+    const out: InView = []
+    for (const [index, el] of [...this.view.dom.children].entries()) {
+      const box = el.getBoundingClientRect()
+      if (box.top >= bottom || index >= doc.childCount) break
+      if (box.bottom > top) out.push({ node: doc.child(index), index, top: box.top - top })
+    }
+    return out
+  }
+  /** After the text has changed: moves it so that the first block that was in view and is the same now stands where it stood. */
+  keepStill(before: InView): void {
+    const all = this.view.state.doc.children
+    let found: { at: number; top: number } | null = null
+    for (const { node, index, top } of before) {
+      const same = all.flatMap((x, i) => (x.eq(node) ? [i] : []))
+      if (!same.length) continue
+      const at = same.reduce((a, b) => (Math.abs(b - index) < Math.abs(a - index) ? b : a))
+      // One that is there only once is certain to be the same.
+      if (same.length === 1) { found = { at, top }; break }
+      found ??= { at, top }
+    }
+    if (!found) return
+    this.offscreen.drawAround(found.at)
+    this.offscreen.scrollBy(this.view.dom.children[found.at].getBoundingClientRect().top - this.content.getBoundingClientRect().top - found.top)
+  }
+
+  private get cover(): number { return this.peeking ? COVER : 0 }
 
   /** Runs a change of layout and keeps the line at the top of the window where it is. */
   keepPlace(change: () => void): void {
@@ -412,7 +449,8 @@ export class Editor implements LiveContext {
     const { view, content } = this
     const element = (i: number) => view.nodeDOM(blocks[i]) as HTMLElement
     const indexOf = (i: number) => view.state.doc.resolve(blocks[i]).index(0)
-    const box = content.getBoundingClientRect()
+    const outside = content.getBoundingClientRect()
+    const box = { top: outside.top + COVER, bottom: outside.bottom, height: outside.height - COVER }
     // Asking for something inside a block out of view would lay it out, so the block has to do.
     const spans = blocks.map((_, i) => {
       const outer = view.dom.children[indexOf(i)].getBoundingClientRect()
@@ -429,7 +467,7 @@ export class Editor implements LiveContext {
     } else if (inView(last)) to = (last + by + blocks.length) % blocks.length
     else to = by > 0 ? Math.max(0, spans.findIndex((s) => s.top > 0)) : (spans.findLastIndex((s) => s.top < 0) + blocks.length) % blocks.length
     this.offscreen.drawAround(indexOf(to))
-    content.scrollTop += element(to).getBoundingClientRect().top - content.getBoundingClientRect().top - 60
+    content.scrollTop += element(to).getBoundingClientRect().top - box.top - 60
     if (by) element(to).animate([{ outline: '3px solid var(--primary-color)', outlineOffset: '3px' }, { outline: '3px solid transparent', outlineOffset: '3px' }], 900)
     return to
   }
@@ -494,7 +532,8 @@ export class Editor implements LiveContext {
       return
     }
     this.content.scrollTop = 0
-    if (top) { this.offscreen.drawAround(top.block); this.bringToTop(top) }
+    this.offscreen.drawAround(top?.block ?? 0)
+    if (top) this.bringToTop(top)
     if (sheet.reading !== this.reading) this.reread()
     this.host.onChange(false)
   }
@@ -664,7 +703,7 @@ export class Editor implements LiveContext {
     // A code block only draws the lines in view, so it has to say where the line will be.
     const code = isSourceBlock($from.parent) ? CM.findFromDOM(this.view.nodeDOM($from.before()) as HTMLElement) : null
     const top = (code ? code.documentTop + code.lineBlockAt(Math.min($from.parentOffset, code.state.doc.length)).top : this.view.coordsAtPos($from.pos).top) - this.content.getBoundingClientRect().top
-    this.content.scrollTo({ top: this.content.scrollTop + top - 30 })
+    this.content.scrollTo({ top: this.content.scrollTop + top - 30 - this.cover })
   }
   /** Moves to a zero-based source line, e.g. from a folder search result. */
   jumpToLine(line: number): void {
