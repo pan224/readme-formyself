@@ -1,9 +1,9 @@
 import { app, shell } from 'electron'
 import chardet from 'chardet'
 import iconv from 'iconv-lite'
-import { constants, type Dirent } from 'node:fs'
+import { constants, type Dirent, type Stats } from 'node:fs'
 import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join, sep } from 'node:path'
+import { basename, dirname, extname, join, parse, sep } from 'node:path'
 import type { DocFile, FileEntry, FileSummary, LineEnding, SearchHit, SearchOptions, SearchResult } from '../shared/types'
 import { bytesOf, textOf } from '../shared/bytes'
 import { tr } from '../shared/i18n'
@@ -26,6 +26,35 @@ export function reason(e: unknown): string {
   }
   return Object.hasOwn(known, code) ? known[code]() : message
 }
+
+/** Drives and servers that did not answer, and until when they are left alone. */
+const silent = new Map<string, number>()
+const asked = new Map<string, Promise<unknown>>()
+/**
+ * What is at a path: null if nothing, undefined if its drive or server does not answer. Windows waits a minute and more
+ * for one that is switched off. Asked with `existsSync`, the whole app would stand still meanwhile, and with some calls
+ * at once all file operations, because Node has only a few threads for them. So there is one at a time for each.
+ */
+export function look(path: string): Promise<Stats | null | undefined> {
+  const root = parse(path).root.toLowerCase()
+  const mine = (asked.get(root) ?? Promise.resolve()).then(async () => {
+    if ((silent.get(root) ?? 0) > Date.now()) return undefined
+    const answer = stat(path).catch(() => null)
+    const late = Symbol()
+    let timer: NodeJS.Timeout | undefined
+    const first = await Promise.race([answer, new Promise<typeof late>((r) => { timer = setTimeout(r, 1500, late) })])
+    clearTimeout(timer)
+    if (first !== late) return first as Stats | null
+    silent.set(root, Infinity)
+    void answer.then((s) => { if (s) silent.delete(root); else silent.set(root, Date.now() + 30_000) })
+    return undefined
+  })
+  asked.set(root, mine)
+  return mine
+}
+/** Whether some call is still waiting for an answer. Node does not end before it has come, which can take minutes. */
+export const isWaiting = (): boolean => [...silent.values()].includes(Infinity)
+export const noAnswer = (): string => tr('它所在的电脑或驱动器没有回应。', 'The computer or drive it is on does not answer.')
 
 const startsWith = (buf: Buffer, ...bytes: number[]) => bytes.every((b, i) => buf[i] === b)
 const bomOf = (buf: Buffer) => (startsWith(buf, 0xef, 0xbb, 0xbf) ? 'utf-8' : startsWith(buf, 0xff, 0xfe) ? 'utf-16le' : startsWith(buf, 0xfe, 0xff) ? 'utf-16be' : null)

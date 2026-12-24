@@ -35,7 +35,8 @@ function register() {
 }
 
 let done = false
-try { swap(); done = true } catch { appendFileSync(job.failed, 'x') }
+// Without a restart it was perhaps only that somebody has started the app again at once. It will be tried again when that ends.
+try { swap(); done = true } catch { if (job.start) appendFileSync(job.failed, 'x') }
 
 if (job.start) {
   const env = { ...process.env }

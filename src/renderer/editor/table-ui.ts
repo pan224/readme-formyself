@@ -22,6 +22,7 @@ class TableTools {
   private row = document.createElement('div')
   private drop = document.createElement('div')
   private grid: HTMLElement | null = null
+  private gone = new AbortController()
 
   constructor(private view: EditorView, private container: HTMLElement, onMore: () => void) {
     this.bar.className = 'md-table-tools'
@@ -53,7 +54,7 @@ class TableTools {
     this.row.addEventListener('mousedown', (e) => this.drag(e, 'row'))
     container.append(this.bar, this.col, this.row, this.drop)
     // A wide table scrolls in its frame.
-    container.addEventListener('scroll', (e) => { if (e.target !== container) this.update() }, true)
+    container.addEventListener('scroll', (e) => { if (e.target !== container) this.update() }, { capture: true, signal: this.gone.signal })
     this.update()
   }
 
@@ -180,7 +181,7 @@ class TableTools {
   }
   private closeGrid(): void { this.grid?.remove(); this.grid = null }
 
-  destroy(): void { for (const el of [this.bar, this.col, this.row, this.drop]) el.remove() }
+  destroy(): void { this.gone.abort(); for (const el of [this.bar, this.col, this.row, this.drop]) el.remove() }
 }
 
 export function tableTools(container: HTMLElement, onMore: () => void): Plugin {

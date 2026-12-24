@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -35,6 +35,8 @@ const offer = (version, o = {}) => {
 
 const home = mkdtempSync(join(tmpdir(), 'cinnabar-e2e-'))
 const into = join(home, '程序/resources')
+/** Where new programs lie ready. */
+const laid = () => readdirSync(into).filter((f) => f.startsWith('new'))
 const program = (f) => (existsSync(join(into, f)) ? readFileSync(join(into, f), 'utf8') : null)
 mkdirSync(join(into, 'themes'), { recursive: true })
 writeFileSync(join(into, 'app.asar'), 'program old')
@@ -95,7 +97,7 @@ await step('who goes on writing after all is left alone, and gets the new versio
   await gone
   await until('the new program', () => program('app.asar') === 'program 99.2.0')
   assert.equal(program('themes/new.css'), '/* new */')
-  await until('tidying up', () => !existsSync(join(into, 'new')))
+  await until('tidying up', () => !laid().length)
   await new Promise((r) => setTimeout(r, 700))
   assert.equal(returned(true), 0)
 })
@@ -117,6 +119,36 @@ await step('a restart brings the new version, with the files that were open', as
   await until('the app is back', () => program('app.asar') === 'program 99.3.0' && returned() === 1)
   await until('its files are open', () => !state().reopen.length && windows() === 2)
   assert.equal(returned(true), 1)
+})
+await t.close()
+
+offer('99.3.5')
+await begin()
+await step('who cancels in one window keeps them all, and gets them all back later, also when somebody has tidied up', async () => {
+  await says('有新版本 99.3.5')
+  await press('下载')
+  await says('99.3.5 已下载好')
+  const second = t.app.waitForEvent('window')
+  await t.page.evaluate((p) => window.cinnabar.openPath(p, true), join(t.work, 'b.md'))
+  const other = await second
+  await other.waitForFunction(() => window.__app?.name === 'b.md')
+  await other.locator('#write').click()
+  await other.keyboard.type('unsaved ')
+  await t.answer(2)
+  await t.page.evaluate(() => window.cinnabar.mainCommand('updateInstall'))
+  await t.page.waitForTimeout(1200)
+  assert.equal(await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2)
+  assert.equal(await other.evaluate(() => window.__app.dirty), true)
+  for (const f of laid()) rmSync(join(into, f), { recursive: true })
+  await t.answer(1)
+  const gone = new Promise((r) => t.app.process().once('exit', r))
+  await t.page.evaluate(() => window.cinnabar.mainCommand('updateInstall'))
+  await gone
+  const state = () => { try { return JSON.parse(readFileSync(join(t.profile, 'state.json'), 'utf8')) } catch { return { reopen: ['being written'] } } }
+  await until('the app is back', () => program('app.asar') === 'program 99.3.5' && returned() === 1)
+  await until('its files are open', () => !state().reopen.length && windows() === 2)
+  assert.equal(returned(true), 1)
+  assert.equal(readFileSync(join(t.work, 'b.md'), 'utf8'), 'second\n')
 })
 await t.close()
 

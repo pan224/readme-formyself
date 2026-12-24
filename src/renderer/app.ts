@@ -104,6 +104,8 @@ export class App {
   private focusMode = false
   private saving: Promise<boolean> | null = null
   private closing = false
+  /** Texts that need not be saved, as the user said when all windows were asked. */
+  private givenUp = new Map<Tab, string>()
   private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
 
   constructor(init: InitialState) {
@@ -515,6 +517,7 @@ export class App {
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
     return this.inTurn(async () => { const tab = this.tabs.find((t) => t.id === id); if (tab) await work(tab) })
   }
+  private textOf(tab: Tab): string { return tab.left ? this.editor.textOf(tab.left.sheet) : tab === this.tab ? this.editor.getText() : tab.fresh?.text ?? tab.fresh?.draft?.content ?? '' }
   private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || tab.news === null }
 
   private drawTabs(): void {
@@ -605,7 +608,7 @@ export class App {
     const { path } = tab.file
     const found = path ? await window.cinnabar.versions(path) : null
     if (tab !== this.tab) return
-    const text = tab.left ? this.editor.textOf(tab.left.sheet) : this.editor.getText()
+    const text = this.textOf(tab)
     this.history.set({ versions: found?.versions ?? [], file: this.dirty ? found?.file ?? null : null, chars: found && countChars(text), on: this.settings.keepHistory })
   }
 
@@ -1000,16 +1003,20 @@ export class App {
   private html = (...tags: string[]) => this.wrap(`<${tags[0]}>`, `</${tags[0]}>`, tagged(...tags))
 
   private handlers: Record<string, Handler> = {
-    requestClose: () => {
-      if (this.closing) return
+    // With several windows, all are asked (`ask`) before the first one closes, and then not again (`agreed`).
+    requestClose: (how) => {
+      if (this.closing) { if (how === 'ask') window.cinnabar.mainCommand('closeCancelled'); return }
       this.closing = true
       void this.inTurn(async () => {
         await this.saving?.catch(() => false)
+        if (how !== 'agreed') this.givenUp.clear()
         for (const tab of [this.tab, ...this.tabs.filter((t) => t !== this.tab)]) {
-          if (!this.isUnsaved(tab)) continue
+          if (!this.isUnsaved(tab) || this.givenUp.get(tab) === this.textOf(tab)) continue
           await this.showNow(tab)
           if (!await this.settle()) { window.cinnabar.mainCommand('closeCancelled'); return }
+          if (this.isUnsaved(tab)) this.givenUp.set(tab, this.textOf(tab))
         }
+        if (how === 'ask') { window.cinnabar.mainCommand('mayClose'); return }
         this.draftSoon.cancel()
         for (const { id } of this.tabs) window.cinnabar.removeDraft(id)
         window.cinnabar.closeWindow(true)
@@ -1076,7 +1083,7 @@ export class App {
     selectWord: this.pm(cmd.selectWord),
     selectScope: () => !this.editor.source && this.editor.run(cmd.selectScope(this.editor)),
     deleteWord: this.pm(cmd.deleteAfter(cmd.selectWord)),
-    deleteScope: () => this.editor.run(cmd.deleteAfter(cmd.selectScope(this.editor))),
+    deleteScope: () => this.pm(cmd.deleteAfter(cmd.selectScope(this.editor)))(),
     deleteBlock: this.pm(cmd.deleteBlock),
     jumpTop: () => { if (this.editor.source) return false; this.editor.jumpToPos(0) },
     jumpBottom: () => { if (this.editor.source) return false; this.editor.jumpToPos(this.editor.view.state.doc.content.size) },
@@ -1102,13 +1109,13 @@ export class App {
     tableDeleteCol: this.pm(cmd.table.deleteCol),
     tableDelete: this.pm(cmd.table.delete),
     tableCopy: () => {
-      const t = cmd.ancestor(this.editor.view.state.selection.$from, (x) => x.type === n.table)
+      const t = this.editor.source ? null : cmd.ancestor(this.editor.view.state.selection.$from, (x) => x.type === n.table)
       if (t) void this.writeRich(schema.node('doc', null, t.node))
     },
     codeBlock: this.pm(cmd.insertSource(n.fence)),
     mathBlock: this.pm(cmd.insertSource(n.math_block)),
     quote: this.pm(cmd.toggleQuote),
-    alert: (k) => this.editor.run(cmd.setAlert(String(k ?? 'note'))),
+    alert: (k) => this.pm(cmd.setAlert(String(k ?? 'note')))(),
     orderedList: this.pm(cmd.toggleList(n.ordered_list)),
     bulletList: this.pm(cmd.toggleList(n.bullet_list)),
     taskList: this.pm(cmd.toggleList(n.bullet_list, true)),

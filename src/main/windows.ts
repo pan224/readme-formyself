@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, screen, shell, type ContextMenuParams, type Menu, type MouseInputEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState, OpenDoc } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
-import { readDoc, reason, showsInSidebar } from './files'
+import { look, noAnswer, readDoc, reason, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -46,6 +46,8 @@ export interface Win {
   /** The same for the documents that link to the one in view. */
   links: AbortController | null
   context: ContextMenuParams | null
+  /** Where it was put, and where the first of the windows it was put beside is. */
+  put: { x: number; y: number; home: { x: number; y: number } } | null
 }
 
 const wins = new Map<number, Win>()
@@ -129,12 +131,17 @@ export function lockDown(win: BrowserWindow): void {
   }
 }
 
-function nextBounds() {
+function nextBounds(): { width: number; height: number; x?: number; y?: number } {
   const { width, height, x, y } = state.bounds
   const before = allWins().at(-1)
   if (before) {
     const b = before.win.getNormalBounds()
-    return { width: b.width, height: b.height, x: b.x + 28, y: b.y + 28 }
+    const { workArea: a } = screen.getDisplayMatching(b)
+    const next = { x: b.x + 28, y: b.y + 28, width: Math.min(b.width, a.width), height: Math.min(b.height, a.height) }
+    // At the lower right corner of the screen the row begins anew.
+    if (next.x + next.width > a.x + a.width) next.x = a.x
+    if (next.y + next.height > a.y + a.height) next.y = a.y
+    return next
   }
   if (x === undefined || y === undefined) return { width, height }
   const on = screen.getAllDisplays().some(({ workArea: a }) => x < a.x + a.width - 60 && x + width > a.x + 60 && y >= a.y - 10 && y < a.y + a.height - 60)
@@ -150,8 +157,10 @@ export function unifiedFrame() {
 
 export function createWindow(init: Partial<Win['init']> & { shown?: string } = {}): Win {
   const ownTitleBar = settings.windowStyle !== 'classic'
+  const bounds = nextBounds()
+  const beside = allWins().at(-1)
   const win = new BrowserWindow({
-    ...nextBounds(), minWidth: 480, minHeight: 300, show: false, title: 'Cinnabar',
+    ...bounds, minWidth: 480, minHeight: 300, show: false, title: 'Cinnabar',
     ...(ownTitleBar ? unifiedFrame() : { backgroundColor: themeColors(activeTheme()).color }),
     webPreferences: { preload: preloadPath(), sandbox: true, contextIsolation: true, spellcheck: true }
   })
@@ -159,7 +168,8 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   const w: Win = {
     win, docs: new Map(docs.map(({ id, file, draft, clean }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, encoding: null, dirty: !!draft && !clean, writing: false, watcher: null }])),
     shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, links: null, context: null
+    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, links: null, context: null,
+    put: beside ? { x: bounds.x!, y: bounds.y!, home: beside.put?.home ?? beside.win.getNormalBounds() } : null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
   const id = win.webContents.id
@@ -177,12 +187,16 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
     // Only the editor knows for certain whether text is unsaved, so ask it unless it cannot answer (a draft is kept then).
     if (w.ready && !w.hung && !w.forceClose) {
       e.preventDefault()
-      win.webContents.send('cmd', 'requestClose')
+      win.webContents.send('cmd', 'requestClose', agreed ? 'agreed' : undefined)
       return
     }
     // Reading places: the browser writes them out only now and then. This comes first: the window can be gone once something was written to the disk.
     win.webContents.session.flushStorageData()
-    saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } })
+    const now = win.getNormalBounds()
+    // Nobody has moved it: the place to remember is that of the first one, or the app would begin a little lower each time.
+    const { put } = w
+    if (put && Math.abs(now.x - put.x) < 3 && Math.abs(now.y - put.y) < 3) Object.assign(now, { x: put.home.x, y: put.home.y })
+    saveState({ bounds: { ...now, maximized: win.isMaximized() } })
     for (const { path } of w.docs.values()) if (path) rememberClosed(path)
   })
   win.on('closed', () => {
@@ -198,6 +212,26 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   for (const doc of w.docs.values()) if (doc.path) watchFile(w, doc)
   loadPage(win, 'index.html')
   return w
+}
+
+/** All windows have agreed to close, and need not ask again. */
+let agreed = false
+let answer: ((yes: boolean) => void) | null = null
+export const answerClose = (yes: boolean): void => { if (yes) answer?.(true); else { agreed = false; answer?.(false) } }
+/** Asks in every window about unsaved text, before the first one closes: whoever cancels in the last wants all of them to stay. */
+export async function mayAllClose(): Promise<boolean> {
+  agreed = false
+  for (const w of allWins()) {
+    if (!w.ready || w.hung || w.win.isDestroyed()) continue
+    const yes = await new Promise<boolean>((r) => {
+      answer = r
+      w.win.once('closed', () => r(true))
+      tell(w, 'cmd', 'requestClose', 'ask')
+    })
+    answer = null
+    if (!yes) return false
+  }
+  return (agreed = true)
 }
 
 export function initialState(w: Win): Omit<InitialState, 'update'> {
@@ -304,7 +338,9 @@ export const openPath = (path: string, opts: { from?: Win; newWindow?: boolean }
 
 async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }): Promise<void> {
   try {
-    if (statSync(path).isDirectory()) {
+    const there = await look(path)
+    if (there === undefined) throw new Error(noAnswer())
+    if (there?.isDirectory()) {
       const { from } = opts
       saveState({ openedFolder: path })
       if (from && !opts.newWindow) tell(from, 'cmd', 'setFolder', path)
@@ -382,13 +418,18 @@ export async function pendingDrafts(): Promise<Draft[]> {
   for (const f of files) {
     try {
       const d = JSON.parse(await readFile(userDir('drafts', f), 'utf8')) as Draft
-      if (typeof d.content === 'string' && d.content.trim()) out.push({ ...d, id: d.id || randomUUID() })
+      // Up to 0.8.0 a file named on the command line could be known by part of its path, which leads elsewhere by now.
+      const path = typeof d.path === 'string' && isAbsolute(d.path) ? d.path : null
+      if (typeof d.content === 'string' && d.content.trim()) out.push({ ...d, path, id: typeof d.id === 'string' && d.id ? d.id : randomUUID() })
     } catch { /* half-written draft */ }
   }
   return out
 }
 
 /** Files and folders named on a command line; "Open with" may name any kind of file. In development Electron's own app path is among the arguments. */
-export const pathArgs = (argv: string[]) => argv.slice(1).map(cleanArg).filter((a) => !a.startsWith('-') && existsSync(a))
+export async function pathArgs(argv: string[], cwd = process.cwd()): Promise<string[]> {
   // In full, and with backslashes: pictures are looked for beside it, and it may be open under that name.
-  .map((a) => resolve(a)).filter((a) => app.isPackaged || a !== resolve(app.getAppPath()))
+  const all = argv.slice(1).map(cleanArg).filter((a) => a && !a.startsWith('-')).map((a) => resolve(cwd, a)).filter((a) => app.isPackaged || a !== resolve(app.getAppPath()))
+  const there = await Promise.all(all.map((a) => look(a)))
+  return all.filter((_, i) => there[i] !== null)
+}

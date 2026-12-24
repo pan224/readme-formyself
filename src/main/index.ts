@@ -1,15 +1,13 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
-import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { badName, docFrom, fileNames, fileOp, isMarkdown, listFiles, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo } from './links'
@@ -19,7 +17,7 @@ import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
 import {
-  allWins, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  allWins, answerClose, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
   reachable, release, removeDraft, reveal, revealDoc, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
 } from './windows'
 
@@ -89,10 +87,13 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     refreshMenu()
   },
   reopenClosed: async (w) => {
-    const [path, ...rest] = state.closedFiles.filter((p) => existsSync(p) && !whereOpen(p))
-    if (!path) return
-    saveState({ closedFiles: rest })
-    await openPath(path, { from: w })
+    for (;;) {
+      const [path, ...rest] = state.closedFiles
+      if (!path) return
+      saveState({ closedFiles: rest })
+      if (whereOpen(path) || !await look(path)) continue
+      return openPath(path, { from: w })
+    }
   },
   saveAll: () => { for (const w of allWins()) tell(w, 'cmd', 'saveTabs') },
   preferences: () => openPreferences(),
@@ -123,7 +124,8 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   updateDownload: () => downloadUpdate(),
   updatePause: () => pauseUpdate(),
   updateInstall: () => installUpdate(),
-  closeCancelled: () => closeCancelled(),
+  closeCancelled: () => { answerClose(false); closeCancelled() },
+  mayClose: () => answerClose(true),
   updatePage: () => updatePage(),
   about: (w) => dialog.showMessageBox(w!.win, {
     title: 'Cinnabar', message: `Cinnabar ${shownVersion(app.getVersion())}`,
@@ -206,7 +208,7 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
     }
     doc.writing = true
     // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
-    if (existsSync(path)) await saveDraft(draft())
+    if (await look(path)) await saveDraft(draft())
     if (!chosen && !req.force) {
       const onDisk = await stat(path).then((s) => s.mtimeMs, (e) => (isMissing(e) ? 0 : null))
       if (onDisk && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
@@ -365,7 +367,11 @@ function registerIpc(): void {
   })
   on('reveal', (_w, path: string) => shell.showItemInFolder(path))
   handle('open-external', openExternal)
-  handle('recent', () => ({ files: state.recentFiles.filter((p) => existsSync(p)), folders: state.recentFolders }))
+  handle('recent', async () => {
+    // Those on a computer that does not answer may be back when they are clicked.
+    const there = await Promise.all(state.recentFiles.map((p) => look(p)))
+    return { files: state.recentFiles.filter((_, i) => there[i] !== null), folders: state.recentFolders }
+  })
 
   handle('themes', () => listThemes())
   handle('theme-css', (_w, id: string) => themeCss(id))
@@ -441,17 +447,12 @@ function registerIpc(): void {
 /** The folder a window without a document starts with. */
 async function startFolder(): Promise<string | null> {
   if (settings.onLaunch !== 'lastFolder') return null
-  for (const path of [state.openedFolder, state.lastFolder]) {
-    if (!path) continue
-    // A network drive that does not answer must not keep the window from opening.
-    const there = stat(path).then((s) => s.isDirectory(), () => false)
-    if (await Promise.race([there, new Promise<boolean>((r) => { setTimeout(r, 1500, false) })])) return path
-  }
+  for (const path of [state.openedFolder, state.lastFolder]) if (path && (await look(path))?.isDirectory()) return path
   return null
 }
 
 async function launch(argv: string[]): Promise<void> {
-  const read = async (path: string | null, encoding?: string) => (path && existsSync(path) ? await readDoc(path, encoding).catch(() => null) : null)
+  const read = async (path: string | null, encoding?: string) => (path && await look(path) ? await readDoc(path, encoding).catch(() => null) : null)
   const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => ({ id: draft.id, draft, file: await read(draft.path, draft.of?.encoding) })))
   if (drafts.length) createWindow({ docs: drafts, folder: drafts[0].draft!.path ? null : await startFolder() })
   const before = state.reopen
@@ -462,9 +463,9 @@ async function launch(argv: string[]): Promise<void> {
       if (docs.length) createWindow({ docs, shown: (docs.find((d) => d.file!.path === shown) ?? docs[0]).id })
     }
   }
-  for (const p of pathArgs(argv)) await openPath(p)
+  for (const p of await pathArgs(argv)) await openPath(p)
   if (allWins().length) return
-  if (settings.onLaunch === 'lastFile' && state.lastFile && existsSync(state.lastFile)) await openPath(state.lastFile)
+  if (settings.onLaunch === 'lastFile' && state.lastFile && await look(state.lastFile)) await openPath(state.lastFile)
   else createWindow({ folder: await startFolder() })
   if (!allWins().length) createWindow()
 }
@@ -472,13 +473,16 @@ async function launch(argv: string[]): Promise<void> {
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.setAppUserModelId('app.cinnabar.editor')
-  app.on('second-instance', (_e, argv, cwd) => {
-    const paths = pathArgs(argv.map(cleanArg).map((a, i) => (i && !a.startsWith('-') && !isAbsolute(a) ? resolve(cwd, a) : a)))
+  app.on('second-instance', async (_e, argv, cwd) => {
+    const paths = await pathArgs(argv, cwd)
     if (!paths.length) void startFolder().then((folder) => createWindow({ folder }))
     for (const p of paths) void openPath(p)
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('quit', flushState)
+  // Waiting for a computer that does not answer would keep the app here without a window, and itself from being started
+  // again. So it ends the hard way then, after a moment for what the browser has still to write.
+  app.on('will-quit', (e) => { if (isWaiting()) { e.preventDefault(); setTimeout(() => app.exit(), 400) } })
+  app.on('quit', () => { flushState(); if (isWaiting()) process.kill(process.pid, 'SIGKILL') })
   void app.whenReady().then(async () => {
     loadStore()
     handleScheme(reachable)

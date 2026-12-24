@@ -19,7 +19,7 @@ import { isNewer, type Package, parseRelease, shownVersion, type Release } from 
 import type { UpdateState } from '../shared/types'
 import { already, DamagedFile, download, type Fetch, NoSource, type Progress, type Source, type Wanted } from './download'
 import { saveState, settings, userDir } from './store'
-import { allWins, focused, tell, type Win } from './windows'
+import { allWins, focused, mayAllClose, tell, type Win } from './windows'
 
 declare const __RUNTIME__: string
 
@@ -45,7 +45,7 @@ let release: Release | null = null
 /** Whether the program alone is enough. */
 let soft = false
 /** What happens when the app has ended: a checked installer is started, or files laid ready are put in place. */
-let ready: { installer: string } | { files: string[] } | null = null
+let ready: { installer: string } | { files: string[]; at: string; from: string } | null = null
 /** The windows that were there when the user chose to install now; the app comes back with their files. */
 let restart: Win[] | null = null
 let stop: AbortController | null = null
@@ -80,18 +80,24 @@ async function softFits(r: Release): Promise<boolean> {
   try { await writeFile(probe, ''); await rm(probe); return true } catch { return false }
 }
 
-const beside = () => join(into!, 'new')
-/** Lays the new program beside the old one. The files have numbers for names: to Electron, a path with `.asar` in it is an archive. */
-async function layReady(file: string): Promise<string[]> {
+/**
+ * Lays the new program beside the old one. The files have numbers for names: to Electron, a path with `.asar` in it is
+ * an archive. The folder is a new one each time, because the one of an app that has just ended may still be in use.
+ */
+async function layReady(file: string): Promise<{ files: string[]; at: string; from: string }> {
   const all = await promisify(brotliDecompress)(await readFile(file))
   let at = 4 + all.readUInt32LE(0)
   const list = JSON.parse(all.toString('utf8', 4, at)) as { path: string; size: number }[]
   if (list.some((f) => !/^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/.test(f.path)) || list.at(-1)?.path !== 'app.asar') throw new DamagedFile()
-  await rm(beside(), { recursive: true, force: true })
-  await mkdir(beside())
-  for (const [i, { size }] of list.entries()) { await writeFile(join(beside(), String(i)), all.subarray(at, at + size), { flush: true }); at += size }
+  for (const f of await readdir(into!)) {
+    const old = /^new(?:-|$)/.test(f) && await stat(join(into!, f)).catch(() => null)
+    if (old && Date.now() - old.mtimeMs > 10 * 60_000) await rm(join(into!, f), { recursive: true, force: true }).catch(() => {})
+  }
+  const beside = join(into!, `new-${process.pid}-${Date.now().toString(36)}`)
+  await mkdir(beside)
+  for (const [i, { size }] of list.entries()) { await writeFile(join(beside, String(i)), all.subarray(at, at + size), { flush: true }); at += size }
   if (at !== all.length) throw new DamagedFile()
-  return list.map((f) => f.path)
+  return { files: list.map((f) => f.path), at: beside, from: file }
 }
 function sourcesOf(r: Release): Source[] {
   const { file } = packageOf(r)
@@ -172,7 +178,7 @@ export async function downloadUpdate(): Promise<void> {
     const mine = folderOf(r)
     for (const f of await readdir(folder()).catch(() => [])) if (join(folder(), f) !== mine && !f.endsWith('-failed')) await rm(join(folder(), f), { recursive: true, force: true })
     const file = await download(wanted(r), mine, sourcesOf(r), freshFetch, signal, progress)
-    ready = soft ? { files: await layReady(file) } : { installer: file }
+    ready = soft ? await layReady(file) : { installer: file }
     set({ phase: 'ready', done: packageOf(r).size })
     show()
   } catch (e) {
@@ -188,25 +194,33 @@ export const pauseUpdate = (): void => { anew = false; stop?.abort() }
 export const changeUpdateSource = (): void => { if (stop) { anew = true; stop.abort() } }
 
 /** Ends the app, which asks about unsaved text first, and brings it back in the new version. */
-export function installUpdate(): void {
-  if (!ready) return
+export async function installUpdate(): Promise<void> {
+  if (!ready || restart) return
   const front = focused()
   restart = allWins().sort((a, b) => Number(a === front) - Number(b === front))
-  app.quit()
+  try { if (!laid()) ready = await layReady((ready as { from: string }).from) } catch (e) {
+    restart = ready = null
+    set({ phase: 'failed', failed: 'download', done: 0, message: reason(e as Error) })
+    return
+  }
+  if (await mayAllClose()) app.quit()
+  else restart = null
 }
+/** Somebody may have cleared away what was laid ready. */
+const laid = (): boolean => !ready || !('files' in ready) || existsSync(join(ready.at, String(ready.files.length - 1)))
 /** Somebody wants to go on writing after all. The update waits until the app ends the next time. */
 export const closeCancelled = (): void => { restart = null }
 
 function finish(): void {
   if (!ready || !release) return
-  // Somebody has cleared away what was laid ready. It is downloaded still, and the next start finds it.
-  if ('files' in ready && !existsSync(join(beside(), String(ready.files.length - 1)))) return
   if (restart) saveState({ reopen: restart.map((w) => ({ files: [...w.docs.values()].flatMap((d) => d.path ?? []), shown: w.docs.get(w.shown)?.path ?? null })).filter((w) => w.files.length) })
+  // It is downloaded still, and the next start finds it. Whoever wanted a restart gets one.
+  if (!laid()) { if (restart) app.relaunch({ args: [...(app.isPackaged ? [] : [app.getAppPath()]), '--updated'] }); return }
   const how = { detached: true, stdio: 'ignore', windowsHide: true } as const
   if ('installer' in ready) { spawn(ready.installer, ['--updated', ...(restart ? ['--force-run'] : [])], how).unref(); return }
-  const job = join(beside(), 'job.json')
+  const job = join(ready.at, 'job.json')
   writeFileSync(job, JSON.stringify({
-    pid: process.pid, into, from: beside(), files: ready.files, version: release.version, failed: failures(release), register: !test,
+    pid: process.pid, into, from: ready.at, files: ready.files, version: release.version, failed: failures(release), register: !test,
     start: restart && [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), '--updated']
   }))
   const script = app.isPackaged ? join(process.resourcesPath, 'swap.cjs') : join(app.getAppPath(), 'resources/swap.cjs')

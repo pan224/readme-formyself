@@ -86,14 +86,17 @@ describe('putting a new version in place', () => {
     await expect.poll(() => existsSync(mark) && readFileSync(mark, 'utf8'), { timeout: 5000 }).toBe('undefined')
   })
   it('leaves a program that works, and a note, if a file cannot be replaced', () => {
-    const x = make({ patience: 400 })
-    // A folder of that name is in the way, like a file that is held.
-    rmSync(join(x.into, 'app.asar'))
-    mkdirSync(join(x.into, 'app.asar/held'), { recursive: true })
-    expect(spawnSync(process.execPath, [script, x.job]).status).toBe(0)
-    expect(existsSync(join(x.into, 'app.asar/held'))).toBe(true)
-    expect(readFileSync(x.failed, 'utf8')).toBe('x')
-    expect(x.read('themes/gone.css')).toBe('old')
+    // Without a restart, the app was perhaps only started again at once. That says nothing about the next time.
+    for (const start of [[process.execPath, '-e', ''], null]) {
+      const x = make({ patience: 400, start })
+      // A folder of that name is in the way, like a file that is held.
+      rmSync(join(x.into, 'app.asar'))
+      mkdirSync(join(x.into, 'app.asar/held'), { recursive: true })
+      expect(spawnSync(process.execPath, [script, x.job]).status).toBe(0)
+      expect(existsSync(join(x.into, 'app.asar/held'))).toBe(true)
+      expect(existsSync(x.failed) && readFileSync(x.failed, 'utf8')).toBe(start && 'x' || false)
+      expect(x.read('themes/gone.css')).toBe('old')
+    }
   })
   it('knows the entry in the list of apps', () => {
     const id = /^appId: (.+)$/m.exec(readFileSync(join(import.meta.dirname, '../../electron-builder.yml'), 'utf8'))![1].trim()

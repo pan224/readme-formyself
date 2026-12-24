@@ -6,7 +6,8 @@ const CODES: Record<string, string> = {
 
 export function eventKey(e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>): string {
   // Prefer the layout's letter, but fall back to the physical key when an IME reports "Process".
-  const key = /^[a-z]$/i.test(e.key) ? e.key : CODES[e.code] ?? e.code.replace(/^(?:Key|Digit|Numpad)(?=.$)/, '')
+  // Without Num Lock the number pad has arrows, Home and End.
+  const key = /^[a-z]$/i.test(e.key) || (e.code.startsWith('Numpad') && e.key.length > 1 && e.key !== 'Process') ? e.key : CODES[e.code] ?? e.code.replace(/^(?:Key|Digit|Numpad)(?=.$)/, '')
   return normalize([(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', key].filter(Boolean).join('+'))
 }
 

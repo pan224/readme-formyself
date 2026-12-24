@@ -146,7 +146,16 @@ cinnabar.onSettings((s, theme) => {
   const changed = JSON.stringify(s) !== JSON.stringify(settings)
   settings = s
   chooser?.update()
-  if (changed && !body.contains(document.activeElement)) show(current)
+  if (!changed) return
+  const field = document.activeElement
+  if (!body.contains(field)) { show(current); return }
+  // Not while something is typed or dragged.
+  if (field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type !== 'checkbox')) return
+  const all = () => [...body.querySelectorAll<HTMLElement>('input, select, textarea, button')]
+  const [at, top] = [all().indexOf(field as HTMLElement), body.scrollTop]
+  show(current)
+  body.scrollTop = top
+  all()[at]?.focus({ preventScroll: true })
 })
 // A field reports its value when it loses the focus, which a closing window does not wait for.
 window.addEventListener('beforeunload', () => (document.activeElement as HTMLElement | null)?.blur())

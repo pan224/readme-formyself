@@ -33,7 +33,10 @@ function replaceFile(path: string, text: string): void {
   try {
     writeFileSync(path + '.new', text, { flush: true })
     renameSync(path + '.new', path)
-  } catch { writeFileSync(path, text) }
+  } catch {
+    // Read-only, or the disk is full. What was chosen holds until the app ends.
+    try { writeFileSync(path, text) } catch (e) { console.error(e) }
+  }
 }
 
 export let settings: Settings = { ...defaultSettings }
