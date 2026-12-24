@@ -246,8 +246,10 @@ export const insertSource = (type: NodeType, attrs: Record<string, unknown> | nu
   const { $from, $to, empty } = state.selection
   if (isSourceBlock($from.parent)) return $from.parent.type === type ? toParagraph(state, dispatch, view) : false
   if (empty || ancestor($from, (x) => x.type === n.table)) return insertBlock(type.create(attrs))(state, dispatch, view)
-  const range = $from.blockRange($to)
+  let range = $from.blockRange($to)
   if (!range) return false
+  // Items are nothing without their list.
+  if (range.parent.type.isInGroup('list')) range = state.doc.resolve(range.$from.before(range.depth)).blockRange(state.doc.resolve(range.$from.after(range.depth))) ?? range
   const lines: string[] = []
   for (let i = range.startIndex; i < range.endIndex; i++) {
     const child = range.parent.child(i)

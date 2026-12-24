@@ -6,7 +6,7 @@ import { highlightToHtml, langOf } from './highlight'
 import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { hasInline, n } from './schema'
-import { TAG_REST } from './tags'
+import { mapSources } from '../../shared/sources'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 
@@ -99,7 +99,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
       case 'comment': return ''
       case 'break': return ''
       case 'html':
-        if (!STYLE_TAGS.has(x.value!)) return sanitizeHtml(text.slice(x.from, x.to))
+        if (!STYLE_TAGS.has(x.value!)) return sanitizeHtml(withSources(text.slice(x.from, x.to), o))
         return `<${x.value}${attrText(styleAttrs(x.value!, x.attrs))}>${inner(x)}</${x.value}>`
       case 'htmltag': {
         if (x.closing) return ''
@@ -257,6 +257,4 @@ function balanced(html: string): boolean {
 }
 
 /** The author's HTML with loadable media addresses. This comes before cleaning, which would take `C:` for a protocol. */
-const withSources = (html: string, o: HtmlOptions): string =>
-  html.replace(MEDIA, (_m, a, s, t, u) => `${a}"${escapeHtml(o.src(decodeEntities(s ?? t ?? u)))}"`)
-const MEDIA = new RegExp(`(<(?:img|video|audio|source)\\b${TAG_REST}?\\ssrc\\s*=\\s*)(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gi')
+const withSources = (html: string, o: HtmlOptions): string => mapSources(html, (address) => escapeHtml(o.src(decodeEntities(address))))

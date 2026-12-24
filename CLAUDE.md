@@ -38,7 +38,9 @@ Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there
 - `editor/live.ts` turns it into decorations that style the text and hide the markers, except in the span the caret touches. It is frozen during IME composition and mouse drags; redrawing then breaks both.
 - `editor/html.ts` turns it into HTML for export, clipboard and previews.
 
-Links by reference and notes depend on the rest of the document: `collectRefs` in `live.ts` gathers `refs` and `notes`, and `[^x]` without a note of that name is text. New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only), `schema.ts`, `serialize.ts` and `html.ts`.
+Links by reference and notes depend on the rest of the document: `collectRefs` in `live.ts` gathers `refs` and `notes`, and `[^x]` without a note of that name is text. New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only; below `DEEPEST` levels a bullet is text, because the library would drop the rest of the document), `schema.ts`, `serialize.ts` and `html.ts`.
+
+Signs are hidden with `display: none`, and the browser takes such elements along when the letter beside them goes. So deleting letters and words is a command (`erase` in `input.ts`), and a selection is taken away before an input method begins (`compositionstart` in `live.ts`).
 
 Code, math, HTML and front matter blocks are ProseMirror nodes shown through an embedded CodeMirror (`editor/nodeviews.ts`). Source mode is a separate CodeMirror over the whole text; `Editor.source` is non-null while it is active, and most commands must handle that case.
 
@@ -138,7 +140,7 @@ Folded up (`form` is `strip`) it is one column of the same buttons, by CSS alone
 - Commands are string ids. `src/shared/keys.ts` maps ids to shortcuts, `src/main/menu.ts` lists them, and they are implemented in `App.handlers` (renderer) or `mainCommands` (main). The renderer handles every key press; native menu accelerators are display only.
 - Settings live in the main process. The renderer sends patches and receives the full object back in every window. When a default changes, raise `SETTINGS_VERSION` and extend `migrateSettings`: the file holds every setting, so old defaults would stay.
 - `colorMode` decides between `theme` (day) and `darkTheme` (night); `activeTheme` in `store.ts` is the only place that combines them.
-- Local files, images and themes reach the renderer only through the `cinnabar://` protocol (`src/main/protocol.ts`), which has an extension allow-list. User HTML always passes through DOMPurify in `editor/render.ts`.
+- Local files, images and themes reach the renderer only through the `cinnabar://` protocol (`src/main/protocol.ts`), which has an extension allow-list. Pages in frames of a document get nothing from it, and a window that one asks for is a question to the user (`lockDown` in `windows.ts`), since nothing tells whether there was a click. User HTML always passes through DOMPurify in `editor/render.ts`. Addresses in it (`src`, `poster`, `srcset`) are changed with `shared/sources.ts`.
 - Files on other computers (`\\server\...`, `file://server/...`) are only touched when `reachable` in `src/main/windows.ts` allows it: opening one sends the Windows login to that server, so a document must not be able to cause it. Links open programs only through the `SAFE_TO_OPEN` allow-list.
 - With `windowStyle: 'unified'` the title bar and menu are HTML (`ui/menubar.ts`), drawn from the same `src/main/menu.ts` template as the native menu.
 - Export renders in a hidden window. Capturing pictures needs `offscreen: true`: an ordinary hidden window hangs on the second capture.

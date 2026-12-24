@@ -28,6 +28,9 @@ export function htmlToMarkdown(html: string): string {
   if (!turndown) {
     turndown = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced', emDelimiter: '*', hr: '---', br: '' })
     turndown.use(gfm)
+    // What a page says about tags and entities must not become some.
+    const escape = turndown.escape.bind(turndown)
+    turndown.escape = (s) => escape(s).replace(/<(?=[a-z/!?])/gi, '\\<').replace(/&(?=#?\w+;)/g, '&amp;')
     turndown.remove(['style', 'script', 'title', 'meta', 'noscript'])
     for (const tag of ['sup', 'sub', 'kbd'] as const) turndown.addRule(tag, { filter: [tag], replacement: (c) => (c ? `<${tag}>${c}</${tag}>` : '') })
     // Google Docs wraps all it copies in a <b> that is not bold.
@@ -56,6 +59,12 @@ export function htmlToMarkdown(html: string): string {
     })
   }
   const { body } = new DOMParser().parseFromString(html, 'text/html')
+  // A Markdown table knows no merged cells.
+  for (const cell of body.querySelectorAll<HTMLTableCellElement>('td[colspan], th[colspan]')) {
+    const more = Math.min(cell.colSpan, 100) - 1
+    cell.removeAttribute('colspan')
+    cell.after(...Array.from({ length: more }, () => document.createElement(cell.localName)))
+  }
   // Excel marks no header; a Markdown table needs one, and the first row is what people mean by it.
   for (const table of body.querySelectorAll('table')) if (!table.tHead && table.rows.length > 1) table.createTHead().append(table.rows[0])
   return turndown.turndown(body).replace(/\u00a0/g, ' ')
@@ -126,14 +135,26 @@ function linkSelection(view: EditorView, text: string, opts: InlineOptions): boo
 export function pasteMarkdown(view: EditorView, markdown: string): void {
   const text = markdown.replace(/\r\n?/g, '\n')
   const { state } = view
-  const { $from } = state.selection
-  const inCell = $from.parent.type === n.cell_text
+  const { selection } = state
+  const { $from } = selection
+  const inCell = inTableCell(view)
   if (inCell) {
     const { doc } = parseMarkdown(text.trim())
-    if (doc.childCount === 1 && doc.child(0).type === n.table && pasteCells(view, new Slice(Fragment.from(doc.child(0)), 0, 0))) return
+    let copied = doc.child(0)
+    // A single row from a web page or Excel comes below an empty header.
+    if (copied.type === n.table && copied.childCount > 1 && !copied.child(0).textContent.trim()) copied = copied.copy(Fragment.from(copied.children.slice(1)))
+    if (doc.childCount === 1 && copied.type === n.table && pasteCells(view, new Slice(Fragment.from(copied), 0, 0))) return
   }
   if (inCell || $from.parent.type === n.heading) {
-    view.dispatch(state.tr.insertText(text.trim().replace(/\n+/g, inCell ? '<br/>' : ' ')).scrollIntoView())
+    const line = text.trim().replace(/\n+/g, inCell ? '<br/>' : ' ')
+    const { tr } = state
+    if (selection instanceof CellSelection) {
+      // Into the first of the selected cells; the others are emptied.
+      const cells = selection.ranges.map((r) => [r.$from.pos + 1, r.$to.pos - 1]).sort((a, b) => a[0] - b[0])
+      for (const [from, to] of cells.toReversed()) if (from < to) tr.delete(from, to)
+      tr.setSelection(TextSelection.create(tr.doc, cells[0][0]))
+    }
+    view.dispatch(tr.insertText(line).scrollIntoView())
     return
   }
   const { doc } = parseMarkdown(text.replace(/^\n+|\n+$/g, ''))
@@ -205,5 +226,5 @@ export function clipboard(ctx: ClipboardContext): Plugin {
   })
 }
 
-const inTableCell = (view: EditorView) => view.state.selection.$from.parent.type === n.cell_text
+const inTableCell = ({ state: { selection } }: EditorView) => selection instanceof CellSelection || selection.$from.parent.type === n.cell_text
 const inSource = (view: EditorView, e: Event) => !!(e.target as HTMLElement).closest?.('.cm-editor') && view.dom.contains(e.target as Node)

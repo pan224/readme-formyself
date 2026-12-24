@@ -4,7 +4,8 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { ALERTS, n, schema, textNodes } from './schema'
 import { normalizeLabel, type LinkRef } from './inline'
 import { emptyOrigin, type Origin } from './origin'
-import { alignTag, readsAsHtml, TAG_REST } from './tags'
+import { alignTag, readsAsHtml } from './tags'
+import { TAG_REST } from '../../shared/sources'
 
 const lineText = (s: StateBlock, line: number) => s.src.slice(s.bMarks[line] + s.tShift[line], s.eMarks[line])
 const isIndented = (s: StateBlock, line: number) => s.sCount[line] - s.blkIndent >= 4
@@ -63,6 +64,8 @@ function footnoteDef(s: StateBlock, start: number, end: number, silent: boolean)
   return true
 }
 
+type Rule = (s: StateBlock, start: number, end: number, silent: boolean) => boolean
+const DEEPEST = 90
 const md = new MarkdownIt({ html: true })
 md.core.ruler.enableOnly(['normalize', 'block'])
 // Addresses stay as they are written; `html.ts` and `paths.ts` look after what is dangerous or has to be encoded.
@@ -71,6 +74,10 @@ md.validateLink = () => true
 md.block.ruler.before('fence', 'math_block', mathBlock, { alt: ['paragraph', 'blockquote', 'list'] })
 // Before link definitions, which would take `[^1]: text` for one of theirs.
 md.block.ruler.before('reference', 'footnote_def', footnoteDef, { alt: ['paragraph'] })
+// Beyond a depth the library gives up and drops the rest of the document. There a bullet is text instead: `- - - - … cut here`.
+for (const { name, fn, alt } of (md.block.ruler as unknown as { __rules__: { name: string; fn: Rule; alt: string[] }[] }).__rules__) {
+  if (name === 'list' || name === 'blockquote') md.block.ruler.at(name, (s, start, end, silent) => s.level < DEEPEST && fn(s, start, end, silent), { alt })
+}
 md.core.ruler.push('definitions', (s) => {
   // The library knows only in which lines a definition stands. What a quote or list puts before them is no part of it.
   let lines: string[] | undefined
@@ -265,6 +272,25 @@ class Builder {
   }
 }
 
+/** Lines of a text in which formatting has no place, as they are code, HTML, a rule or a definition, and those that are rows of a table. */
+export function lineKinds(text: string): Map<number, 'none' | 'row'> {
+  const out = new Map<number, 'none' | 'row'>()
+  const mark = (from: number, to: number, kind: 'none' | 'row') => { for (let i = from; i < to; i++) out.set(i, kind) }
+  const fm = FRONT_MATTER.exec(text)
+  const base = fm ? fm[0].split('\n').length - 1 : 0
+  if (fm) mark(0, base + 1, 'none')
+  for (const t of md.parse(text.slice(fm?.[0].length ?? 0), {})) {
+    if (!t.map) continue
+    const [a, b] = [t.map[0] + base, t.map[1] + base]
+    if (t.type === 'table_open') { mark(a, b, 'row'); out.set(a + 1, 'none') }
+    else if (/^(?:fence|code_block|math_block|html_block|hr|reference_definition)$/.test(t.type)) mark(a, b, 'none')
+    else if (t.type === 'heading_open' && t.markup !== '#'.repeat(t.markup.length)) out.set(b - 1, 'none')
+  }
+  return out
+}
+
+const FRONT_MATTER = /^---[ \t]*\n(?:([\s\S]*?)\n)??(?:---|\.\.\.)[ \t]*(?=\n|$)/
+
 export function parseMarkdown(input: string): { doc: PMNode; origin: Origin } {
   const text = input.replace(/\r\n?/g, '\n')
   const blocks: PMNode[] = []
@@ -289,7 +315,7 @@ export function parseMarkdown(input: string): { doc: PMNode; origin: Origin } {
     consumed = end
   }
 
-  const fm = /^---[ \t]*\n(?:([\s\S]*?)\n)??(?:---|\.\.\.)[ \t]*(?=\n|$)/.exec(text)
+  const fm = FRONT_MATTER.exec(text)
   let base = 0
   if (fm) {
     add(n.front_matter.create(null, textNodes(fm[1] ?? '')), 0, fm[0].length)

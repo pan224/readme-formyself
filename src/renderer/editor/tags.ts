@@ -1,6 +1,7 @@
 /** Reading and changing single HTML tags in the text, leaving what is not meant exactly as the author wrote it. */
 import { parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { decodeEntities } from './entities'
+import { TAG_REST } from '../../shared/sources'
 
 export type Align = 'left' | 'center' | 'right'
 const ALIGNS = new Set(['left', 'center', 'right'])
@@ -15,7 +16,6 @@ export function rawAttrs(tag: string): Record<string, string> {
 }
 
 /** One tag as a pattern, with whatever its attributes say: there may be a `>` in quotes. */
-export const TAG_REST = `(?:"[^"]*"|'[^']*'|[^'">])*`
 const LONE_TAG = new RegExp(`^[ \\t]*(?:<[a-z][\\w-]*(?:\\s${TAG_REST})?/?>|</[a-z][\\w-]*\\s*>)[ \\t]*(?=\\n|$)`, 'i')
 /** The first line of a text if it is a tag and nothing else. In Markdown it begins an HTML block then, which goes on to the next blank line. */
 export const loneTag = (text: string): string | null => LONE_TAG.exec(text)?.[0] ?? null

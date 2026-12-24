@@ -196,6 +196,57 @@ await suite('exchange', {
     copyFileSync(join(t.work, 'wide.pdf'), join(output, 'wide.pdf'))
     assert.ok(pdf.length > 10_000)
   },
+  'on paper and in pictures nothing is folded up or cut off': async (t) => {
+    const wide = Array.from({ length: 60 }, (_, i) => `x_{${i}}`).join('+') + '+\\color{red}{\\blacksquare}'
+    await t.load(`<details>\n<summary>答案</summary>\n<div style="background:#00f;height:40px">42</div>\n</details>\n\n段落 $$${wide}$$ 后文\n\n$$\n${wide}\n$$\n`)
+    // Right before printing, the page is asked what can be seen of it.
+    await t.app.evaluate(({ app }) => {
+      globalThis.__pages = []
+      app.on('browser-window-created', globalThis.__look = (_e, w) => {
+        const print = w.webContents.printToPDF.bind(w.webContents)
+        w.webContents.printToPDF = async (o) => {
+          globalThis.__pages.push(await w.webContents.executeJavaScript(`(() => {
+            document.body.style.width = '${Math.floor((o.pageSize === 'A4' ? 210 : 210) / 25.4 * 96 * 0.8)}px'
+            const right = (x) => Math.round(x.getBoundingClientRect().right)
+            const out = { answer: document.querySelector('details div').checkVisibility({ contentVisibilityAuto: true }), beyond: [...document.querySelectorAll('.katex-display > .katex')].map((x) => right(x) - right(x.closest('p, .md-math-block'))) }
+            document.body.style.width = ''
+            return out
+          })()`))
+          return print(o)
+        }
+      })
+    })
+    await exportTo(t, 'pdf', 'whole.pdf')
+    const [seen] = await t.app.evaluate(({ app }) => { app.off('browser-window-created', globalThis.__look); return globalThis.__pages })
+    assert.ok(seen.answer && seen.beyond.length === 2 && seen.beyond.every((x) => x <= 40), JSON.stringify(seen))
+    await exportTo(t, 'image', 'whole.png')
+    const colours = await t.page.evaluate(async (p) => {
+      const i = new Image()
+      i.src = p
+      await i.decode()
+      const c = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight }).getContext('2d')
+      c.drawImage(i, 0, 0)
+      const { data } = c.getImageData(0, 0, i.naturalWidth, i.naturalHeight)
+      const reds = new Set()
+      let blue = 0
+      for (let k = 0; k < data.length; k += 4) {
+        if (data[k + 2] > 200 && data[k] < 60 && data[k + 1] < 60) blue++
+        if (data[k] > 200 && data[k + 1] < 90 && data[k + 2] < 90) reds.add(Math.floor(k / 4 / i.naturalWidth / 20))
+      }
+      return { blue, reds: reds.size }
+    }, 'data:image/png;base64,' + readFileSync(join(t.work, 'whole.png')).toString('base64'))
+    assert.ok(colours.blue > 5000 && colours.reds >= 2, JSON.stringify(colours))
+  },
+  'every address of a picture is found for an export': async (t) => {
+    await t.load('文字 <picture><source srcset="pic%201.png 2x"><img src="pic 1.png"></picture> 后\n\n<video poster="pic 1.png" src="v.mp4"></video>\n\n<p>\n<img srcset="pic%201.png 1x, pic%201.png 2x" src="none.png">\n</p>\n')
+    // In the page as well.
+    await wait(t, () => [...document.querySelectorAll('#write img')].filter((i) => i.naturalWidth > 0).length === 2)
+    const pdf = await t.page.evaluate(() => window.__app.exportHtml('pdf'))
+    assert.equal(pdf.match(/(?:src|srcset|poster)="[^"]*"/g).filter((x) => !/="cinnabar:/.test(x)).join(), '')
+    assert.match(pdf, /srcset="cinnabar:\S+ 1x, cinnabar:\S+ 2x"/)
+    const html = await t.page.evaluate(() => window.__app.exportHtml('html-plain'))
+    assert.match(html, /srcset="pic%201\.png 2x"/)
+  },
   ...(hasPandoc ? {
     'Word gets everything the editor shows': async (t) => {
       await t.load('---\ntitle: 第一章: 开始\nauthor: "@某人"\n---\n\n[TOC]\n\n# 甲\n\n第一行\n第二行 <u>下划线</u> ==高亮== $x^2$ 注[^1]\n\n<img src="pic 1.png" alt="小图" style="zoom:50%" />\n\n| a |\n|---|\n| 甲<br>乙 |\n\n- [x] 完成\n\n```js\nlet a = 1\n```\n\n![远](//127.0.0.1/C$/no.png)\n\n[^1]: 脚注内容\n')

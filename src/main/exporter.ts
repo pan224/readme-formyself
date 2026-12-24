@@ -6,9 +6,10 @@ import { pathToFileURL } from 'node:url'
 import type { ExportFormat, ExportRequest } from '../shared/types'
 import { tr } from '../shared/i18n'
 import { imageFolder } from '../shared/image-names'
+import { mapSources } from '../shared/sources'
 import { reason } from './files'
 import { localPath } from './images'
-import { convertFrom, convertTo, importName, requirePandoc } from './pandoc'
+import { convertFrom, convertTo, importName, plainAddress, requirePandoc } from './pandoc'
 import { PngWriter } from './png'
 import { exportPages, SCHEME } from './protocol'
 import { settings, userDir } from './store'
@@ -60,12 +61,16 @@ const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 /** Paper sizes in inches. */
 const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4: [8.27, 11.69], A5: [5.83, 8.27], Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17] }
 
-/** Shrinks formulas wider than the paper; on screen they scroll. */
-const fitFormulas = (win: BrowserWindow, width: number) => win.webContents.executeJavaScript(`(() => {
-  document.body.style.width = '${width}px'
-  for (const block of document.querySelectorAll('.md-math-block')) {
-    const line = block.querySelector('.katex-display > .katex')
+/** What can be scrolled or unfolded on screen has to be seen as a whole: formulas wider than the paper are shrunk, and `<details>` opened. */
+const forPaper = (win: BrowserWindow, width?: number) => win.webContents.executeJavaScript(`(() => {
+  for (const x of document.querySelectorAll('details')) x.open = true
+  document.body.style.width = '${width ? width + 'px' : ''}'
+  for (const formula of document.querySelectorAll('.katex-display')) {
+    // One within a paragraph has no block of its own.
+    const block = formula.closest('.md-math-block') ?? formula
+    const line = formula.querySelector(':scope > .katex')
     if (line) line.style.whiteSpace = 'nowrap'
+    block.style.overflow = 'hidden'
     if (block.scrollWidth > block.clientWidth) block.style.fontSize = Math.floor(98 * block.clientWidth / block.scrollWidth) + '%'
     block.style.overflow = 'visible'
   }
@@ -76,7 +81,7 @@ function toPdf(html: string, title: string): Promise<Buffer> {
   const inch = settings.pdfMargin / 25.4
   const bar = (body: string) => `<div style="font-size:8px;width:100%;padding:0 10mm;color:#888;display:flex;justify-content:space-between">${body}</div>`
   return withPage(html, 900, async (w) => {
-    await fitFormulas(w, Math.floor(96 * ((PAPER[settings.pdfPageSize] ?? PAPER.A4)[0] - 2 * inch)))
+    await forPaper(w, Math.floor(96 * ((PAPER[settings.pdfPageSize] ?? PAPER.A4)[0] - 2 * inch)))
     return within(120_000, w.webContents.printToPDF({
       pageSize: settings.pdfPageSize,
       printBackground: true,
@@ -94,10 +99,12 @@ function toPdf(html: string, title: string): Promise<Buffer> {
 const SLICE = 16_000
 
 function toPng(html: string): Promise<Buffer> {
-  return withPage(html, settings.imageExportWidth, async ({ webContents: { debugger: dbg } }) => {
+  return withPage(html, settings.imageExportWidth, async (win) => {
+    const { debugger: dbg } = win.webContents
     dbg.attach('1.3')
     await dbg.sendCommand('Emulation.setScrollbarsHidden', { hidden: true })
     await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: settings.imageExportWidth, height: 10, deviceScaleFactor: 1, mobile: false })
+    await forPaper(win)
     const { cssContentSize: size } = await within(15_000, dbg.sendCommand('Page.getLayoutMetrics'), tooSlow)
     // Twice the size for sharp text; very long pictures stay within what viewers open.
     const scale = Math.max(1, Math.min(2, Math.floor(60_000 / size.height)))
@@ -116,13 +123,13 @@ function toPng(html: string): Promise<Buffer> {
 
 /** Addresses of local pictures as seen from the folder the page is saved in. */
 function rebase(html: string, source: string | null, target: string): string {
-  return html.replace(/(<(?:img|video|audio|source)\b[^>]*? src=")([^"]*)"/g, (m, a, raw) => {
-    const src = raw.replace(/&#(\d+);/g, (_x: string, c: string) => String.fromCharCode(Number(c))).replace(/&amp;/g, '&')
+  return mapSources(html, (raw) => {
+    const src = plainAddress(raw)
     const path = localPath(src, source)
-    if (!path || (source && dirname(source) === dirname(target) && !isAbsolute(src) && !/^file:/i.test(src))) return m
+    if (!path || (source && dirname(source) === dirname(target) && !isAbsolute(src) && !/^file:/i.test(src))) return raw
     const way = relative(dirname(target), path)
     // Another drive has no relative way.
-    return `${a}${isAbsolute(way) ? pathToFileURL(path).href : way.split('\\').map(encodeURIComponent).join('/')}"`
+    return isAbsolute(way) ? pathToFileURL(path).href : way.split('\\').map(encodeURIComponent).join('/')
   })
 }
 
@@ -149,7 +156,7 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
 
 export function printDoc(html: string): Promise<void> {
   return withPage(html, 900, async (w) => {
-    await fitFormulas(w, 700)
+    await forPaper(w, 700)
     await new Promise<void>((done) => w.webContents.print({ silent: false, printBackground: true }, () => done()))
   })
 }

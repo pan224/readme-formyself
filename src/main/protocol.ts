@@ -1,4 +1,4 @@
-import { app, net, protocol } from 'electron'
+import { app, net, protocol, session } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { basename, extname, join, normalize, sep } from 'node:path'
@@ -38,6 +38,8 @@ function inside(root: string, rel: string): string | null {
 export const serverOf = (path: string | null) => /^[\\/]{2}([^\\/]+)/.exec(path ?? '')?.[1].toLowerCase() ?? null
 
 export function handleScheme(reachable: (path: string) => boolean): void {
+  // A web page in a frame of a document must not read what lies on this computer. Its requests do not say where they come from.
+  session.defaultSession.webRequest.onBeforeRequest({ urls: [`${SCHEME}://*/*`] }, ({ frame }, answer) => answer({ cancel: !!frame && frame !== frame.top }))
   const notFound = () => new Response('Not found', { status: 404 })
   protocol.handle(SCHEME, async (req) => {
     const url = new URL(req.url)

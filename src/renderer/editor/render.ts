@@ -5,6 +5,7 @@ import 'katex/contrib/mhchem'
 import { escapeHtml } from './entities'
 import { resolveSrc, type PathContext } from './paths'
 import { tr } from '../../shared/i18n'
+import { mapSrcset } from '../../shared/sources'
 
 const mathCache = new Map<string, string>()
 
@@ -91,7 +92,7 @@ purify.addHook('afterSanitizeAttributes', (el) => {
 
 // Pictures of this computer: `src` was set by us, or is a path the author wrote.
 purify.addHook('uponSanitizeAttribute', (el, data) => {
-  if (data.attrName === 'src' && /^(?:IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName) && /^(?:cinnabar:\/\/file\/|file:|[a-z]:[\\/])/i.test(data.attrValue)) data.forceKeepAttr = true
+  if (/^(?:src|srcset|poster)$/.test(data.attrName) && /^(?:IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName) && /^(?:cinnabar:\/\/file\/|file:|[a-z]:[\\/])/i.test(data.attrValue)) data.forceKeepAttr = true
 })
 
 /** `whole` keeps every id: in a finished document they are link targets, and no script of ours reads them. */
@@ -112,7 +113,10 @@ export function renderHtmlBlock(html: string, ctx: PathContext): DocumentFragmen
   const t = document.createElement('template')
   // Addresses first: cleaning would take the `C:` of a Windows path for a protocol.
   t.innerHTML = html
-  for (const el of t.content.querySelectorAll('img[src],video[src],audio[src],source[src]')) el.setAttribute('src', resolveSrc(el.getAttribute('src')!, ctx))
+  for (const el of t.content.querySelectorAll('img,video,audio,source')) for (const name of ['src', 'poster', 'srcset']) {
+    const value = el.getAttribute(name)
+    if (value !== null) el.setAttribute(name, name === 'srcset' ? mapSrcset(value, (s) => resolveSrc(s, ctx)) : resolveSrc(value, ctx))
+  }
   const clean = document.createElement('template')
   clean.innerHTML = sanitizeHtml(t.innerHTML)
   return clean.content

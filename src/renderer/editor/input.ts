@@ -128,6 +128,56 @@ const deleteForward: Command = (state, dispatch) => {
   return true
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const wordsOf = new Intl.Segmenter(undefined, { granularity: 'word' })
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u20e3\ufe00-\ufe0f]/u
+
+/** How many letters go at a press of Backspace at the end of `text`, or of Delete at its beginning. As in a browser, marks on a letter go one by one backwards. */
+export function strokeLength(text: string, back: boolean, word: boolean): number {
+  if (!word) {
+    const [near] = back ? [...graphemes.segment(text.slice(-64))].slice(-1) : graphemes.segment(text.slice(0, 64))
+    return !back || PICTURE.test(near.segment) ? near.segment.length : [...near.segment].at(-1)!.length
+  }
+  const all = [...wordsOf.segment(back ? text.slice(-500) : text.slice(0, 500))].map((x) => x.segment)
+  if (back) all.reverse()
+  if (all[0].startsWith('\n')) return 1
+  const space = (s: string | undefined) => !!s && /^[^\S\n]+$/.test(s)
+  let count = 0
+  let i = 0
+  const take = () => { count += all[i++].length }
+  // Backwards the blanks between go with the word before them, forwards with the one in front.
+  if (back) while (space(all[i])) take()
+  if (all[i] && !space(all[i]) && all[i] !== '\n') {
+    const sign = /^[\p{P}\p{S}]+$/u
+    const first = all[i]
+    take()
+    if (sign.test(first)) while (all[i] === first) take()
+  }
+  if (!back) while (space(all[i])) take()
+  return count
+}
+
+/**
+ * Deletes a letter or word within a text. The browser cannot be left to it: when nothing but this letter stands beside
+ * hidden signs, it takes them along, and with those of a link its address.
+ */
+const erase = (ctx: LiveContext, back: boolean, word: boolean): Command => (state, dispatch) => {
+  const { $from, empty } = state.selection
+  if (!empty || !(state.selection instanceof TextSelection) || !hasInline($from.parent)) return false
+  const text = $from.parent.textContent
+  const rest = back ? text.slice(0, $from.parentOffset) : text.slice($from.parentOffset)
+  if (!rest) return false
+  let length = strokeLength(rest, back, word)
+  if (word && back) {
+    // The word before the blanks may end in hidden signs. Beside them the caret shows them, so that the next press takes what can be seen.
+    const blanks = /[^\S\n]*$/.exec(rest)![0].length
+    const ends = (list: InlineNode[]): boolean => list.some((x) => x.to === rest.length - blanks || ends(x.children))
+    if (blanks && ends(treeAt(state, $from.parent, ctx))) length = blanks
+  }
+  dispatch?.((back ? state.tr.delete($from.pos - length, $from.pos) : state.tr.delete($from.pos, $from.pos + length)).scrollIntoView())
+  return true
+}
+
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '“': '”', '‘': '’', '「': '」', '『': '』', '【': '】', '《': '》', '（': '）' }
 const MD_PAIRS = new Set(['*', '_', '`', '$', '~', '=', '^'])
 /** These only wrap a selection; typing one never inserts a partner. */
@@ -273,10 +323,23 @@ const softBreak: Command = (state, dispatch) => {
   return true
 }
 
+/** What is selected goes first. If its blocks are gone altogether, the caret would be in what follows, which may be a rule without any text to split. So there is a new paragraph. */
+const enterOverBlocks: Command = (state, dispatch) => {
+  const { selection } = state
+  if (!(selection instanceof TextSelection) || selection.$from.sameParent(selection.$to)) return false
+  const tr = state.tr.deleteSelection()
+  const at = tr.mapping.map(selection.to)
+  const $at = tr.doc.resolve(at)
+  if ((tr.selection instanceof NodeSelection ? tr.selection.from : tr.selection.$from.before()) < at || !$at.parent.canReplaceWith($at.index(), $at.index(), n.paragraph)) return false
+  tr.insert(at, n.paragraph.create())
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView())
+  return true
+}
+
 export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
   const afterSplit = chainCommands(tableEnter, splitListItem(n.list_item, { checked: null }), liftListItemIfEmpty, createParagraphNear, liftEmptyBlock, splitBlock)
   const enter: Command = (state, dispatch, view) => {
-    if (enterBlock(state, dispatch, view)) return true
+    if (enterOverBlocks(state, dispatch) || enterBlock(state, dispatch, view)) return true
     if (splitInline(ctx)(state, dispatch, view)) return true
     return keepTask(afterSplit)(view ? view.state : state, dispatch, view)
   }
@@ -296,10 +359,11 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
     keymap({
       Enter: enter,
       'Shift-Enter': softBreak,
-      Backspace: chainCommands(undoInputRule, deletePair(ctx), headingBackspace, joinBackwardOutOfList),
-      'Mod-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList),
-      Delete: deleteForward,
-      'Mod-Delete': deleteForward,
+      Backspace: chainCommands(undoInputRule, deletePair(ctx), headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
+      'Shift-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
+      'Mod-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList, erase(ctx, true, true)),
+      Delete: chainCommands(erase(ctx, false, false), deleteForward),
+      'Mod-Delete': chainCommands(erase(ctx, false, true), deleteForward),
       Tab: tab,
       'Shift-Tab': shiftTab,
       ArrowLeft: intoSource('left'),

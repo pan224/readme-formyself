@@ -105,7 +105,7 @@ export function serializeTable(table: PMNode): string {
     const cells: string[] = []
     row.forEach((cell, _p, c) => {
       if (r === 0) aligns[c] = cell.attrs.align
-      cells.push(cell.textContent.replace(/\n/g, '<br/>').replace(/\\?\|/g, '\\|').trim())
+      cells.push(cell.textContent.replace(/\n/g, '<br/>').replace(/\|/g, '\\|').trim())
     })
     rows.push(cells)
   })
@@ -125,14 +125,16 @@ export function serializeTable(table: PMNode): string {
   return [line(rows[0]), `| ${rule.join(' | ')} |`, ...rows.slice(1).map(line)].join('\n')
 }
 
-const isBlank = (c: PMNode): boolean => c.type === n.paragraph && !c.content.size
+const isBlank = (c: PMNode): boolean => c.type === n.paragraph && !/[^ \t\n]/.test(c.textContent)
+/** A bullet and the text behind it that together are a rule. */
+const RULE = /^([-*])(?:[ \t]*\1){2,}[ \t]*(?:\n|$)/
 /** Stands for the "[ ]" that opens a task item. */
 const BOX = n.paragraph.create(null, schema.text('[ ]'))
 
 /** In a tight list a blank line would loosen the whole list, so it is used only where two blocks would otherwise merge. */
 function canFollowDirectly(prev: PMNode, next: PMNode): boolean {
   const { type } = prev
-  if (type === n.html_block || type === n.aligned || type === n.footnote_def || type === n.toc || (type === n.paragraph && !prev.content.size)) return false
+  if (type === n.html_block || type === n.aligned || type === n.footnote_def || type === n.toc || isBlank(prev)) return false
   // It would be read as part of the HTML that begins with the tag.
   if (type === n.paragraph && loneTag(prev.textContent)) return false
   // A list whose first item is blank, or which does not start at 1, cannot interrupt a paragraph.
@@ -140,7 +142,7 @@ function canFollowDirectly(prev: PMNode, next: PMNode): boolean {
   // "text |" above a rule reads as a table, and plain text above one as a heading.
   if (next.type === n.hr) return type !== n.paragraph && type !== n.heading
   // These end at their own last line; the others go on until something interrupts them.
-  if (type === n.fence || type === n.math_block || type === n.heading || type === n.hr) return next.type !== n.paragraph || next.content.size > 0
+  if (type === n.fence || type === n.math_block || type === n.heading || type === n.hr) return !isBlank(next)
   if (next.type.isInGroup('list')) return true
   if (next.type === n.blockquote) return type !== n.blockquote
   if (next.type === n.aligned) return type === n.paragraph
@@ -156,6 +158,12 @@ export class Serializer {
 
   marker(list: PMNode): string {
     return this.markers.get(list) ?? list.attrs.marker ?? (list.type === n.ordered_list ? this.opts.orderedDelimiter : this.opts.bulletMarker)
+  }
+
+  /** Notes which marker a list has in the text that is kept of it. */
+  read(node: PMNode, src: string): void {
+    const m = node.type.isInGroup('list') && /^\s*(?:([-*+])|\d{1,9}([.)]))/.exec(src)
+    if (m) this.markers.set(node, m[1] ?? m[2])
   }
 
   blocks(parent: PMNode, tight = false): string {
@@ -252,7 +260,9 @@ export class Serializer {
       let task = item.attrs.checked === null ? '' : item.attrs.checked ? '[x] ' : '[ ] '
       // A code block or table cannot share the checkbox's line, so it starts on the next one.
       if (task && lead && lead.type !== n.paragraph && lead.type !== n.heading) task = task.trimEnd() + this.separator(BOX, lead, node.attrs.tight).replace(/\n$/, '\n' + ' '.repeat(bullet.length))
-      items.push(bullet + task + indent(this.blocks(item, node.attrs.tight), ' '.repeat(bullet.length)))
+      let body = this.blocks(item, node.attrs.tight)
+      if (lead?.type === n.paragraph && RULE.test(bullet + task + body)) body = '\\' + body
+      items.push(bullet + task + indent(body, ' '.repeat(bullet.length)))
     })
     return items.join(node.attrs.tight ? '\n' : '\n\n')
   }
@@ -274,6 +284,7 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
   let text = ''
   let prev: PMNode | null = null
   let prevKept = true
+  let bare = false
   /** The last block that is not blank, with the text it was written as. */
   let solid: { node: PMNode; src: string } | null = null
   /** Index in `origin.blocks` that an edited-in-place block at this position would correspond to. */
@@ -311,6 +322,8 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     const settled = at !== undefined && doc.childCount - i - 1 <= same && doc.childCount - i === origin.blocks.length - at
     const below = (test: (x: PMNode) => boolean) => { for (let j = settled ? end : i + 1; j < end; j++) if (test(doc.child(j))) return true; return false }
     const kept = at === undefined ? null : origin.blocks[at].src
+    if (kept !== null) ser.read(child, kept)
+    if (after && known.has(after)) ser.read(after, origin.blocks[known.get(after)!].src)
     const moved = at !== undefined && (!prevKept || origin.blocks[at - 1]?.node !== prev)
     // Right below the definition of a link, a line is text that anywhere else would begin a list or be code.
     const bound = moved && at! > 0 && child.type === n.paragraph && origin.blocks[at! - 1].node.type === n.link_def &&
@@ -321,6 +334,9 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     const src = prevKept ? kept! : ser.block(child, solid?.node, i === 0, after && known.has(after) ? after : null, below)
     const continues = INDENTED.test(src) || child.type === n.heading && !/^ {0,3}#/.test(src)
     if (joins && (ser.separator(prev!, child, true) !== '\n' || continues && prev!.type !== n.fence)) sep = '\n\n'
+    // At a new place, a tag alone on its line takes in what follows up to the next blank line.
+    if (bare && !/\n[ \t]*\n/.test(sep)) sep = '\n\n'
+    bare = (moved || at === undefined) && child.type === n.paragraph && !!loneTag(child.textContent)
     if (!isBlank(child)) solid = { node: child, src }
     text += sep + src
     next.blocks.push({ node: child, src, sep })

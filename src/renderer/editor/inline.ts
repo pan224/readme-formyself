@@ -68,12 +68,13 @@ const HTML_TAG = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:\s+[A-Za-z_:][\w:.-]*(?:\s*=
 const AUTOLINK = /^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/
 const EMAIL_LINK = /^<([\w.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
 const BARE_URL = /^(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>[\]\u2018-\u201d\u2026\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+/i
-const BARE_EMAIL = /^[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
+// Ends in letters: `electron@38.1.0` is a package.
+const BARE_EMAIL = /^[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])/
 const ENTITY = /^&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/i
 const EMOJI = /^:([a-z0-9_+-]+):/i
 const FOOTNOTE = /^\[\^([^\]\s]+)\]/
 /** Tags that only change how their text looks. They are shown at work instead of as source. */
-export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp'])
+export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp', 'strike', 'tt', 'dfn', 'time', 'acronym', 'nobr'])
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'wbr', 'source', 'track', 'embed'])
 
 export const normalizeLabel = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase()
@@ -257,9 +258,10 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
         let j = i + 1
         for (; j < len; j++) {
           if (text[j] === '\\') { j++; continue }
-          if (text[j] === '$' && !/\s/.test(text[j - 1])) break
+          if (text[j] === '$') break
         }
-        if (j < len && !/[0-9]/.test(text[j + 1] ?? '')) {
+        // A dollar sign behind a blank opens another formula. This one was a price.
+        if (j < len && !/\s/.test(text[j - 1]) && !/[0-9]/.test(text[j + 1] ?? '')) {
           parts.push(node('math', i, j + 1, i + 1, j))
           i = j + 1
           continue

@@ -190,6 +190,34 @@ describe('serializing edited blocks', () => {
     const li = (s: string) => n.bullet_list.create(null, n.list_item.create(null, p(s)))
     expect(parseMarkdown(ser(li('a'), li('b'))).doc.childCount).toBe(2)
   })
+  it('keeps two lists apart when only one of them is written anew', () => {
+    const { doc, origin } = parseMarkdown('- a\n- b\n\n* c\n* d\n')
+    const edited = n.bullet_list.create(doc.child(0).attrs, [n.list_item.create(null, p('new')), doc.child(0).child(1)])
+    for (const blocks of [[edited, doc.child(1)], [doc.child(0), n.bullet_list.create(doc.child(1).attrs, [n.list_item.create(null, p('new'))])]]) {
+      expect(parseMarkdown(serializeMarkdown(schema.node('doc', null, blocks), origin).text).doc.childCount).toBe(2)
+    }
+  })
+  it('writes items so that they are read as such', () => {
+    const list = (type: 'bullet_list' | 'ordered_list', ...items: PMNode[][]) => n[type].create(null, items.map((x) => n.list_item.create(null, x)))
+    for (const words of ['--', '**', '- -', '* *', '-- ', '-', '---', '- - text', '+']) for (const type of ['bullet_list', 'ordered_list'] as const) {
+      const { doc } = parseMarkdown(ser(list(type, [p('a')], [p(words)], [p('b')])))
+      expect(doc.childCount, words).toBe(1)
+      expect(doc.child(0).childCount, words).toBe(3)
+      expect(doc.child(0).child(1).textContent.replace(/\\/g, '').trim(), words).toBe(words.trim())
+    }
+    // Nothing but blanks is nothing.
+    const { doc } = parseMarkdown(ser(list('bullet_list', [p('a')], [p('  ')], [p('b')]), p(' '), p('end')))
+    expect(doc.child(0).childCount).toBe(3)
+    expect(doc.lastChild!.textContent).toBe('end')
+  })
+  it('keeps signs before a bar in cells', () => {
+    const cell = (s: string) => n.table_cell.create(null, n.cell_text.create(null, schema.text(s)))
+    const head = (s: string) => n.table_header.create(null, n.cell_text.create(null, schema.text(s)))
+    for (const s of ['a|b', 'a\\|b', 'a\\\\|b', '`x|y`', '\\|']) {
+      const back = parseMarkdown(ser(n.table.create(null, [n.table_row.create(null, [head('h')]), n.table_row.create(null, [cell(s)])]))).doc
+      expect(back.child(0).child(1).textContent, s).toBe(s)
+    }
+  })
   it('grows fences around nested fences', () => {
     const f = n.fence.create({ lang: 'md' }, schema.text('```\nx\n```'))
     expect(parseMarkdown(ser(f)).doc.child(0).textContent).toBe('```\nx\n```')
@@ -197,6 +225,18 @@ describe('serializing edited blocks', () => {
   it('aligns tables with wide characters', () => {
     const t = parseMarkdown('|名称|b|\n|-|-|\n|x|y|').doc.child(0)
     expect(new Serializer().block(t)).toBe('| 名称 | b   |\n| ---- | --- |\n| x    | y   |')
+  })
+})
+
+describe('very deep nesting', () => {
+  it.each([['- '], ['* '], ['> '], ['1. ']])('drops nothing behind 120 times %j', (sign) => {
+    const text = `before\n\n${sign.repeat(120)}cut here\n\nthe text below\n\n# and more\n`
+    const { doc, origin } = parseMarkdown(text)
+    expect(doc.textContent).toContain('cut here')
+    expect(doc.lastChild!.textContent).toBe('and more')
+    expect(serializeMarkdown(doc, origin).text).toBe(text)
+    // Written anew it still has all its words.
+    expect(parseMarkdown(serializeMarkdown(doc, emptyOrigin()).text).doc.textContent).toMatch(/cut here.*the text below.*and more/)
   })
 })
 
@@ -210,6 +250,9 @@ describe('blocks whose surroundings changed', () => {
   }
   const parse = (text: string) => parseMarkdown(text).doc.child(0)
 
+  it('does not let a picture take in the quote right below it', () => {
+    expect(after('[r]: x\n<img src="a.png" width="50%">\n> b\n', (b) => b.slice(1))).toEqual({ out: '<img src="a.png" width="50%">\n\n> b\n', types: ['paragraph', 'blockquote'] })
+  })
   it('does not turn a rule into front matter when it comes first', () => {
     expect(after('intro\n\n---\n\nbody\n\n---\n\nend\n', (b) => b.slice(1))).toEqual({ out: '***\n\nbody\n\n---\n\nend\n', types: ['hr', 'paragraph', 'hr', 'paragraph'] })
   })

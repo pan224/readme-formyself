@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, screen, shell, type ContextMenuParams, type Menu } from 'electron'
+import { app, BrowserWindow, dialog, screen, shell, type ContextMenuParams, type Menu, type MouseInputEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -102,11 +102,31 @@ export function loadPage(win: BrowserWindow, page: string): void {
 
 /** Blocks navigation away from the app and routes new windows to the default browser. */
 export function lockDown(win: BrowserWindow): void {
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+  const { webContents } = win
+  let middle = 0
+  let asking = false
+  const refused = new Set<string>()
+  webContents.on('will-navigate', (e) => e.preventDefault())
+  webContents.on('input-event', (_e, input) => { if (input.type === 'mouseUp' && (input as MouseInputEvent).button === 'middle') middle = Date.now() })
+  webContents.setWindowOpenHandler(({ url, referrer }) => {
+    if (/^(https?|mailto):/i.test(url)) {
+      // The middle button on a link of the document. Events in frames are not reported.
+      if (Date.now() - middle < 500) void shell.openExternal(url)
+      else void ask(url, URL.parse(referrer?.url ?? '')?.host ?? '')
+    }
     return { action: 'deny' }
   })
+  // All else comes from web pages in frames of the document. They can do so without a click, and nothing tells whether there was one.
+  const ask = async (url: string, from: string) => {
+    if (asking || refused.has(from) || webContents.focusedFrame === webContents.mainFrame) return
+    asking = true
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', message: tr(`文档中的网页${from && ` ${from} `}想打开另一个地址`, `A web page in this document${from && `, ${from},`} wants to open another address`), detail: url.slice(0, 300),
+      buttons: [tr('打开', 'Open'), tr('取消', 'Cancel')], defaultId: 1, cancelId: 1, noLink: true
+    }).finally(() => { asking = false })
+    if (response === 0) void shell.openExternal(url)
+    else refused.add(from)
+  }
 }
 
 function nextBounds() {

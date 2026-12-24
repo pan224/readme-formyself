@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { tr } from '../shared/i18n'
+import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
 import { decode } from './files'
 import { localPath } from './images'
@@ -62,11 +63,24 @@ return {
 }
 `
 
+/** An address without the signs that stand for others in HTML. */
+export const plainAddress = (raw: string): string => raw.replace(/&#(\d+);/g, (_x, c) => String.fromCharCode(Number(c))).replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
+/** Ways to name another computer that only Windows and Pandoc understand: `file://///server/x`, `\\\\?\\UNC\\server\\x`. */
+function leadsAway(src: string): boolean {
+  let s = src.trim()
+  try { s = decodeURIComponent(s) } catch { /* as it is */ }
+  const [, file, slashes, rest] = /^(file:)?([\\/]*)([^]*)$/i.exec(s)!
+  if (slashes.length > 1 && /^[?.][\\/]/.test(rest)) return true
+  return slashes.length > (file ? 3 : 2) && !reachable('\\\\' + rest)
+}
+
 /** Without pictures from other computers this app would not load either, and without frames: Pandoc would fetch their pages. */
-const guarded = (html: string, source: string | null): string => html
-  .replace(/(<(?:img|video|audio|source)\b[^>]*? src=")([^"]*)"/g, (m, a, src) => {
-    const path = localPath(src.replace(/&#(\d+);/g, (_x: string, c: string) => String.fromCharCode(Number(c))).replace(/&amp;/g, '&'), source)
-    return path && serverOf(path) && !reachable(path) ? `${a}"` : m
+const guarded = (html: string, source: string | null): string =>
+  mapSources(html, (raw) => {
+    const src = plainAddress(raw)
+    const path = localPath(src, source)
+    return leadsAway(src) || path && serverOf(path) && !reachable(path) ? '' : raw
   })
   .replace(/<iframe\b[^>]*>\s*<\/iframe>/g, (m) => { const src = / src="([^"]*)"/.exec(m)?.[1]; return src ? `<a href="${src}">${src}</a>` : '' })
 
@@ -118,6 +132,8 @@ return {
     end },
 }
 `
+/** The beginning of an address on another computer, with two slashes or more than three. */
+const AWAY = /file:(?=(?:[\\/]|%2f|%5c){2}(?!(?:[\\/]|%2f|%5c))|(?:[\\/]|%2f|%5c){4})/gi
 const TEXT = new Set(['html', 'latex', 'rst', 'org', 'mediawiki', 'dokuwiki', 'textile', 'opml', 'ipynb', 'csv'])
 
 /** Reads a document of another format as Markdown. Its pictures are written to `media`. */
@@ -132,7 +148,8 @@ export async function convertFrom(file: string, media: string): Promise<string> 
     const named = from === 'html' ? /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(buf.toString('latin1', 0, 2048))?.[1] : undefined
     input = decode(buf, named && !/^utf-?8$/i.test(named) ? named : undefined).content
       // Without a page address Pandoc takes `//host/x.png` for a file on another computer, and asking for that sends the Windows login there.
-      .replace(/(?<=["'(\[{=\s])\/\/(?=[\w.-]+\/)/g, 'https://').replace(from === 'latex' ? /file:(?=[\\/]{2}[^\\/])/gi : /file:(?=[\\/]{2}[^\\/])|\\\\(?=[\w.-]+\\)/gi, 'blocked:')
+      .replace(/(?<=["'(\[{=\s])\/\/(?=[\w.-]+\/)/g, 'https://')
+      .replace(from === 'latex' ? AWAY : new RegExp(`${AWAY.source}|\\\\\\\\(?=[\\w.?-]+\\\\)|(?<=["'(\\[{=\\s])[\\\\/]{3,}(?=[\\w.?-]+[\\\\/])`, 'gi'), 'blocked:')
       .replace(/<iframe\b[\s\S]*?(?:<\/iframe>|$)/gi, '')
   } else args.push('--sandbox', file)
   // `$`x`$` and math code blocks are how GitHub writes formulas; older versions do not know the switch for it.

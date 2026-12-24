@@ -417,7 +417,18 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     props: {
       decorations: (state) => liveKey.getState(state)!.deco,
       handleDOMEvents: {
-        compositionstart: () => { frozen = true; return false },
+        compositionstart: (view) => {
+          const { selection, tr } = view.state
+          // The browser cannot replace more than plain text, and beside hidden signs not even that. So the selection goes
+          // as it does when a letter is typed; the letter is taken back.
+          if (!selection.empty) {
+            tr.insertText('x')
+            const at = tr.selection.from
+            if (tr.selection.empty && tr.doc.textBetween(at - 1, at) === 'x') view.dispatch(tr.delete(at - 1, at))
+          }
+          frozen = true
+          return false
+        },
         compositionend: (view) => {
           setTimeout(() => { frozen = false; if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(liveKey, 'block')) }, 30)
           return false
