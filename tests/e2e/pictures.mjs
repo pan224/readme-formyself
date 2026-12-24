@@ -74,6 +74,8 @@ await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sm
     const names = Object.keys(CASES)
     await t.load('前面\n\n---\n\n' + names.join('\n\n---\n\n') + '\n\n---\n\n后面\n')
     await t.page.waitForFunction(() => [...document.querySelectorAll('.md-image img')].every((i) => i.complete && i.naturalWidth))
+    // An SVG without a size of its own gets one when it has loaded.
+    await t.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     const here = await t.page.evaluate(measure)
     const file = join(t.work, 'out.html')
     writeFileSync(file, (await t.page.evaluate(() => window.__app.exportHtml('html'))).replace('</head>', `<style>${COLUMN}</style></head>`))

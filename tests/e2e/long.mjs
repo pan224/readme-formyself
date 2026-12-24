@@ -150,7 +150,13 @@ await suite('long', { files: { 'long.md': text }, open: 'long.md', settings: { t
     const inMiddle = async (part) => {
       await t.page.evaluate((x) => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight * x }, part)
       await t.page.waitForTimeout(250)
-      return t.page.evaluate(() => { const c = document.getElementById('content').getBoundingClientRect(); const r = document.querySelector('.md-fences .cm-line').getBoundingClientRect(); return document.elementFromPoint(r.left + 12, c.top + c.height / 2)?.closest('.cm-line')?.textContent ?? 'nothing' })
+      const line = () => t.page.evaluate(() => { const c = document.getElementById('content').getBoundingClientRect(); const r = document.querySelector('.md-fences .cm-line').getBoundingClientRect(); return document.elementFromPoint(r.left + 12, c.top + c.height / 2)?.closest('.cm-line')?.textContent ?? 'nothing' })
+      // With all suites at once it can take longer; what does not come by itself is still found.
+      let seen = await line()
+      const began = Date.now()
+      while (seen === 'nothing' && Date.now() - began < 3000) { await t.page.waitForTimeout(50); seen = await line() }
+      if (process.env.SHOW_WAITS && Date.now() - began > 40) console.log(`        waited ${Date.now() - began} ms more, ${seen}`)
+      return seen
     }
     for (const lines of [600, 4000]) {
       await t.load('# 代码\n\n```js\n' + Array.from({ length: lines }, (_, i) => `f(${i})`).join('\n') + '\n```\n\n后\n')
