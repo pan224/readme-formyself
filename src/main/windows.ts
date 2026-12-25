@@ -152,7 +152,8 @@ function nextBounds(): { width: number; height: number; x?: number; y?: number }
   return on ? { width, height, x, y } : { width, height }
 }
 
-export const TITLE_BAR_HEIGHT = 36
+/** One less than the bar in app.css, so that a line along its lower edge goes on below the buttons. */
+export const TITLE_BAR_HEIGHT = 35
 /** Options for a window whose page draws the title bar; Windows still draws the buttons in its corner. */
 export function unifiedFrame() {
   const { color, symbolColor } = themeColors(activeTheme())

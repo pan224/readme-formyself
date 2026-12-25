@@ -23,7 +23,12 @@ body { background: var(--bg-color); color: var(--text-color); }
 body:is(.has-sidebar, .has-toolbox, .has-tabs) #titlebar { background: var(--side-bar-bg-color); }
 .fullscreen #titlebar:not(.menu-open) { display: none; }
 #titlebar.menu-open { -webkit-app-region: no-drag; }
-.menu-names { display: flex; }
+/* With tabs it is one row, and what Windows draws in the corner ends above its lower edge. */
+.tabs-in-bar.has-tabs #titlebar { grid-template-columns: max-content minmax(0, 1fr) 138px; box-shadow: inset 0 -1px rgba(128, 128, 128, .22); }
+.tabs-in-bar.has-tabs .titlebar-title { display: none; }
+.menu-place, .menu-names { display: flex; }
+.menu-names.gone, .menu-names:not(.gone) + .menu-all { display: none; }
+.menu-all { display: grid; place-items: center; width: 34px; padding: 0; }
 .menu-name { height: 26px; padding: 0 9px; font: inherit; color: inherit; background: none; border: 0; border-radius: 5px; -webkit-app-region: no-drag; }
 .menu-name:hover, .menu-name.active { color: var(--control-text-hover-color); background: var(--item-hover-bg-color); }
 .titlebar-title { padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -51,6 +56,10 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 /* Tabs: the one in view is part of the page below it. */
 #tabs { display: flex; grid-area: 2 / 2; height: 33px; overflow: auto hidden; scrollbar-width: none; background: var(--side-bar-bg-color); box-shadow: inset 0 -1px rgba(128, 128, 128, .22); color: var(--control-text-color); font: 13px/1 var(--ui-font); user-select: none; }
 #tabs::before { content: ''; flex: none; width: 6px; }
+.tabs-in-bar #tabs { justify-self: start; align-self: end; grid-area: auto; max-width: calc(100% - 48px); height: 31px; margin-left: 6px; background: none; box-shadow: none; -webkit-app-region: no-drag; }
+.tabs-in-bar #tabs::before { width: 1px; }
+/* As wide as its tabs would like to be, for which each needs a width and not only a flex basis. */
+.tabs-in-bar #tabs .tab { flex: 0 1 auto; width: 200px; }
 .tab { position: relative; display: flex; align-items: center; gap: 4px; flex: 0 1 200px; min-width: 104px; padding: 0 5px 0 13px; border-radius: 7px 7px 0 0; }
 .tab + .tab:not([aria-selected=true])::before { content: ''; position: absolute; left: 0; top: 10px; height: 13px; border-left: 1px solid rgba(128, 128, 128, .35); }
 .tab[aria-selected=true] + .tab::before { opacity: 0; }

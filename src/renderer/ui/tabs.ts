@@ -86,6 +86,8 @@ export class TabBar {
 
   private drag(el: HTMLElement, down: PointerEvent): void {
     let from = down.clientX
+    // The title bar undoes the zoom of the page.
+    const scale = el.getBoundingClientRect().width / el.offsetWidth || 1
     const move = (e: PointerEvent) => {
       if (!this.dragging && Math.abs(e.clientX - from) < DRAG) return
       this.dragging = true
@@ -94,7 +96,7 @@ export class TabBar {
         const { left, right } = this.root.getBoundingClientRect()
         el.style.transform = ''
         const at = el.getBoundingClientRect()
-        el.style.transform = `translateX(${Math.max(left - at.left, Math.min(e.clientX - from, right - at.right))}px)`
+        el.style.transform = `translateX(${Math.max(left - at.left, Math.min(e.clientX - from, right - at.right)) / scale}px)`
       }
       place()
       const me = el.getBoundingClientRect()
@@ -105,7 +107,7 @@ export class TabBar {
       if (after && me.right > middle(after)) el.before(after)
       else if (before && me.left < middle(before)) el.after(before)
       else return
-      from += el.offsetLeft - old
+      from += (el.offsetLeft - old) * scale
       place()
     }
     const up = () => {

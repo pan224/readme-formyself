@@ -128,6 +128,7 @@ export class App {
     if (init.ownTitleBar) this.menuBar = new MenuBar($('titlebar'), (e) => this.keys.has(eventKey(e)))
     this.tabs = init.docs.map((d) => this.makeTab(d, d.id))
     this.tab = this.tabs[init.shown]
+    this.placeTabs()
     this.tabBar = new TabBar($('tabs'), {
       show: (id) => void this.withTab(id, (tab) => this.showNow(tab)),
       close: (id) => void this.withTab(id, (tab) => this.closeNow(tab)),
@@ -358,7 +359,7 @@ export class App {
     cinnabar.onLoadFile((d) => void this.inTurn(() => this.add(d, { id: d.id, to: { heading: d.heading } })))
     cinnabar.onFileChanged((id, f) => void this.withTab(id, (tab) => this.tellNews(tab, f)))
     cinnabar.onFolderChanged((moved) => { if (moved) void this.sidebar.refresh(); else this.sidebar.written() })
-    cinnabar.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
+    cinnabar.onFullscreen((on) => { document.body.classList.toggle('fullscreen', on); this.placeTabs() })
     // Hides the placeholder while an input method is composing into the empty document.
     $('content').addEventListener('compositionstart', () => document.body.classList.add('composing'))
     $('content').addEventListener('compositionend', () => document.body.classList.remove('composing'))
@@ -551,11 +552,19 @@ export class App {
 
   private drawTabs(): void {
     const many = this.tabs.length > 1
+    this.menuBar?.setTabs(many ? this.tabs.length : 0)
     if (many !== document.body.classList.contains('has-tabs')) {
       document.body.classList.toggle('has-tabs', many)
       if (this.themeReady) reportFrame(this.themeDark)
     }
     this.tabBar.set(this.tabs.map((t) => ({ id: t.id, name: nameOf(t), path: t.file.path, temp: t.temp, unsaved: t === this.tab ? t.unsaved : this.isUnsaved(t) })), this.tab.id)
+  }
+  /** Beside the menus if there is a title bar of our own, or in a row above the text. */
+  private placeTabs(): void {
+    const inBar = !!this.menuBar && !document.body.classList.contains('fullscreen')
+    if (document.body.classList.contains('tabs-in-bar') === inBar) return
+    document.body.classList.toggle('tabs-in-bar', inBar)
+    if (inBar) $('titlebar').querySelector('.titlebar-title')!.after($('tabs')); else $('main').before($('tabs'))
   }
   private keep(tab: Tab): void { tab.temp = false; this.drawTabs() }
 
