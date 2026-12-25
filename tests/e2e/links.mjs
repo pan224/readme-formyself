@@ -312,11 +312,13 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     writeFileSync(at(t, 'notes/看.md'), '# 看\n\n[**全**文](长.md) [公式](长.md#1-公式) [没有](长.md#没有) [缺](缺了.md) [网](https://a.b/c) [这](#看)\n')
     await openFile(t, 'notes/看.md')
     const before = await where(t)
+    // If it does not come, one wants to know what put it away.
+    await t.page.evaluate(() => { window.__came = []; for (const k of ['mouseover', 'mouseleave', 'mousedown', 'blur', 'scroll', 'keydown']) window.addEventListener(k, (e) => window.__came.push([k, Math.round(performance.now()), e.clientX, e.clientY, e.target.className ?? ''].join(' ')), true) })
     const peek = async (words) => {
       await t.page.locator('#content h1').hover()
       await until(t, () => document.querySelector('.link-peek').hidden)
       await t.page.locator('#content [data-href]', { hasText: words }).first().hover()
-      return until(t, () => !document.querySelector('.link-peek').hidden).then(() => t.page.evaluate(() => {
+      return until(t, () => !document.querySelector('.link-peek').hidden).catch(async () => assert.fail(`no preview of ${words}: ${await t.page.evaluate(() => [...window.__came.slice(-9), Math.round(performance.now())].join(' | '))}`)).then(() => t.page.evaluate(() => {
         const paper = document.querySelector('.peek-page').shadowRoot?.getElementById('write')
         return { title: document.querySelector('.peek-title').textContent, says: document.querySelector('.peek-page').hidden ? null : [...paper.children].map((x) => x.localName + ' ' + x.textContent.trim().slice(0, 9)), math: !!paper?.querySelector('.katex'), bold: paper?.querySelector('strong')?.textContent }
       }))
