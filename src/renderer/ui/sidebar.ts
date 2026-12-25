@@ -93,12 +93,14 @@ export class Sidebar {
   /** Path of the open file as of this drawing, and the same in lower case. */
   private open = ['', '']
   private searchId = 0
-  /** Below the outline: the documents that link to this one or that it links to, each on a line. The card beside them says where. */
+  /** Below the outline and the files: the documents that link to this one or that it links to, each on a line. The card beside them says where. */
   private links = h('details', { className: 'sidebar-links', hidden: true })
   private linksId = 0
   private linksOf: string | null = null
   private linksIn: LinkHit[] = []
   private linksKey = ''
+  /** The list was out of sight, so it may have missed something. */
+  private linksAway = true
   private linked = new Map<string, LinkedDoc>()
   private card: LinkCard
   /** Where the addresses in the document lead, as far as that has been asked. */
@@ -223,7 +225,8 @@ export class Sidebar {
     const same = h.length === this.headings.length && h.every((x, i) => x.level === this.headings[i].level && x.id === this.headings[i].id && x.text === this.headings[i].text)
     this.headings = h
     if (!same) this.left.delete('outline')
-    if (this.mode === 'outline' && this.host.settings().sidebarVisible) { this.drawOutline(same); void this.linksChanged() }
+    if (this.mode === 'outline' && this.host.settings().sidebarVisible) this.drawOutline(same)
+    if (this.withLinks) void this.linksChanged()
   }
   /** What is listed: a document need not have any of what was chosen. */
   private get listed(): Kind { return this.things.some((x) => x.kind === this.kind) ? this.kind : 'heading' }
@@ -250,12 +253,21 @@ export class Sidebar {
     if (this.mode !== 'outline') this.kinds.hidden = true
     // Whatever is still being read for an earlier drawing must not replace this one.
     const id = ++this.drawId
-    if (this.mode !== 'outline' || this.linksOf !== this.host.current()) this.links.hidden = true
-    if (this.links.hidden || !s.sidebarVisible) this.card.hide()
+    if (this.withLinks) {
+      const known = this.linksOf === this.host.current()
+      // From one document to the next the old list stays until the new one is there, or the files above would jump up and down. It cannot be used meanwhile.
+      this.links.inert = !known
+      if (known) this.links.hidden = !this.linked.size
+      else this.card.hide()
+      if (!known || this.linksAway) this.linksSoon()
+    } else {
+      this.links.hidden = this.linksAway = true
+      this.card.hide()
+    }
     if (!s.sidebarVisible) return
     if (this.mode === 'search') { this.fill('search', [this.searchBox]); return }
     if (this.mode === 'proof') { this.fill('proof', [this.host.proof.el]); return }
-    if (this.mode === 'outline') { this.drawOutline(); if (this.links.hidden) this.linksSoon(); return }
+    if (this.mode === 'outline') { this.drawOutline(); return }
     if (!this.folder) {
       this.fill('none', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),
         h('button', { onclick: async () => { const p = await window.cinnabar.chooseFolder(); if (p) this.host.setFolder(p) } }, tr('打开文件夹…', 'Open Folder…')))])
@@ -465,13 +477,14 @@ export class Sidebar {
     if (offsetHeight > 52) place.style.fontSize = `${Math.max(.6, 52 / offsetHeight)}em`
   }
 
+  private get withLinks(): boolean { return (this.mode === 'outline' || this.mode === 'files') && this.host.settings().sidebarVisible && !!this.host.current() }
   private linksSoon = debounce(() => void this.drawLinks(), 250, 2000)
   private async drawLinks(): Promise<void> {
     const id = ++this.linksId
     const path = this.host.current()
-    if (!path || this.mode !== 'outline' || !this.host.settings().sidebarVisible) return
+    if (!path || !this.withLinks) return
     const [hits] = await Promise.all([window.cinnabar.linksTo(path, this.folder && isInside(path, this.folder) ? this.folder : dirname(path)), this.readTargets(path)])
-    if (id !== this.linksId || path !== this.host.current() || this.mode !== 'outline') return
+    if (id !== this.linksId || path !== this.host.current() || !this.withLinks) return
     this.linksIn = hits
     this.linksOf = path
     this.showLinks()
@@ -479,7 +492,7 @@ export class Sidebar {
   /** The text is another one. Before the links from outside are known nothing is shown, or the list would jump. */
   private async linksChanged(): Promise<void> {
     const path = this.host.current()
-    if (path && path === this.linksOf && await this.readTargets(path) && path === this.linksOf && path === this.host.current() && this.mode === 'outline') this.showLinks()
+    if (path && path === this.linksOf && await this.readTargets(path) && path === this.linksOf && path === this.host.current() && this.withLinks) this.showLinks()
   }
   /** Reads the links in the document. Where an address leads is asked only once, until something in the folder changes. Says whether that is known now. */
   private async readTargets(path: string): Promise<boolean> {
@@ -515,7 +528,16 @@ export class Sidebar {
       })
     })
     const all = [...docs.values()].sort((a, b) => NATURAL.compare(a.name, b.name))
+    this.linksAway = this.links.inert = false
+    // The file that is open stays in view when the list takes some of the room.
+    const row = this.mode === 'files' ? this.body.querySelector('.active') : null
+    const { bottom } = this.body.getBoundingClientRect()
+    const inView = row && row.getBoundingClientRect().bottom <= bottom
     this.links.hidden = !all.length
+    this.listLinks(all)
+    if (inView) row.scrollIntoView({ block: 'nearest' })
+  }
+  private listLinks(all: LinkedDoc[]): void {
     // It follows the text, so mostly nothing is new.
     const key = JSON.stringify(all, (k, v) => (k === 'pos' || k === 'offset' ? undefined : v))
     if (key === this.linksKey) return

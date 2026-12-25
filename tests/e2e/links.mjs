@@ -1,5 +1,5 @@
 /** Links between documents: written with `[[`, followed, and listed below the outline of the document they lead to. */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
@@ -138,8 +138,46 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await lists(t, '安装 入门|提到本文', '计划(1)|提到本文')
     assert.equal(await t.page.evaluate(() => document.querySelector('.sidebar-links').open), false)
     await t.page.locator('.sidebar-links summary').click()
+    // Below the files it is the same, but not while one searches.
     await t.page.locator('.sidebar-tab').first().click()
+    assert.deepEqual((await linksOf(t)).slice(1), ['安装 入门|提到本文', '计划(1)|提到本文'])
+    await t.page.locator('.sidebar-search-btn').click()
     assert.equal(await t.page.locator('.sidebar-links').isHidden(), true)
+    await t.page.locator('.sidebar-search-btn').click()
+    assert.equal(await t.page.locator('.sidebar-links').isHidden(), false)
+  },
+  'from file to file the list does not come and go': async (t) => {
+    for (let i = 0; i < 40; i++) writeFileSync(at(t, `notes/篇${String(i).padStart(2, '0')}.md`), `# 篇 ${i}\n\n[我](我.md)\n`)
+    const file = (name) => t.page.locator('.file-node', { has: t.page.locator('.file-name', { hasText: name }) })
+    await file('篇20').click()
+    await lists(t, '我|本文提到')
+    // Every change of the height of the files is noted.
+    await t.page.evaluate(() => {
+      window.__tall = []
+      window.__watch = new ResizeObserver(([x]) => window.__tall.push(x.contentRect.height))
+      window.__watch.observe(document.getElementById('sidebar-content'))
+    })
+    for (const name of ['篇21', '篇22', '篇20']) { await file(name).click(); await until(t, (n) => window.__app.name === n + '.md' && !document.querySelector('.sidebar-links').inert, name) }
+    assert.equal(await t.page.evaluate(() => { window.__watch.disconnect(); return window.__tall.length }), 1)
+    // A file at the lower edge stays in view when the list appears.
+    writeFileSync(at(t, 'notes/篇30.md'), '# 篇 30\n')
+    await file('篇30').click()
+    await until(t, () => document.querySelector('.sidebar-links').hidden)
+    await t.page.evaluate(() => { const x = [...document.querySelectorAll('.file-node')].find((y) => y.textContent.includes('篇31')); x.scrollIntoView({ block: 'end' }) })
+    await file('篇31').click()
+    await lists(t, '我|本文提到')
+    assert.ok(await t.page.evaluate(() => document.querySelector('.file-node.active').getBoundingClientRect().bottom <= document.getElementById('sidebar-content').getBoundingClientRect().bottom + 1))
+    await row(t, '我').hover()
+    await until(t, () => !document.getElementById('link-card').hidden)
+    await t.shot('links-files')
+    // A new document has none.
+    await t.cmd('new')
+    assert.equal(await t.page.locator('.sidebar-links').isHidden(), true)
+    assert.equal(await card(t), null)
+    await t.cmd('close')
+    for (let i = 0; i < 40; i++) rmSync(at(t, `notes/篇${String(i).padStart(2, '0')}.md`))
+    await openFile(t, 'notes/我.md')
+    await lists(t, '安装 入门|提到本文', '计划(1)|提到本文')
   },
   'the card says where each link stands, and its button points at it': async (t) => {
     const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
