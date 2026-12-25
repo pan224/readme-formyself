@@ -3,6 +3,7 @@ import katexCss from 'katex/dist/katex.min.css?raw'
 import type { ExportFormat, Settings } from '../../shared/types'
 import type { Editor } from '../editor/editor'
 import { escapeHtml } from '../editor/entities'
+import { isPicture } from '../editor/image-refs'
 import { docToHtml } from '../editor/html'
 import { drawnBy } from '../editor/diagrams'
 import { groundOf, knownGround } from '../editor/paper'
@@ -153,7 +154,7 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   // The white of a page of paper is that of the picture.
   const onPaper = settings.picturesOnPaper && !plain && !(format === 'pdf' && !dark)
   const url = (src: string) => editor.src(src)
-  if (onPaper) await Promise.race([Promise.all(editor.imageRefs().map((r) => (r.kind === 'link' ? null : groundOf(url(r.src))))), new Promise((r) => setTimeout(r, 10_000))])
+  if (onPaper) await Promise.race([Promise.all(editor.imageRefs().map((r) => (isPicture(r) ? groundOf(url(r.src)) : null))), new Promise((r) => setTimeout(r, 10_000))])
   const pictures = plain ? undefined : { captions: settings.pictureCaptions, numbers: true, ground: (src: string) => (onPaper ? knownGround(url(src)) ?? null : null) }
   const body = await docToHtml(editor.view.state.doc, { ...options, columns: !plain, pictures })
   const heading = editor.frontMatter('title') ?? title

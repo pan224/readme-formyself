@@ -1,7 +1,7 @@
 /** Image insertion, the names of image files, and the image commands of the Format menu. */
 import type { Editor } from '../editor/editor'
 import { editImage, imageAt } from '../editor/commands'
-import { chapterFinder, imageRefs } from '../editor/image-refs'
+import { chapterFinder, imageRefs, isPicture } from '../editor/image-refs'
 import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
@@ -56,7 +56,7 @@ export class ImageActions {
     if (!refs.length) return
     const styles = (['chapter', 'number'] as const).map((by) => chapterFinder(doc, opts, by, this.docStem))
     for (const r of refs) {
-      const path = r.kind === 'link' ? null : this.file(r.src)
+      const path = isPicture(r) ? this.file(r.src) : null
       if (!path || dirname(path).toLowerCase() !== folder || this.managed.has(path.toLowerCase())) continue
       const name = parseImageName(stem(path))
       if (name && styles.some((chapter) => chapter(r.from) === name.chapter)) this.managed.set(path.toLowerCase(), { original: name.original, src: r.src })
@@ -64,7 +64,7 @@ export class ImageActions {
   }
 
   /** The document was imported: its pictures lie elsewhere until it is saved. */
-  awaitSave(): void { for (const r of this.editor.imageRefs()) if (r.kind !== 'link' && this.file(r.src)) this.waiting.add(r.src) }
+  awaitSave(): void { for (const r of this.editor.imageRefs()) if (isPicture(r) && this.file(r.src)) this.waiting.add(r.src) }
 
   /** The document moved to another folder and took its images along. */
   moved(from: string, to: string): void {
@@ -83,7 +83,7 @@ export class ImageActions {
     const naming = this.settings().imageNaming
     const chapterAt = chapterFinder(doc, opts, naming === 'number' ? naming : 'chapter', this.docStem)
     const chapter = chapterAt(at)
-    const before = new Set(imageRefs(doc, opts).filter((r) => r.kind !== 'link' && r.from < at && chapterAt(r.from).toLowerCase() === chapter.toLowerCase()).map((r) => this.file(r.src)?.toLowerCase()))
+    const before = new Set(imageRefs(doc, opts).filter((r) => isPicture(r) && r.from < at && chapterAt(r.from).toLowerCase() === chapter.toLowerCase()).map((r) => this.file(r.src)?.toLowerCase()))
     return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1 }
   }
 
@@ -174,6 +174,7 @@ export class ImageActions {
     const items = new Map<string, { src: string; waits: boolean; place: ImagePlace }>()
     for (const r of this.editor.imageRefs(doc)) {
       if (r.kind === 'link' || items.has(r.src) || !old(r.src)) continue
+      if (r.kind === 'wave') { items.set(r.src, { src: r.src, waits: false, place: { chapter: '', n: 0 } }); continue }
       const name = chapter(r.from)
       const n = (counts.get(name.toLowerCase()) ?? 0) + 1
       counts.set(name.toLowerCase(), n)
@@ -342,8 +343,8 @@ export class ImageActions {
 
   private async rewriteAll(convert: (href: string) => Promise<string | null>): Promise<void> {
     const map = new Map<string, string | null>()
-    for (const { src, kind } of this.editor.imageRefs()) if (kind !== 'link' && !map.has(src)) map.set(src, await convert(src))
-    const count = this.editor.setAddresses((r) => (r.kind === 'link' ? null : map.get(r.src)), false)
+    for (const r of this.editor.imageRefs()) if (isPicture(r) && !map.has(r.src)) map.set(r.src, await convert(r.src))
+    const count = this.editor.setAddresses((r) => (isPicture(r) ? map.get(r.src) : null), false)
     toast(tr(`已更新 ${count} 张图片`, `${count} images updated`))
   }
 

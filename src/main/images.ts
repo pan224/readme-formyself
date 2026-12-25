@@ -2,7 +2,7 @@ import { dialog, net, shell } from 'electron'
 import { exec } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants, existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -16,6 +16,8 @@ import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
 type Result = Awaited<ReturnType<Bridge['importImage']>>
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'apng', 'tif', 'tiff']
+/** What lies in the folder of the pictures because a document names it. */
+const belongs = (name: string) => [...IMAGE_EXT, 'vcd'].includes(extname(name).slice(1).toLowerCase())
 const isRemote = (s: string) => /^https?:/i.test(s)
 const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? reason(e) : String(e) })
 
@@ -92,6 +94,42 @@ export async function uploadImage(path: string): Promise<string> {
   const url = stdout.trim().split(/\r?\n/).reverse().find((l) => isRemote(l.trim()))
   if (!url) throw new Error(tr('上传命令没有输出图片地址：', 'The upload command printed no URL: ') + stdout.slice(0, 200))
   return url.trim()
+}
+
+/** Whether two files are the same. They can be too big to be read at once. */
+export async function sameContent(a: string, b: string): Promise<boolean> {
+  const files = await Promise.all([open(a), open(b)].map((x) => x.catch(() => null)))
+  try {
+    const [x, y] = files
+    if (!x || !y || (await x.stat()).size !== (await y.stat()).size) return false
+    const [p, q] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)]
+    for (let at = 0; ;) {
+      const [{ bytesRead: n }, { bytesRead: m }] = await Promise.all([x.read(p, 0, p.length, at), y.read(q, 0, q.length, at)])
+      if (n !== m || p.compare(q, 0, n, 0, n)) return false
+      if (!n) return true
+      at += n
+    }
+  } finally { for (const f of files) await f?.close() }
+}
+
+/**
+ * Puts a copy of the file that something in a document was made from into the folder of its pictures, or one called as in the
+ * settings if pictures go nowhere, and gives its path as the document names it. What is there already is not put there twice.
+ */
+export async function keepBeside(docPath: string, copyTo: string | null, source: string, name = basename(source)): Promise<string> {
+  const own = settings.imageFolder.trim()
+  const folder = targetFolder(docPath, copyTo) ?? resolve(dirname(docPath), !own || isAbsolute(own) ? 'image_md' : own.replaceAll('${filename}', basename(docPath, extname(docPath))))
+  const named = (path: string) => { const rel = relative(dirname(docPath), path); return (isAbsolute(rel) ? path : rel).split(sep).join('/') }
+  if (same(dirname(source), folder)) return named(source)
+  await mkdir(folder, { recursive: true })
+  const ext = extname(name)
+  for (let i = 0; ; i++) {
+    const path = join(folder, i ? `${basename(name, ext)}-${i}${ext}` : name)
+    try { await copyFile(source, path, constants.COPYFILE_EXCL); return named(path) } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      if (await sameContent(source, path)) return named(path)
+    }
+  }
 }
 
 const NOT_REACHABLE = () => tr('这张图片在网络上的另一台电脑上，出于安全考虑没有读取。', 'This image is on another computer on the network and was not read, for safety.')
@@ -257,7 +295,7 @@ export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge[
   const folder = targetFolder(docPath, copyTo)
   if (!folder || !inside(folder, dirname(docPath)) || same(folder, dirname(docPath))) return { message: tr('图片不在文档旁边单独的文件夹里，无法判断哪些没有用到。', 'The images are not in a folder of their own beside the document, so it is not clear which are unused.') }
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-  let unused = entries.filter((e) => e.isFile() && IMAGE_EXT.includes(extname(e.name).slice(1).toLowerCase())).map((e) => join(folder, e.name))
+  let unused = entries.filter((e) => e.isFile() && belongs(e.name)).map((e) => join(folder, e.name))
   const keep = (t: string) => { const mentions = mayMention(t); unused = unused.filter((p) => !mentions(basename(p))) }
   keep(text)
   for (const d of await drafts()) keep(d.content)
@@ -338,7 +376,7 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
         await mkdir(folder, { recursive: true })
         let target = join(folder, basename(path))
         // Saved there once before: the same picture need not lie there twice.
-        if (!existsSync(target) || !(await readFile(target)).equals(await readFile(path))) {
+        if (!existsSync(target) || !await sameContent(target, path)) {
           target = await uniquePath(target)
           await copyFile(path, target, constants.COPYFILE_EXCL)
         }
@@ -379,7 +417,7 @@ export async function imagesOf(docPath: string, target: string, root: string | n
     if (same(here, there) || files.some((m) => same(dirname(m.from), here))) continue
     for (const f of await readdir(here).catch(() => [] as string[])) {
       const from = join(here, f)
-      if (IMAGE_EXT.includes(extname(f).slice(1).toLowerCase()) && (folder === setting ? mentions(f) : leads(from))) files.push({ from, to: join(there, f) })
+      if (belongs(f) && (folder === setting ? mentions(f) : leads(from))) files.push({ from, to: join(there, f) })
     }
   }
   if (!files.length) return none

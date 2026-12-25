@@ -1,6 +1,6 @@
 /** Timing diagrams, registers and logic: code blocks in the language `wavedrom`. */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, output, suite } from './harness.mjs'
 
@@ -68,6 +68,8 @@ await suite('waves', {}, {
   },
   'in real time every edge is at its moment, and no words lie on others': async (t) => {
     await t.load(fence(TIMED) + '\n' + fence(DDR))
+    // Those of the last document may still be there.
+    await wait(t, () => document.querySelectorAll('#write svg.w-timed').length === 2)
     await drawn(t, 2)
     await t.shot('waves-time')
     const svgs = await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].map((svg) => {
@@ -161,6 +163,8 @@ await suite('waves', {}, {
     await t.shot('waves-vcd')
     await t.page.locator('.vcd-fields [type=number]').fill('8')
     await wait(t, () => document.querySelectorAll('.vcd-drawing .muted text').length === 9)
+    // The document has no place yet where the file could go.
+    assert.deepEqual(await t.page.getByLabel('波形留底').evaluate((x) => [x.value, x.disabled]), ['', true])
     await t.press('Enter')
     await drawn(t, 1)
     assert.equal(await t.text(), text.trimEnd() + `
@@ -184,6 +188,60 @@ await suite('waves', {}, {
     await t.press('Escape')
     await wait(t, () => !document.querySelector('.vcd'))
     assert.equal(await t.text(), text)
+  },
+  'the file of a simulation stays with the document': async (t) => {
+    const kept = (...at) => join(t.work, ...at)
+    const insert = async (name, way) => {
+      await t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, join(t.work, name))
+      await t.press('Control+End')
+      void t.cmd('importVcd')
+      await t.page.locator('.vcd-drawing svg').waitFor()
+      if (way !== undefined) await t.page.getByLabel('波形留底').selectOption(way)
+      await t.page.locator('.vcd .primary').click()
+      await wait(t, () => !document.querySelector('.vcd'))
+    }
+    const named = async () => [...(await t.text()).matchAll(/^\/\/ (.*)$/gm)].map((m) => m[1])
+    mkdirSync(kept('sub'), { recursive: true })
+    writeFileSync(kept('留底.md'), '# 留底\n')
+    await t.page.evaluate((p) => window.__app.openPath(p), kept('留底.md'))
+    await wait(t, () => /留底\.md$/.test(window.__app.file.path ?? ''))
+    await t.press('Control+End')
+    // Twice the same file is one file, another one of the same name is another one, and none is wanted.
+    await insert('tb.vcd'); await insert('tb.vcd')
+    writeFileSync(kept('sub', 'tb.vcd'), readFileSync(kept('tb.vcd'), 'utf8').replace('#1995', '#1996'))
+    await insert('sub/tb.vcd'); await insert('sub/tb.vcd')
+    await insert('tb.vcd', 'part'); await insert('tb.vcd', '')
+    assert.deepEqual(await named(), ['image_md/tb.vcd，从 5 ns 起', 'image_md/tb.vcd，从 5 ns 起', 'image_md/tb-1.vcd，从 5 ns 起', 'image_md/tb-1.vcd，从 5 ns 起', 'image_md/tb-5ns.vcd，从 5 ns 起', 'tb.vcd，从 5 ns 起'])
+    assert.deepEqual(readdirSync(kept('image_md')).filter((x) => /vcd/.test(x)).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    // One that was kept can be read again, and lies there already.
+    await insert('image_md/tb-5ns.vcd', 'whole')
+    assert.equal((await named()).at(-1), 'image_md/tb-5ns.vcd，从 5 ns 起')
+    assert.equal(readdirSync(kept('image_md')).filter((x) => /vcd/.test(x)).length, 3)
+    // Saved elsewhere the document takes them along.
+    await t.saveTo(kept('sub', 'copy.md'))
+    await t.cmd('saveAs')
+    for (let i = 0; i < 60 && !existsSync(kept('sub', 'image_md', 'tb.vcd')); i++) await t.page.waitForTimeout(50)
+    assert.deepEqual(readdirSync(kept('sub', 'image_md')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    // As when it is moved in the side bar.
+    mkdirSync(kept('sub', 'deep'))
+    await t.page.evaluate(([from, to]) => window.__app.sidebar.op('move', from, to), [kept('sub', 'copy.md'), kept('sub', 'deep')])
+    await wait(t, () => /deep/.test(window.__app.file.path))
+    assert.deepEqual(readdirSync(kept('sub', 'deep', 'image_md')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    // What no diagram names any more can be cleaned up, not even one in a document nearby.
+    writeFileSync(kept('留底.md'), '# 留底\n')
+    await t.caret('留底'); await t.press('Control+a', 'Delete')
+    assert.equal((await t.text()).trim(), '')
+    await t.cmd('save')
+    await insert('tb.vcd'); await t.cmd('save')
+    await t.app.evaluate(({ dialog, shell }) => {
+      globalThis.trashed = []
+      shell.trashItem = async (p) => { globalThis.trashed.push(p) }
+      dialog.showMessageBox = async () => ({ response: 0 })
+    })
+    await t.cmd('imagesClean')
+    let gone = []
+    for (let i = 0; i < 60 && gone.length < 2; i++) { await t.page.waitForTimeout(50); gone = await t.app.evaluate(() => globalThis.trashed.map((p) => p.split(/[\\/]/).pop()).sort()) }
+    assert.deepEqual(gone, ['tb-1.vcd', 'tb-5ns.vcd'])
   },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))

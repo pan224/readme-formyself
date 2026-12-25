@@ -1,6 +1,7 @@
 /** Finds the image addresses in a document and the chapters they stand in. */
 import type { Node as PMNode } from 'prosemirror-model'
 import { chapterName } from '../../shared/image-names'
+import { vcdIn } from '../../shared/vcd-name'
 import { collectHeadings } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { hasInline, n } from './schema'
@@ -10,12 +11,14 @@ export interface ImageRef {
   from: number
   to: number
   src: string
-  kind: 'image' | 'html' | 'link'
+  /** `wave`: the file of a simulator that a diagram was made from, which goes along with the document and is no picture. */
+  kind: 'image' | 'html' | 'link' | 'wave'
 }
+export const isPicture = (r: ImageRef): boolean => r.kind === 'image' || r.kind === 'html'
 
 const IMG_SRC = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
-/** Every image of the document in reading order, in Markdown or HTML, and links, which may lead to an image file. Reference-style ones are left out: their address stands elsewhere. */
+/** Every image of the document in reading order, in Markdown or HTML, links, which may lead to an image file, and files of diagrams. Reference-style ones are left out: their address stands elsewhere. */
 export function imageRefs(doc: PMNode, opts: InlineOptions): ImageRef[] {
   const out: ImageRef[] = []
   const html = (text: string, start: number) => {
@@ -27,6 +30,11 @@ export function imageRefs(doc: PMNode, opts: InlineOptions): ImageRef[] {
   }
   doc.descendants((node, pos) => {
     if (node.type === n.html_block) html(node.textContent, pos + 1)
+    if (node.type === n.fence && node.attrs.lang === 'wavedrom') {
+      const from = vcdIn(node.textContent)
+      // It is written as it is there; elsewhere addresses have signs with a meaning.
+      if (from) out.push({ from: pos + 1 + from.at, to: pos + 1 + from.at + from.path.length, src: from.path.replace(/[%#?]/g, encodeURIComponent), kind: 'wave' })
+    }
     if (!hasInline(node)) return !node.isTextblock
     const text = node.textContent
     if (!/\]\(|<img/i.test(text)) return false

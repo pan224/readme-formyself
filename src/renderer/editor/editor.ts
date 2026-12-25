@@ -282,7 +282,8 @@ export class Editor implements LiveContext {
     const edits = this.imageRefs(before).flatMap((r) => {
       let to = next(r)
       // In HTML the quotes already allow spaces.
-      if (to && r.kind === 'html') to = to.replace(/^<(.*)>$/, '$1')
+      if (to && !/^(?:image|link)$/.test(r.kind)) to = to.replace(/^<(.*)>$/, '$1')
+      if (to && r.kind === 'wave') try { to = decodeURIComponent(to) } catch { /* it has a percent sign of its own */ }
       return to && to !== before.textBetween(r.from, r.to) ? [{ ...r, text: to }] : []
     })
     if (!edits.length) return 0

@@ -424,7 +424,18 @@ config: { cycle: "5ns" }, head: { text: "同步接口的时间参数", time: tru
 仿真跑完了，不用照着波形窗口手写：**段落 → 图表 → 从仿真波形导入（VCD）** 选信号、起点和格数，就写成上面这样的一段。VCD 是各家仿真器都能写的波形文件：
 
 - 在 testbench 里加 `initial begin $dumpfile("tb.vcd"); $dumpvars(0, tb); end`，`tb` 是顶层模块的名字。
-- Vivado 也可以在 Tcl 控制台里依次执行 `open_vcd tb.vcd`、`log_vcd [get_objects -r *]`、`run 10 us`、`close_vcd`。
+- Vivado 里仿真已经跑完、只想要其中一段，不用改代码：在 Tcl 控制台里 `restart` 从头再来，跑到那里才开始记。已经跑过去的波形不能事后导出。
+
+```tcl
+restart
+run 2 ms                              ;# 跑到想要的那一段之前
+open_vcd D:/tb.vcd
+log_vcd [get_objects /tb/u_spi/*]     ;# 要哪些信号；全部信号写 [get_objects -r /*]
+run 100 us                            ;# 只记这一段
+close_vcd
+```
+
+导入时可以选择 **波形留底**：波形文件存进这篇文档放图片的文件夹，图的第一行写着它的位置，文档移动或另存到别处时跟着走。很大的文件默认只留画出来的这一段前后，但包括全部信号，以后还能从里面重新选。
 
 #### 寄存器与逻辑电路
 

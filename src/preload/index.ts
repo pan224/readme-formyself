@@ -62,6 +62,7 @@ const bridge: Bridge = {
   openVcd: call('open-vcd'),
   vcdView: call('vcd-view'),
   vcdNext: call('vcd-next'),
+  keepVcd: call('keep-vcd'),
   closeVcd: send('close-vcd'),
   importImage: call('import-image'),
   arrangeImages: call('arrange-images'),

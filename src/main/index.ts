@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { VcdFile } from './vcd'
@@ -9,13 +9,14 @@ import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, Moved
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
+import { spell } from '../shared/time'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo, outlines, previewOf, targetsOf } from './links'
 import { movedLinks } from './moved'
-import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
+import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { Skills } from './skill'
@@ -447,12 +448,23 @@ function registerIpc(): void {
       const { signals, second } = file.header
       if (!signals.length) return tr('这个文件里没有信号', 'There are no signals in this file')
       simulations.set(w, file)
-      return { name: basename(path), second, end: file.end, signals: signals.map(({ name, scope, width }) => ({ name, scope, width })) }
+      return { name: basename(path), second, start: file.start, end: file.end, size: file.size, signals: signals.map(({ name, scope, width }) => ({ name, scope, width })) }
     } catch (e) { return (e as NodeJS.ErrnoException).code ? reason(e) : tr('这不是仿真波形（VCD）文件', 'This is not a VCD file') }
   })
   // It may have been deleted or be on a disk that is gone.
   handle('vcd-view', (w, ...args: Parameters<Bridge['vcdView']>) => simulations.get(w)?.view(...args).catch((e) => { throw new Error(reason(e)) }))
   handle('vcd-next', (w, ...args: Parameters<Bridge['vcdNext']>) => simulations.get(w)?.next(...args) ?? null)
+  handle('keep-vcd', async (w, { docPath, copyTo, part }: Parameters<Bridge['keepVcd']>[0]): ReturnType<Bridge['keepVcd']> => {
+    const file = simulations.get(w)
+    if (!file) return { ok: false }
+    if (!part) return keepBeside(docPath, copyTo, file.path).then((path) => ({ ok: true, path }), (e) => ({ ok: false, message: reason(e) }))
+    const { value, unit } = spell(part.at * file.header.second)
+    const temporary = join(app.getPath('temp'), `cinnabar-${randomUUID()}.vcd`)
+    try {
+      await file.cut(part.from, part.to, temporary)
+      return { ok: true, path: await keepBeside(docPath, copyTo, temporary, `${parse(file.path).name}-${value}${unit}.vcd`) }
+    } catch (e) { return { ok: false, message: reason(e) } } finally { await unlink(temporary).catch(() => {}) }
+  })
   on('close-vcd', (w) => simulations.delete(w))
   handle('import-image', (_w, req) => importImage(req))
   /** The names as they stand in the text; spaces and brackets are written so that they need no brackets around them. */

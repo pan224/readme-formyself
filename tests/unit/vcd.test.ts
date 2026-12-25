@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { cycleOf, readHeader, VcdFile, VcdReader } from '../../src/main/vcd'
 import { readWave, waveIssues } from '../../src/renderer/editor/wave-source'
 import { timeline, timingIssues } from '../../src/renderer/editor/wave-time'
-import { spell, valueText, waveFrom } from '../../src/renderer/editor/wave-vcd'
+import { valueText, waveFrom } from '../../src/renderer/editor/wave-vcd'
+import { spell } from '../../src/shared/time'
+import { vcdIn, vcdRemark } from '../../src/shared/vcd-name'
 
 const folder = mkdtempSync(join(tmpdir(), 'cinnabar-vcd-'))
 afterAll(() => rmSync(folder, { recursive: true }))
@@ -81,6 +83,39 @@ describe('what simulators write', () => {
     expect([f.header.signals[0].name, f.header.signals[0].scope, f.end]).toEqual(['时钟', '顶层', 7])
     expect(await f.next(0, 0, 1)).toBe(7)
   })
+  it('has comments that look like values, and a beginning of its own', async () => {
+    const f = await file(HEAD + '$comment b #9 r " 1! $end\n#2000\n$dumpvars\n0!\nb1 "\n$end\n#2005\n1!\n$comment bits $end\n#2010\n0!\n')
+    expect([f.start, f.end]).toEqual([2000, 2010])
+    const [clk, data] = await f.load([0, 1])
+    expect([clk.count, data.words]).toEqual([3, ['1']])
+  })
+  it('can be cut out of a longer one', async () => {
+    let s = Number(process.env.FUZZ_SEED ?? 1)
+    const rnd = (n: number) => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return (s >> 8) % n }
+    for (let round = 0; round < 60; round++) {
+      // With names that are also signs of the format.
+      let [time, body] = [rnd(50), '']
+      for (let k = 0; k < 120; k++) {
+        body += `#${time}\n${Array.from({ length: rnd(4) }, () => ['01xz'[rnd(4)] + '!', `b${rnd(200).toString(2)} "`, '01'[rnd(2)] + '#', `r${rnd(9) / 4} %`][rnd(4)] + '\n').join('')}`
+        time += 1 + rnd(9)
+      }
+      const whole = await file(HEAD + body)
+      const from = rnd(time + 20)
+      const to = from + rnd(200)
+      const path = join(folder, 'part.vcd')
+      rmSync(path, { force: true })
+      await whole.cut(from, to, path)
+      const part = await new VcdFile(path).open()
+      expect(part.header).toEqual(whole.header)
+      expect([part.start, part.end]).toEqual([from, to])
+      const ids = [0, 1, 2, 3, 4]
+      const [a, b] = [await whole.load(ids), await part.load(ids)]
+      const at = (c: (typeof a)[number], t: number) => { let v = 'x'; for (let i = 0; i < c.count && c.times[i] <= t; i++) v = c.bits ? String.fromCharCode(c.bits[i]) : c.words[i]; return v }
+      for (let t = from; t <= to; t += 1 + rnd(3)) expect([t, ...b.map((c) => at(c, t))], readFileSync(path, 'latin1')).toEqual([t, ...a.map((c) => at(c, t))])
+      expect(b.every((c) => !c.count || c.times[0] >= from && c.times[c.count - 1] <= to)).toBe(true)
+    }
+    await expect((await file(HEAD)).cut(0, 1, join(folder, 'part.vcd'))).rejects.toThrow('EEXIST')
+  })
   it('is something else', async () => {
     await expect(file('# A text\n\nabout nothing')).rejects.toThrow('not a VCD')
     await expect(file('')).rejects.toThrow('not a VCD')
@@ -106,7 +141,7 @@ describe('a diagram of it', () => {
     expect(v('x1010', 10)).toEqual(['xxA', 'xxA', 'xxA', 'xxxxxx1010'])
     expect(v('1' + '0'.repeat(63), 64)).toEqual(['8000000000000000', '9223372036854775808', '-9223372036854775808', '1' + '0'.repeat(63)])
     expect(valueText('1.2500000001', 64, 'hex', true)).toBe('1.25')
-    expect([5e-9, 1e-12 * 1500, 2.5e-7, 3, 0, 1e-15].map((x) => Object.values(spell(x)).join(''))).toEqual(['5ns', '1.5ns', '250ns', '3s', '0fs', '1fs'])
+    expect([5e-9, 1e-12 * 1500, 2.5e-7, 3, 0, 1e-15].map((x) => Object.values(spell(x)).join(''))).toEqual(['5ns', '1.5ns', '250ns', '3s', '0ns', '1fs'])
   })
   const trace = (id: number, width: number, start: string, ...changes: [number, string][]) => ({ id, name: 'abcdefgh'[id], width, real: false, start, changes })
   const clock = (from: number, period: number, to: number, high = period / 2) => { const out: [number, string][] = []; for (let t = from; t < to; t += period) out.push([t, '1'], [t + high, '0']); return out.filter(([t]) => t > 0 && t < to) }
@@ -128,6 +163,13 @@ describe('a diagram of it', () => {
 ], config: { cycle: "10ns", hbounds: [0, 8] }, head: { time: true } }`)
     const w = readWave(code)
     expect([...waveIssues(w, true), ...timingIssues(w), timeline(w).to]).toEqual([8])
+  })
+  it('says which file it comes from', () => {
+    const line = vcdRemark('image_md/a b.vcd', '985 ns')
+    expect(line).toBe('image_md/a b.vcd，从 985 ns 起')
+    expect(vcdIn(`// ${line}\n{ signal: [] }`)).toEqual({ path: 'image_md/a b.vcd', at: 3 })
+    expect(vcdIn('// x/tb.vcd, from 5 ns\n{}')?.path).toBe('x/tb.vcd')
+    for (const other of ['{ signal: [] }', '// see tb.vcd\n{}', '{}\n// tb.vcd，从 5 ns 起', '']) expect(vcdIn(other)).toBeNull()
   })
   it('shows what the simulator has seen, for signals of any kind', async () => {
     let s = Number(process.env.FUZZ_SEED ?? 1)

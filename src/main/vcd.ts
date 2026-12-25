@@ -1,5 +1,6 @@
 /** Reads what simulators write (VCD, IEEE 1364): the signals first, and the changes of those that somebody has chosen. Such files can have hundreds of megabytes, so they are read in pieces. */
-import { open } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
 import type { VcdTrace, VcdView } from '../shared/types'
 
 export interface VcdSignal { name: string; scope: string; width: number; real: boolean; /** What it is called in the file. Several can be one and the same. */ code: string }
@@ -53,9 +54,17 @@ export class VcdReader {
   private quiet = false
   /** What is left of `ROOM`. */
   room: number
+  /** Nothing after this moment is read. */
+  stopAt = Infinity
+  /** Where in the pieces the first moment after that is. */
+  stopped = -1
+  private taken = 0
+  private readonly lastOnly: boolean
 
-  constructor(signals: Iterable<Pick<VcdSignal, 'code' | 'width' | 'real'>>, room = ROOM) {
+  /** `lastOnly`: of each signal just what it is in the end. */
+  constructor(signals: Iterable<Pick<VcdSignal, 'code' | 'width' | 'real'>>, room = ROOM, lastOnly = false) {
     this.room = room
+    this.lastOnly = lastOnly
     for (const s of signals) {
       if (this.found.has(s.code)) continue
       const own: Changes = { times: new Float64Array(256), bits: s.width === 1 && !s.real ? new Uint8Array(256) : null, words: [], count: 0 }
@@ -67,6 +76,7 @@ export class VcdReader {
   }
 
   push(piece: Buffer): void {
+    if (this.stopped >= 0) return
     // The last word may go on in the next piece.
     let end = piece.length
     while (end > 0 && piece[end - 1] > 32) end--
@@ -78,6 +88,7 @@ export class VcdReader {
   end(): void { if (this.rest) { this.read(this.rest); this.rest = null } }
 
   private read(b: Buffer): void {
+    if (this.stopped >= 0) return
     const { near, far, list } = this
     const long = b.length
     let i = 0
@@ -85,7 +96,11 @@ export class VcdReader {
       const c = b[i]
       if (c <= 32) { i++; continue }
       const from = i
-      if (this.word) {
+      if (this.quiet) {
+        // Whatever a comment says, it means nothing.
+        while (i < long && b[i] > 32) i++
+        if (i - from === 4 && b.toString('latin1', from, i) === '$end') this.quiet = false
+      } else if (this.word) {
         // The name after a value of several bits.
         let n = 0
         while (i < long && b[i] > 32) n = n * 94 + b[i++] - 32
@@ -95,6 +110,7 @@ export class VcdReader {
       } else if (c === 35 /* # */) {
         let t = 0
         for (i++; i < long && b[i] > 32; i++) t = t * 10 + b[i] - 48
+        if (t > this.stopAt) { this.stopped = this.taken + from; return }
         this.time = t
       } else if (c === 98 || c === 66 || c === 114 || c === 82 || c === 115 || c === 83 /* b r s */) {
         while (i < long && b[i] > 32) i++
@@ -103,20 +119,21 @@ export class VcdReader {
         while (i < long && b[i] > 32) i++
         const word = b.toString('latin1', from, i)
         if (word === '$comment') this.quiet = true
-        else if (word === '$end') this.quiet = false
       } else {
         let n = 0
         for (i++; i < long && b[i] > 32; i++) n = n * 94 + b[i] - 32
         const at = n < NUMBERED ? near[n] : far.get(n) ?? 0
-        if (at && !this.quiet) this.keep(list[at - 1], c, '')
+        if (at) this.keep(list[at - 1], c, '')
       }
     }
+    this.taken += long
     if (this.word && !this.word.text) this.word.text = b.toString('latin1', this.word.from, this.word.to)
   }
 
   private keep(own: Changes, bit: number, word: string): void {
     if (!bit && own.bits) bit = word.charCodeAt(0)
     if (bit > 64 && bit < 91) bit += 32
+    if (this.lastOnly) { own.count = 1; if (own.bits) own.bits[0] = bit; else own.words[0] = word; return }
     // In the same moment only the last counts, and what does not change is no change.
     let k = own.count
     if (k && own.times[k - 1] === this.time) k--
@@ -162,8 +179,10 @@ export function cycleOf(rises: number[], pauses = false): number {
 
 export class VcdFile {
   header!: VcdHeader
-  /** The last moment in it. */
+  /** The first and the last moment in it. One that was recorded in the middle of a simulation does not begin with 0. */
+  start = 0
   end = 0
+  size = 0
   /** Changes that cannot be shown come after this. */
   until = Infinity
   private begin = 0
@@ -177,6 +196,7 @@ export class VcdFile {
     const file = await open(this.path)
     try {
       const { size } = await file.stat()
+      this.size = size
       const pieces: string[] = []
       let last = ''
       const piece = Buffer.alloc(1 << 20)
@@ -196,6 +216,8 @@ export class VcdFile {
         }
         if (!bytesRead || at > 256e6) throw new Error('not a VCD')
       }
+      const { bytesRead } = await file.read(piece, 0, 1 << 16, this.begin)
+      this.start = Number(/(?:^|\s)#(\d+)(?=\s|$)/.exec(piece.toString('latin1', 0, bytesRead).replace(/\$comment\s[^]*?\$end(?!\S)/g, ''))?.[1] ?? 0)
       for (let back = 1 << 16; ; back *= 8) {
         const from = Math.max(this.begin, size - back)
         const tail = Buffer.alloc(size - from)
@@ -256,6 +278,35 @@ export class VcdFile {
       return { id: ids[k], name: s.name, width: s.width, real: s.real, start: valueAt(c, first), changes, many: changes.length > DRAWN }
     })
     return { from, step, cells, second, clock: own < 0 || !cycle(own) ? -1 : ids[own], traces, until: Number.isFinite(this.until) ? this.until : null }
+  }
+
+  /** Writes a file of its own with all signals between two moments, which are as in this one. */
+  async cut(from: number, to: number, target: string): Promise<void> {
+    const reader = new VcdReader(this.header.signals, 0, true)
+    const scan = async (r: VcdReader, at: number, until: number) => {
+      r.stopAt = until
+      for await (const piece of createReadStream(this.path, { start: at, highWaterMark: 1 << 20 })) { r.push(piece as Buffer); if (r.stopped >= 0) return at + r.stopped }
+      r.end()
+      return r.stopped < 0 ? this.size : at + r.stopped
+    }
+    const first = await scan(reader, this.begin, from)
+    const rest = new VcdReader([])
+    const last = first < this.size ? await scan(rest, first, to) : first
+    const values = this.header.signals.flatMap(({ code, real }) => {
+      const c = reader.found.get(code)!
+      if (!c.count) return []
+      // Several signals can be the same.
+      c.count = 0
+      return [c.bits ? String.fromCharCode(c.bits[0]) + code : `${real ? 'r' : 'b'}${c.words[0]} ${code}`]
+    })
+    const out: FileHandle = await open(target, 'wx')
+    const copy = async (start: number, end: number) => { if (end > start) for await (const piece of createReadStream(this.path, { start, end: end - 1, highWaterMark: 1 << 20 })) await out.write(piece as Buffer) }
+    try {
+      await copy(0, this.begin)
+      await out.write(`\n$comment Cut out of a longer simulation by Cinnabar $end\n#${from}\n$dumpvars\n${values.join('\n')}\n$end\n`)
+      await copy(first, last)
+      if (to > Math.max(rest.time, from)) await out.write(`\n#${to}\n`)
+    } finally { await out.close() }
   }
 
   /** The next change of a signal after a moment, or the one before it. */
