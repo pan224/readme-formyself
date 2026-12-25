@@ -24,7 +24,7 @@ export function readHeader(text: string): VcdHeader | null {
     const parts = rest.trim().split(/\s+/)
     if (word === 'scope') scopes.push(parts[1] ?? '?')
     else if (word === 'upscope') scopes.pop()
-    else if (word === 'timescale') { const m = /^(\d+)\s*([munpf]?s)$/.exec(parts.join('')); if (m) second = Number(m[1]) * UNITS[m[2]] }
+    else if (word === 'timescale') { const m = /^(\d+(?:\.\d+)?)\s*([munpf]?s)$/.exec(parts.join('')); if (m) second = Number(m[1]) * UNITS[m[2]] }
     else if (word === 'var' && parts.length >= 4 && !/^(?:parameter|event|string)$/.test(parts[0])) {
       signals.push({ name: words(parts[3].replace(/^\\/, '') + parts.slice(4).join('')), scope: words(scopes.join('.')), width: Number(parts[1]) || 1, real: /^real/.test(parts[0]), code: parts[2] })
     }
@@ -42,6 +42,11 @@ const DRAWN = 4000
 const NUMBERED = 1 << 20
 /** Each name is a number: its letters are digits. */
 const numberOf = (code: string) => { let n = 0; for (let i = 0; i < code.length; i++) n = n * 94 + code.charCodeAt(i) - 32; return n }
+
+/** A value of several bits. VHDL simulators write `X` and `Z`. */
+const lettersOf = (b: Buffer, from: number, to: number) => b.toString('latin1', from, to).toLowerCase()
+/** Moments, as opposed to signals that are called `#5`, whose name follows a value in the same line. */
+const MOMENTS = /(?<=^|\s)(?<!(?:^|\s)[brs]\S*[ \t]+)#(\d+)(?=\s|$)/gi
 
 /** Takes the part after the definitions, in pieces that end anywhere. */
 export class VcdReader {
@@ -108,7 +113,7 @@ export class VcdReader {
         let n = 0
         while (i < long && b[i] > 32) n = n * 94 + b[i++] - 32
         const at = n < NUMBERED ? near[n] : far.get(n) ?? 0
-        if (at) this.keep(list[at - 1], 0, this.word.text || b.toString('latin1', this.word.from, this.word.to))
+        if (at) this.keep(list[at - 1], 0, this.word.text || lettersOf(b, this.word.from, this.word.to))
         this.word = null
       } else if (c === 35 /* # */) {
         let t = 0
@@ -130,7 +135,7 @@ export class VcdReader {
       }
     }
     this.taken += long
-    if (this.word && !this.word.text) this.word.text = b.toString('latin1', this.word.from, this.word.to)
+    if (this.word && !this.word.text) this.word.text = lettersOf(b, this.word.from, this.word.to)
   }
 
   private keep(own: Changes, bit: number, word: string): void {
@@ -248,12 +253,17 @@ export class VcdFile {
         if (!bytesRead || at > 256e6) throw new Error('not a VCD')
       }
       const { bytesRead } = await file.read(piece, 0, 1 << 16, this.begin)
-      this.start = Number(/(?:^|\s)#(\d+)(?=\s|$)/.exec(piece.toString('latin1', 0, bytesRead).replace(/\$comment\s[^]*?\$end(?!\S)/g, ''))?.[1] ?? 0)
+      this.start = Number(piece.toString('latin1', 0, bytesRead).replace(/\$comment\s[^]*?\$end(?!\S)/g, '').matchAll(MOMENTS).next().value?.[1] ?? 0)
       for (let back = 1 << 16; ; back *= 8) {
         const from = Math.max(this.begin, size - back)
         const tail = Buffer.alloc(size - from)
         await file.read(tail, 0, tail.length, from)
-        const moment = [...tail.toString('latin1').matchAll(/(?:^|\s)#(\d+)(?=\s|$)/g)].at(-1)
+        const text = tail.toString('latin1')
+        const all = [...text.matchAll(MOMENTS)]
+        // A simulation that was stopped by force can end in the middle of a number.
+        const last = all.at(-1)
+        const cut = !!last && last.index + last[0].length === text.length
+        const moment = cut && (all.length > 1 || from > this.begin) ? all.at(-2) : last
         if (moment) this.end = Number(moment[1])
         if (moment || from === this.begin) return this
       }

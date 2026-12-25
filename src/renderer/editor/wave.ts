@@ -8,7 +8,7 @@ import narrow from 'wavedrom/skins/narrow.js'
 import narrower from 'wavedrom/skins/narrower.js'
 import narrowerer from 'wavedrom/skins/narrowerer.js'
 import { tr } from '../../shared/i18n'
-import { attrsOf, type Drawing, dress, partsOf, plain, round, type Tag, tagsIn, isTag, widthOf } from './wave-parts'
+import { attrsOf, type Drawing, dress, partsOf, plain, round, scaleOf, type Tag, tagsIn, isTag, widthOf } from './wave-parts'
 import { drawSheet } from './wave-sheet'
 import { lanesOf, readWave } from './wave-source'
 import { isTimed } from './wave-time'
@@ -27,6 +27,21 @@ export function drawWave(code: string): string {
   const skin = skins[String(config.skin ?? 'default')]
   if (wave.signal) config.arcFontSize ??= 12
   const nodes = wave.signal ? lanesOf(wave.signal).flatMap((x) => (typeof x.lane.node === 'string' ? [...x.lane.node] : [])) : []
+  if (wave.signal) {
+    const [first, last] = Array.isArray(config.hbounds) ? [Math.floor(Number(config.hbounds[0])), Math.ceil(Number(config.hbounds[1]))] : [0, 0]
+    // More than there can be: with three words and more the library takes them as they are.
+    const cells = 3 + Math.ceil(Math.max(...lanesOf(wave.signal).map(({ lane }) => ((lane.wave?.length ?? 0) + Math.abs(Number(lane.phase ?? 0))) * Math.max(1, Number(lane.period ?? 1)))))
+    for (const side of [wave.head, wave.foot]) {
+      if (!side) continue
+      const every = Math.max(1, Math.round(Number(side.every) || 1))
+      delete side.every
+      for (const key of ['tick', 'tock']) {
+        const labels = scaleOf(side[key], cells, first < last ? Math.max(0, first) : 0, every)
+        if (!labels.length) delete side[key]
+        else Object.defineProperty(side, key, { get: () => labels, set: () => { /* It would add a number to them. */ } })
+      }
+    }
+  }
   let root: Tag
   try { root = wavedrom.renderAny(0, wave, skins) as Tag } catch (e) { throw new Error(tr('画不出来，请检查写法：', 'This cannot be drawn: ') + (e as Error).message) }
   const { width, height } = attrsOf(root) as { width: number; height: number }

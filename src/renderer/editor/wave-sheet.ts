@@ -1,9 +1,10 @@
 /** Draws a timing diagram in real time (`wave-time.ts` says what is where), as in a data sheet: every edge at its moment, spans with their limits, and a table of them. */
 import tspan from 'tspan'
 import { tr } from '../../shared/i18n'
-import { arrow, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, type Tag, isTag, tone, widthOf, write } from './wave-parts'
+import { clean } from '../../shared/time'
+import { arrow, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, scaleOf, type Tag, isTag, tone, widthOf, write } from './wave-parts'
 import { lanesOf, type Wave } from './wave-source'
-import { type Change, type Point, type Span, type TimedLane, tidy, timeline } from './wave-time'
+import { type Change, type Point, type Span, type TimedLane, type Timeline, timeline } from './wave-time'
 
 /** A row, and where high, the middle and low are in it. Spans have rows of their own below the signal. */
 const [ROW, HIGH, MIDDLE, LOW, SPAN] = [30, 5, 15, 25, 21]
@@ -102,12 +103,14 @@ const fits = (row: Held[] | undefined, own: Held[]) => !row?.some(([c, d, r]) =>
 const rowFor = (rows: Held[][], own: Held[]) => { const i = rows.findIndex((r) => fits(r, own)); return i < 0 ? rows.length : i }
 const hold = (rows: Held[][], own: Held[], i = rowFor(rows, own)) => { (rows[i] ??= []).push(...own); return i }
 
-function ticksOf(value: unknown, count: number): string[] {
-  const list = typeof value === 'string' ? value.trim().split(/\s+/) : Array.isArray(value) ? value.map(String) : typeof value === 'number' || value === true ? [String(Number(value))] : []
-  const [first, step] = list.map(Number)
-  if (!list.length || list.length > 2 || Number.isNaN(first) || Number.isNaN(step ?? 0)) return list
-  return Array.from({ length: count }, (_v, i) => (list.length === 1 ? String(first + i) : (step * (first + i)).toFixed(list[1].split('.')[1]?.length ?? 0)))
+/** The time at each line of the cells: as it is if a cell is a round length of time, otherwise to a thousandth of a cell. */
+function momentsOf({ from, cycle }: Timeline, count: number): string[] {
+  const places = Math.max(...[cycle, from * cycle].map((v) => String(clean(v, 12)).split('.')[1]?.length ?? 0))
+  const kept = places <= 4 ? places : Math.min(places, Math.max(0, 3 - Math.floor(Math.log10(cycle))))
+  return Array.from({ length: count }, (_v, i) => String(Number(((from + i) * cycle).toFixed(kept))))
 }
+/** Colours of the lines above and below a signal, from 1 on. */
+const RAILS = ['ink', 'red', 'green', 'blue', 'pink', 'amber', 'cyan', 'purple']
 
 const SHAPES: Record<string, (dx: number, dy: number) => string> = {
   '~': (x, y) => `c${0.7 * x} 0 ${0.3 * x} ${y} ${x} ${y}`, '-~': (x, y) => `c${0.7 * x} 0 ${x} ${y} ${x} ${y}`, '~-': (x, y) => `c0 0 ${0.3 * x} ${y} ${x} ${y}`,
@@ -146,14 +149,16 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
   const scale = (side: Wave['head'], up: boolean) => {
     if (!side) return
     const all: Tag[] = []
-    const put = (labels: string[], shift: number, every = 1) => labels.forEach((l, i) => { const at = i + shift; if (at <= cells && i % every === 0) { all.push(text(X(t.from + at), y + 12, escaped(l), { 'text-anchor': 'middle' })); see(X(t.from + at) - widthOf(l) / 2, X(t.from + at) + widthOf(l) / 2) } })
-    const every = Math.max(1, Math.round(Number(side.every) || 1))
+    const put = (labels: string[], shift: number, every = 1) => labels.forEach((l, i) => { const at = i + shift; if (l && at <= cells && i % every === 0) { all.push(text(X(t.from + at), y + 12, escaped(l), { 'text-anchor': 'middle' })); see(X(t.from + at) - widthOf(l) / 2, X(t.from + at) + widthOf(l) / 2) } })
+    const [first, every] = [Math.floor(t.from), Math.max(1, Math.round(Number(side.every) || 1))]
     if (side.time && t.cycle) {
       const count = Math.floor(cells + 1e-9)
-      const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((n) => n * cell >= widthOf(tidy(t.to * t.cycle)) + 14) ?? 1000
-      put(Array.from({ length: count + 1 }, (_v, i) => tidy((t.from + i) * t.cycle) + (i + step > count ? ' ' + t.unit : '')), 0, step)
-    } else put(ticksOf(side.tick, Math.floor(cells) + 1), 0, every)
-    put(ticksOf(side.tock, Math.floor(cells)), 0.5, every)
+      const labels = momentsOf(t, count + 1)
+      const widest = Math.max(...labels.map((l) => l.length))
+      const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((n) => n * cell >= widthOf('0'.repeat(widest)) + 14) ?? 1000
+      put(labels.map((l, i) => l + (i + step > count ? ' ' + t.unit : '')), 0, step)
+    } else put(scaleOf(side.tick, Math.floor(cells) + 1, first, every), 0)
+    put(scaleOf(side.tock, Math.floor(cells), first, every), 0.5)
     if (!all.length) return
     out.push(['g', { class: 'muted' }, ...all])
     y += up ? 18 : 20
@@ -207,7 +212,10 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
   }
 
   const gap = parts.get('gap') ?? []
-  t.lanes.forEach((l, i) => { if (l.changes[0].state) out.push(['g', {}, ...laneOf(l, t.to, X, rows[i], gap)]) })
+  t.lanes.forEach((l, i) => {
+    if (l.changes[0].state) out.push(['g', {}, ...laneOf(l, t.to, X, rows[i], gap)])
+    for (const r of l.rails) { const at = rows[i] + (r.above ? HIGH - 3 : LOW + 3); out.push(['path', { style: `fill:none;stroke:${tone(RAILS[Number(r.colour) - 1] ?? 'ink')};stroke-width:3`, d: line([X(r.from) + 3, at], [X(r.to) - 3, at]) }]) }
+  })
 
   // From an edge down to the span that is measured from it.
   const foot = ({ x, lane }: Point, to: number) => {
@@ -278,7 +286,7 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
     if (!listed.length) return
     const columns = [
       { title: tr('符号', 'Symbol'), of: (s: Span) => symbol(s.name) }, { title: tr('说明', 'Parameter'), of: (s: Span) => s.text, plain: true },
-      ...[tr('最小', 'Min'), tr('典型', 'Typ'), tr('最大', 'Max')].map((title, k) => ({ title, of: (s: Span) => s.values[k], number: true, bad: (s: Span) => !!s.wrong && (k === 0) === /最小|smallest/.test(s.wrong) && k !== 1 })),
+      ...[tr('最小', 'Min'), tr('典型', 'Typ'), tr('最大', 'Max')].map((title, k) => ({ title, of: (s: Span) => s.values[k], number: true, bad: (s: Span) => !!s.wrong && [/最小|smallest/, /(?!)/, /最大|largest/][k].test(s.wrong) })),
       { title: tr('单位', 'Unit'), of: (s: Span) => s.unit }
     ].filter((c) => listed.some((s) => c.of(s))) as { title: string; of(s: Span): string; number?: boolean; bad?(s: Span): boolean }[]
     const widths = columns.map((c) => Math.max(long(c.title, SMALL, 600), ...listed.map((s) => long(c.of(s), SMALL))) + 26)
@@ -308,7 +316,7 @@ function label(s: Span, table: boolean): string {
   const unit = s.unit && ' ' + s.unit
   const name = symbol(s.name)
   const and = (sign: string, value: string) => (name ? `${name} ${sign} ${value}` : sign === '=' ? value : `${sign} ${value}`)
-  if (s.wrong) return and('=', s.drawn)
+  if (s.wrong) return and('=', (s.to.x < s.from.x ? '−' : '') + s.drawn)
   if (least || typical || most) {
     if (table && name) return name
     return least && most ? and('=', `${least}–${most}${unit}`) : least ? and('≥', least + unit) : most ? and('≤', most + unit) : and('≈', typical + unit)

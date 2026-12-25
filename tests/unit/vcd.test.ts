@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { cycleOf, readHeader, VcdFile, VcdReader } from '../../src/main/vcd'
+import { scaleOf } from '../../src/renderer/editor/wave-parts'
 import { readWave, waveIssues } from '../../src/renderer/editor/wave-source'
 import { timeline, timingIssues } from '../../src/renderer/editor/wave-time'
 import { valueText, waveFrom } from '../../src/renderer/editor/wave-vcd'
@@ -116,6 +117,16 @@ describe('what simulators write', () => {
     }
     await expect((await file(HEAD)).cut(0, 1, join(folder, 'part.vcd'))).rejects.toThrow('EEXIST')
   })
+  it('may have been stopped in the middle of a word, and has signals that are called like a moment', async () => {
+    const end = async (body: string) => { const f = await file(HEAD + body); return [f.start, f.end] }
+    expect(await end('#0\n0!\n#9995000\n1!\n#999')).toEqual([0, 9995000])
+    expect(await end('#0\n0!\n#50\n1!\n#100\n')).toEqual([0, 100])
+    expect(await end('b1010 #5\n#20\n0!\n#30\nb1 #7\nr1.5 #9\n')).toEqual([20, 30])
+    expect(await end('#7')).toEqual([7, 7])
+    // Longer than what is looked at first.
+    expect(await end(`#0\n0!\n#40\n${'1!\n'.repeat(40_000)}#4`)).toEqual([0, 40])
+    expect(readHeader('$timescale 1.0 ps $end $enddefinitions $end')!.second).toBeCloseTo(1e-12, 20)
+  })
   it('is something else', async () => {
     await expect(file('# A text\n\nabout nothing')).rejects.toThrow('not a VCD')
     await expect(file('')).rejects.toThrow('not a VCD')
@@ -194,10 +205,42 @@ describe('a diagram of it', () => {
     const w = readWave(code)
     expect([...waveIssues(w, true), ...timingIssues(w), timeline(w).to]).toEqual([8])
   })
+  const one = (t: ReturnType<typeof trace>, cells = 8, second = 1e-12, step = 100_000) => waveFrom({ from: 0, step, cells, second, clock: -1, until: null, moments: [], traces: [t] }, 'hex')
+  it('leaves nothing out, however short it was', () => {
+    // A bus settles 50 ps after the edge: what comes after that still stands in its own cell.
+    const code = one(trace(0, 8, '1010', [100_000, '11111111'], [100_050, '1011'], [200_000, '1100'], [300_000, '1101']))
+    expect(code).toContain('wave: "=====", times: [100, 100.05, 200, 300], data: ["0A", "FF", "0B", "0C", "0D"]')
+    expect(timeline(readWave(code)).lanes[0].changes.map((c) => c.text)).toEqual(['0A', 'FF', '0B', '0C', '0D'])
+    // More places if they are needed to tell two apart.
+    expect(one(trace(0, 1, '0', [700_000_000_000, '1'], [700_000_000_001, '0']), 8, 1e-15, 100_000_000_000)).toContain('times: [700, 700.000000001]')
+  })
+  it('knows values in capitals', async () => {
+    const f = await file(HEAD + '#0\nbZZZZZZZZ "\nZ!\n#10\nbUUUUUUUU "\n#20\nbX "\n#30\nb1Z "\n')
+    const [data] = await f.load([1])
+    expect(data.words).toEqual(['zzzzzzzz', 'uuuuuuuu', 'x', '1z'])
+    expect(waveFrom(await f.view([1], 0, 4, -1), 'bin')).toMatch(/wave: "z\.*x\.*=/)
+  })
+  it('takes for a clock only what goes on evenly', () => {
+    const real = { ...trace(0, 1, '0', [100_000, '0.5'], [200_000, '1'], [300_000, '0.5'], [400_000, '0'], [500_000, '0.5'], [600_000, '1'], [700_000, '0.5']), real: true }
+    expect(one(real)).toContain('data: ["0", "0.5", "1", "0.5", "0", "0.5", "1", "0.5"]')
+    expect(valueText('100013.5', 64, 'hex', true)).toBe('100013.5')
+    // 156.25 kHz seen at 24 MHz: a cycle has 153 samples or 154. After a hundred of them it is still where it was seen.
+    const changes = Array.from({ length: 201 }, (_v, i): [number, string] => [Math.round(20 + i * 76.8), i % 2 ? '0' : '1'])
+    const { lanes } = timeline(readWave(one(trace(0, 1, '0', ...changes), 100, 1e-9 / 0.024, 154)))
+    const shown = lanes[0].changes.slice(1)
+    expect(lanes[0].lane.freq).toBeDefined()
+    expect(Math.max(...shown.map((c, i) => Math.abs(c.at * 154 - changes[i][0])))).toBeLessThan(2)
+  })
   it('understands how somebody writes a time, and a clock', () => {
     expect(['100MHz', '100 mhz', '100', '100M', '10ns', '10 NS', '0.1GHz', '100000 kHz', '100000000Hz'].map((x) => readClock(x)! * 1e9).map((x) => Number(x.toPrecision(9)))).toEqual(Array(9).fill(10))
     for (const x of ['', '0', '-5', '100兆', 'MHz', '1e3', '0MHz', '10 m']) expect(readClock(x), x).toBe(x === '10 m' ? 1e-7 : null)
     expect([readTime('2.5 ms', 'ns'), readTime('40', 'us'), readTime('x', 'ns')].map((x) => x && Number(x.toPrecision(9)))).toEqual([2.5e-3, 4e-5, null])
+  })
+  it('has a scale that counts as it is told to', () => {
+    const at = (value: unknown, first = 0, every = 1) => scaleOf(value, 5, first, every).join(' ')
+    expect([at(0), at('0'), at(3, 2), at(true), at(undefined), at('')]).toEqual(['0 1 2 3 4', '0 1 2 3 4', '5 6 7 8 9', '1 2 3 4 5', '', ''])
+    expect([at('0 5'), at('0 5', 1), at('1 2.5'), at([0, 5])]).toEqual(['0 5 10 15 20', '5 10 15 20 25', '2.5 5.0 7.5 10.0 12.5', '0 5 10 15 20'])
+    expect([at('a b c d'), at('a b c d', 2), at(['0ns', '5ns']), at(0, 0, 2), at(1, 0, 2)]).toEqual(['a b c d ', 'c d   ', '0ns 5ns   ', '0  2  4', ' 2  4 '])
   })
   it('says which file it comes from', () => {
     const line = vcdRemark('image_md/a b.vcd', '985 ns')
@@ -239,9 +282,11 @@ describe('a diagram of it', () => {
         const width = k ? kinds[k - 1].width : 1
         for (let n = 0; n < 40; n++) {
           const t = v.from + rnd(Math.max(1, Math.floor(v.step * cells)))
+          // A change may stand a thousandth of a cell beside where it was, on the line of the cell.
+          if (all[k].times.subarray(0, all[k].count).some((x) => Math.abs(x - t) < v.step * 0.0015)) continue
           let value = 'x'
           for (let i = 0; i < all[k].count && all[k].times[i] <= t; i++) value = all[k].bits ? String.fromCharCode(all[k].bits![i]) : all[k].words[i]
-          const shown = lane.changes.findLast((c) => c.at <= (t - v.from) / v.step + 1e-4)!
+          const shown = lane.changes.findLast((c) => c.at <= (t - v.from) / v.step)!
           const is = shown.state === '=' ? shown.text : shown.state.repeat(width)
           const should = width === 1 ? value : value.padStart(width, /^[xz]/.test(value) ? value[0] : '0')
           expect(is, `${code}\n${lane.name} at ${t} of ${v.from}+${v.step}`).toBe(should)

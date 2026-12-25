@@ -26,3 +26,5 @@ body.typora-export { background-color: var(--bg-color); }
 #write blockquote:not(.md-alert) { border-left: 1px solid #858078; color: #b8b3a9; }
 /* The browser gives the numbers of lists figures of their own. */
 #write li::marker { font-variant-numeric: lining-nums tabular-nums; }
+/* The shapes in a timing diagram take a colour for the paper, not a picture of it. */
+svg.md-wave { --paper: var(--bg-color); }

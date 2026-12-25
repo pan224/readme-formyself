@@ -162,6 +162,20 @@ function wavesOf(uses: Tag[], words: Tag[], { parts, step, label }: Drawing): Ta
   return [...words.filter((x) => x[0] !== 'text'), ...[...paths.values()].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind)).map(({ kind, fill, d }): Tag => ['path', kind === 'fill' ? { style: `fill:${fill}`, d } : { class: `w-${kind}`, d }]), ...words.filter((x) => x[0] === 'text')]
 }
 
+/**
+ * What stands at the lines of the cells, or between them, from cell `first` on: a number to count from, `"0 5"` to count in steps
+ * of 5, or words. WaveDrom has it in its documentation like this, but adds a number to a text and shows 0 50 100.
+ */
+export function scaleOf(value: unknown, count: number, first = 0, every = 1): string[] {
+  const list = typeof value === 'string' ? value.trim().split(/\s+/).filter(Boolean) : Array.isArray(value) ? value.map((x) => String(x ?? '')) : typeof value === 'number' || value === true ? [String(Number(value))] : []
+  const [start, step] = list.map(Number)
+  const words = list.length > 2 || Number.isNaN(start) || Number.isNaN(step ?? 0)
+  return !list.length ? [] : Array.from({ length: count }, (_v, i) => {
+    const at = words ? first + i : start + first + i
+    return at % every ? '' : words ? list[at] ?? '' : step === undefined ? String(at) : (step * at).toFixed(list[1].split('.')[1]?.length ?? 0)
+  })
+}
+
 /** With heads that are drawn, because those of SVG are found by an id, and there may be several diagrams in a document. */
 export function arrow(x: Tag, { named }: Drawing): Tag {
   const { d, style, id } = attrsOf(x)

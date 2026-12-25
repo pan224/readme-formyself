@@ -73,6 +73,8 @@ await suite('waves', {}, {
     await wait(t, () => document.querySelectorAll('#write svg.w-timed').length === 2)
     await drawn(t, 2)
     await t.shot('waves-time')
+    // Red is only the limit that is not kept.
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write .w-table .w-bad')].map((x) => x.textContent)), ['2'])
     const svgs = await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].map((svg) => {
       const s = svg.getBoundingClientRect()
       const words = [...svg.querySelectorAll('text')].map((x) => { const r = x.getBoundingClientRect(); return { is: x.textContent, l: r.left - s.left, r: r.right - s.left, t: r.top - s.top + 3, b: r.bottom - s.top - 3 } })

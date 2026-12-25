@@ -39,6 +39,18 @@ describe('signals in real time', () => {
     // It lasts as long as the others.
     expect(read('{ signal: [{ wave: "p", freq: "100MHz" }, { wave: "0....1" }], config: { cycle: "10ns" } }').to).toBe(6)
   })
+  it('have clocks of their own that stand still at times', () => {
+    const clocks = 'cycle: "10ns", hbounds: [0, 8]'
+    expect(lane('wave: "0.p.0", freq: "100MHz"', clocks)).toBe('0:0 2:1 2.5:0 3:1 3.5:0')
+    expect(lane('wave: "0p.0", freq: "50MHz", shift: "5ns"', clocks)).toBe('0:0 2.5:1 3.5:0 4.5:1 5.5:0')
+    expect(lane('wave: "x=x", freq: "20ns"', clocks)).toBe('0:x 2:= 4:x')
+    // As long as what it has to say.
+    expect(read('{ signal: [{ wave: "0p..0", freq: "50MHz" }], config: { cycle: "10ns" } }').to).toBe(10)
+  })
+  it('have lines above and below them', () => {
+    const t = read('{ signal: [{ name: "D", wave: "01010101", over: ".2..0.3.", under: "4", ddr: true }], config: { cycle: "10ns" } }')
+    expect(t.lanes[0].rails).toEqual([{ above: true, from: 0.5, to: 2, colour: '2' }, { above: true, from: 3, to: 4, colour: '3' }, { above: false, from: 0, to: 0.5, colour: '4' }])
+  })
   it('change on both edges, later, or whenever it is said', () => {
     expect(lane('wave: "x345x", ddr: true')).toBe('0:x 0.5:3 1:4 1.5:5 2:x')
     expect(lane('wave: "x3x", ddr: true, shift: "90°"')).toBe('0:x 0.75:3 1.25:x')
@@ -82,11 +94,23 @@ describe('spans', () => {
     const [s] = spans('{ from: "a", to: "b", min: "2ns" }', '')
     expect([s.values, s.unit, s.drawn, s.wrong]).toEqual([['2', '', ''], 'ns', '', ''])
   })
+  it('are the right way round, and not measured where time has been left out', () => {
+    const wrong = (from: string, to: string, limits: string) => spans(`{ from: "${from}", to: "${to}", ${limits} }`)[0].wrong
+    expect(wrong('CLK rise 2', 'a', 'min: 1')).toBe('图上是反的：to 比 from 早 1.8 ns')
+    expect(wrong('CLK rise 2', 'a', 'max: 3')).toBe('图上是反的：to 比 from 早 1.8 ns')
+    // A hold time can be less than nothing.
+    expect(wrong('CLK rise 2', 'a', 'min: -2')).toBe('')
+    expect(wrong('CLK rise 2', 'a', 'min: -1')).toBe('图上是 -1.8 ns，小于最小值 -1 ns')
+    expect(wrong('CLK rise 2', 'a', 'typ: 1')).toBe('')
+    const [s] = read('{ signal: [{ name: "RST", wave: "10|1" }], timing: [{ name: "tRST", from: "RST fall", to: "RST rise", min: "100us" }], config: { cycle: "5ns" } }').spans
+    expect([s.values, s.unit, s.drawn, s.wrong]).toEqual([['100', '', ''], 'us', '', ''])
+  })
   it('keep limits as they are written if their units differ', () => {
     const of = (limits: string) => { const [s] = spans(`{ from: "a", to: "b", ${limits} }`); return [...s.values, s.unit] }
     expect(of('min: "1ns", typ: 2, max: "3 ns"')).toEqual(['1', '2', '3', 'ns'])
     expect(of('min: "0.5tCK", max: "3ns"')).toEqual(['0.5tCK', '', '3ns', ''])
     expect(of('max: "见表 2"')).toEqual(['', '', '见表 2', ''])
+    expect(of('min: 7812.5, max: 15625')).toEqual(['7812.5', '', '15625', 'ns'])
   })
   it('mark a stretch or a moment', () => {
     const { bands } = read('{ signal: [{ name: "C", wave: "p.." }], highlight: [{ from: 1, to: "C fall 2", text: "窗口", color: 5 }, { from: "C rise 2" }] }')

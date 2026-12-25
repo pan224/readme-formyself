@@ -4,6 +4,7 @@
  * it does not know. Everything here is counted in cells, one of which is as long as a letter of `wave`. Pure, for the checker.
  */
 import { tr } from '../../shared/i18n'
+import { clean } from '../../shared/time'
 import { lanesOf, type PlacedLane, type Wave, type WaveIssue } from './wave-source'
 
 /** `0 1 z u d`, `x`, or a box: `=` and `3` to `9`. */
@@ -19,7 +20,9 @@ export interface Change {
   typical?: boolean
   text?: unknown
 }
-export interface TimedLane extends PlacedLane { name: string; /** The first is what there is at the left edge. */ changes: Change[]; gaps: number[] }
+/** A line above or below a signal, in one of the colours 1 to 8. */
+export interface Rail { above: boolean; from: number; to: number; colour: string }
+export interface TimedLane extends PlacedLane { name: string; /** The first is what there is at the left edge. */ changes: Change[]; gaps: number[]; rails: Rail[] }
 /** A place in the diagram. Without a lane it is a time. */
 export interface Point { x: number; lane: number | null }
 export interface Span {
@@ -48,8 +51,10 @@ function amount(v: unknown): { value: number; unit: string } | null {
   const m = typeof v === 'string' ? /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(°|[a-zµμ]*)\s*$/i.exec(v) : null
   return m && { value: Number(m[1]), unit: m[2] }
 }
-/** As one writes it: no more places than anybody can measure. */
-export const tidy = (v: number) => String(Number(v.toPrecision(4)))
+/** What is measured in the drawing: no more places than anybody can read off. */
+const tidy = (v: number) => String(clean(v, 4))
+/** A number of the author, without the noise of the last places. */
+const exact = (v: number) => String(clean(v, 12))
 export const wordsOf = (x: unknown): string => (Array.isArray(x) ? x.slice(1).map(wordsOf).join('') : typeof x === 'string' || typeof x === 'number' ? String(x).replace(/<\/?\w+>/g, '') : '')
 
 interface Scale { cycle: number; unit: string }
@@ -125,6 +130,8 @@ export function timeline(w: Wave): Timeline {
     const wave = typeof lane.wave === 'string' ? lane.wave : ''
     if (Array.isArray(lane.wave)) fail(`${what(i)}是分段曲线，不能和 cycle、timing 这些字段一起用`, `${what(i)} is a curve, which does not go with fields like cycle and timing`)
     const own = lane.freq === undefined ? null : periodOf(lane.freq, scale, what(i))
+    // It goes on all the time, unless its letters say when it stands still: then each of them is as long as one of its cycles.
+    const free = own !== null && /^[pn]?\.*$/i.test(wave)
     const whole = own ?? Number(lane.period ?? 1)
     const range = (Array.isArray(lane.shift) ? lane.shift : [lane.shift ?? 0]).map((v) => cellsIn(v, scale, what(i) + tr('的 shift', ', shift'), whole)).sort((a, b) => a - b)
     if (!range.length || range.length > 3) fail(`${what(i)}的 shift 写一个值，或 [最小, 最大]，或 [最小, 典型, 最大]`, `${what(i)}: shift is one value, [min, max] or [min, typical, max]`)
@@ -136,11 +143,11 @@ export function timeline(w: Wave): Timeline {
     const times = (lane.times as unknown[] | undefined)?.map((v) => cellsIn(v, scale, what(i) + tr('的 times', ', times'), whole))
     const cell = own ?? whole * (lane.ddr ? 0.5 : 1)
     if (!cell) fail(`${what(i)}的 period 不能是 0`, `${what(i)}: period cannot be 0`)
-    return { lane, wave, own, times, cell, duty, shift: { min: range[0] - back, typical: typical - back, max: range.at(-1)! - back } }
+    return { lane, wave, own, free, times, cell, duty, shift: { min: range[0] - back, typical: typical - back, max: range.at(-1)! - back } }
   })
   // Clocks of their own go on as far as the others.
   const letters = (wave: string) => wave.replace(/[<>]/g, '').length
-  const ends = told.map((x) => (x.own !== null ? (letters(x.wave) > 1 ? letters(x.wave) : 0) : x.times ? Math.ceil((x.times.at(-1) ?? 0) + 0.25) : lettersOf(x.wave, x.cell, 0.5, [0, 0]).length))
+  const ends = told.map((x) => (x.free ? (letters(x.wave) > 1 ? letters(x.wave) : 0) : x.times ? Math.ceil((x.times.at(-1) ?? 0) + 0.25) : lettersOf(x.wave, x.cell, 0.5, [0, 0]).length))
   const end = Math.max(...ends) || 8
   const bounds = Array.isArray(w.config?.hbounds) ? w.config.hbounds.map(Number) : []
   const [from, to] = [Number.isFinite(bounds[0]) ? Math.max(0, bounds[0]) : 0, Number.isFinite(bounds[1]) ? bounds[1] : end]
@@ -148,7 +155,7 @@ export function timeline(w: Wave): Timeline {
   if (to - from > MOST_CELLS || to > MOST_CELLS * 4 || told.some((x) => Math.abs(x.shift.max) > MOST_CELLS || Math.abs(x.shift.min) > MOST_CELLS) || told.reduce((sum, x) => sum + (x.own !== null || CLOCK.test(x.wave) ? 2 * to / x.cell : 0), 0) > MOST_CHANGES) fail('这张图太长了，画不下', 'This diagram is too long to be drawn')
 
   const nodes = new Map<string, Point>()
-  const lanes = told.map(({ lane, wave, own, times, cell, duty, shift }, i): TimedLane => {
+  const lanes = told.map(({ lane, wave, own, free, times, cell, duty, shift }, i): TimedLane => {
     const reach: [number, number] = [Math.min(0, from - shift.max - cell), to - shift.min + cell]
     let read: Letters
     if (times && own === null) {
@@ -159,21 +166,24 @@ export function timeline(w: Wave): Timeline {
       read = lettersOf(states.join(''), 1, 0.5, [0, 0])
       read.changes.forEach((c, k) => { c.at = c.min = c.max = k ? times[k - 1] : 0 })
       read.starts = read.changes.map((c) => c.at)
-    } else read = lettersOf(own === null ? wave : CLOCK.test(wave[0] ?? '') ? wave[0] : 'p', cell, duty, reach)
+    } else read = lettersOf(!free ? wave : CLOCK.test(wave[0] ?? '') ? wave[0] : 'p', cell, duty, reach)
     const data = typeof lane.data === 'string' ? lane.data.trim().split(/\s+/) : Array.isArray(lane.data) ? lane.data : []
     let box = 0
     for (const c of read.changes) if (isBox(c.state)) c.text = data[box++]
     // What is the same goes on, but each sign for a box begins a new one.
     const kept = read.changes.filter((c, k, all) => !k || isBox(c.state) || c.state !== all[k - 1].state)
-    const moved = kept.map((c, k): Change => (k || c.at < 0 || CLOCK.test(wave[0] ?? '') || own !== null ? { ...c, at: c.at + shift.typical, min: c.min + shift.min, max: c.max + shift.max, typical: Array.isArray(lane.shift) && lane.shift.length === 3 } : { ...c, at: -Infinity, min: -Infinity, max: -Infinity }))
+    const moved = kept.map((c, k): Change => (k || c.at < 0 || CLOCK.test(wave[0] ?? '') || free ? { ...c, at: c.at + shift.typical, min: c.min + shift.min, max: c.max + shift.max, typical: Array.isArray(lane.shift) && lane.shift.length === 3 } : { ...c, at: -Infinity, min: -Infinity, max: -Infinity }))
     if (typeof lane.node === 'string') {
-      const starts = own !== null ? Array.from({ length: Math.min(lane.node.length, MOST_CELLS) }, (_v, k) => k * own) : read.starts;
-      [...lane.node.replace(/[<>]/g, '')].forEach((c, k) => { if (c !== '.' && k < starts.length) nodes.set(c, { x: starts[k] + (k || CLOCK.test(wave[0] ?? '') || own !== null ? shift.typical : Math.max(0, shift.typical)), lane: i }) })
+      const starts = free ? Array.from({ length: Math.min(lane.node.length, MOST_CELLS) }, (_v, k) => k * cell) : read.starts;
+      [...lane.node.replace(/[<>]/g, '')].forEach((c, k) => { if (c !== '.' && k < starts.length) nodes.set(c, { x: starts[k] + (k || CLOCK.test(wave[0] ?? '') || free ? shift.typical : Math.max(0, shift.typical)), lane: i }) })
     }
     // What there is at the edge on the left. Before its first tick a clock is at the other level.
     const first = moved.findLastIndex((c) => c.at < from)
     const begin: Change = first >= 0 ? moved[first] : { at: from, min: from, max: from, state: moved[0] ? (/[01]/.test(moved[0].state) ? String(1 - Number(moved[0].state)) : moved[0].state) : '' }
-    return { lane, depth: placed[i].depth, name: names[i], gaps: read.gaps.map((g) => g + shift.typical), changes: [{ ...begin, at: from, min: from, max: from, sharp: false, arrow: false }, ...moved.slice(first + 1).filter((c) => c.at < to)] }
+    const rails = (['over', 'under'] as const).flatMap((key) => (typeof lane[key] !== 'string' ? [] : [...lane[key].matchAll(/([^.0])\.*/g)].map((m): Rail => ({
+      above: key === 'over', from: Math.max(from, m.index * cell + shift.typical), to: Math.min(to, (m.index + m[0].length) * cell + shift.typical), colour: m[1]
+    })))).filter((r) => r.to > r.from)
+    return { lane, depth: placed[i].depth, name: names[i], rails, gaps: read.gaps.map((g) => g + shift.typical), changes: [{ ...begin, at: from, min: from, max: from, sharp: false, arrow: false }, ...moved.slice(first + 1).filter((c) => c.at < to)] }
   })
 
   const point = (ref: unknown, where: string): Point => {
@@ -204,16 +214,19 @@ export function timeline(w: Wave): Timeline {
     const limits = [x.min, x.typ, x.max].map((v) => ({ v, a: amount(v) }))
     const units = new Set(limits.flatMap(({ v, a }) => (v === undefined || v === null ? [] : [a ? a.unit || wordsOf(x.unit) || scale.unit : '?'])))
     const unit = units.size === 1 && !units.has('?') ? [...units][0] : ''
-    const values = limits.map(({ v, a }) => (v === undefined || v === null ? '' : a && unit ? tidy(a.value) : a && !a.unit ? tidy(a.value) + (scale.unit && ' ' + scale.unit) : wordsOf(v))) as Span['values']
+    const values = limits.map(({ v, a }) => (v === undefined || v === null ? '' : a && unit ? exact(a.value) : a && !a.unit ? exact(a.value) + (scale.unit && ' ' + scale.unit) : wordsOf(v))) as Span['values']
     const long = Math.abs(b.x - a.x)
-    const drawn = scale.cycle ? `${tidy(long * scale.cycle)} ${scale.unit}` : ''
+    // Where time has been left out, nobody can measure.
+    const torn = lanes.some((l, k) => (a.lane === null && b.lane === null || k === a.lane || k === b.lane) && l.gaps.some((g) => g > Math.min(a.x, b.x) && g < Math.max(a.x, b.x)))
+    const drawn = scale.cycle && !torn ? `${tidy(long * scale.cycle)} ${scale.unit}` : ''
     let wrong = ''
     // Without a scale it is a sketch.
-    if (scale.cycle) {
+    if (drawn) {
       const limit = (k: 0 | 2) => { const { a } = limits[k]; return a && (!a.unit || a.unit.toLowerCase() === 'tck' || Object.hasOwn(SECONDS, a.unit.toLowerCase())) ? cellsIn(a.unit || !unit || unit === scale.unit ? limits[k].v : a.value + unit, scale, where) : null }
       const [least, most] = [limit(0), limit(2)]
       const both = (k: 0 | 2) => values[k] + (unit && ' ' + unit)
-      if (least !== null && long < least - 1e-6) wrong = tr(`图上是 ${drawn}，小于最小值 ${both(0)}`, `${drawn} as drawn, less than the smallest value ${both(0)}`)
+      if ((least ?? 0) >= 0 && (least !== null || most !== null) && b.x < a.x - 1e-6) wrong = tr(`图上是反的：to 比 from 早 ${drawn}`, `The wrong way round as drawn: to comes ${drawn} before from`)
+      else if (least !== null && (b.x < a.x ? -long : long) < least - 1e-6) wrong = tr(`图上是 ${b.x < a.x ? '-' : ''}${drawn}，小于最小值 ${both(0)}`, `${b.x < a.x ? '-' : ''}${drawn} as drawn, less than the smallest value ${both(0)}`)
       else if (most !== null && long > most + 1e-6) wrong = tr(`图上是 ${drawn}，大于最大值 ${both(2)}`, `${drawn} as drawn, more than the largest value ${both(2)}`)
     }
     return { from: a, to: b, name, text: wordsOf(x.text), values, unit, drawn, wrong }
