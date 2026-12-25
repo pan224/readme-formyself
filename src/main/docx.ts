@@ -1,0 +1,172 @@
+/**
+ * Pandoc takes fonts, margins and headers from a Word template, but it reckons with styles that only its own template
+ * has. Where they are missing, tables have no lines, lists and captions are indented like the text, numbers of notes
+ * stand on the line, and with lines of a fixed height only a slice of each picture is seen. This puts that right in the
+ * finished file. Pure: bytes in, bytes out.
+ */
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
+
+interface Entry { name: Buffer; flags: number; method: number; time: number; crc: number; size: number; packed: Buffer }
+
+/** The files in an archive, packed as they are. Null if this is none of the plain sort that Word and Pandoc write. */
+export function readZip(buf: Buffer): Entry[] | null {
+  let end = buf.length - 22
+  while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--
+  if (end < 0) return null
+  const out: Entry[] = []
+  let at = buf.readUInt32LE(end + 16)
+  try {
+    for (let i = buf.readUInt16LE(end + 10); i > 0; i--) {
+      if (buf.readUInt32LE(at) !== 0x02014b50) return null
+      const [flags, method, time, crc, packed, size, name, extra, note, local] = [buf.readUInt16LE(at + 8), buf.readUInt16LE(at + 10), buf.readUInt32LE(at + 12), buf.readUInt32LE(at + 16), buf.readUInt32LE(at + 20),
+        buf.readUInt32LE(at + 24), buf.readUInt16LE(at + 28), buf.readUInt16LE(at + 30), buf.readUInt16LE(at + 32), buf.readUInt32LE(at + 42)]
+      // Locked, or so large that the numbers do not fit here.
+      if (flags & 1 || local === 0xffffffff || packed === 0xffffffff) return null
+      const data = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+      out.push({ name: buf.subarray(at + 46, at + 46 + name), flags, method, time, crc, size, packed: buf.subarray(data, data + packed) })
+      at += 46 + name + extra + note
+    }
+  } catch { return null }
+  return out
+}
+export const unpack = ({ method, packed }: Entry): Buffer => (method ? inflateRawSync(packed) : packed)
+
+export function writeZip(entries: Entry[]): Buffer {
+  const parts: Buffer[] = []
+  const list: Buffer[] = []
+  let at = 0
+  for (const e of entries) {
+    const head = Buffer.alloc(26)
+    head.writeUInt16LE(20, 0)
+    // The sizes stand here and not behind the data.
+    head.writeUInt16LE(e.flags & ~8, 2)
+    head.writeUInt16LE(e.method, 4)
+    head.writeUInt32LE(e.time, 6)
+    head.writeUInt32LE(e.crc, 10)
+    head.writeUInt32LE(e.packed.length, 14)
+    head.writeUInt32LE(e.size, 18)
+    head.writeUInt16LE(e.name.length, 22)
+    parts.push(Buffer.from('PK\x03\x04', 'latin1'), head, e.name, e.packed)
+    const place = Buffer.alloc(14)
+    place.writeUInt32LE(at, 10)
+    list.push(Buffer.from('PK\x01\x02\x14\x00', 'latin1'), head, place, e.name)
+    at += 30 + e.name.length + e.packed.length
+  }
+  const table = Buffer.concat(list)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(table.length, 12)
+  end.writeUInt32LE(at, 16)
+  return Buffer.concat([...parts, table, end])
+}
+
+const attr = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1]
+const NO_INDENT = '<w:ind w:firstLineChars="0" w:firstLine="0"/>'
+
+interface Style { id: string; type: string; name: string; xml: string }
+function stylesOf(xml: string): Style[] {
+  return [...xml.matchAll(/<w:style\s[^>]*>[^]*?<\/w:style>/g)].map(([x]) => {
+    const tag = x.slice(0, x.indexOf('>') + 1)
+    return { id: attr(tag, 'w:styleId') ?? '', type: attr(tag, 'w:type') ?? '', name: (/<w:name\s+w:val="([^"]*)"/.exec(x)?.[1] ?? '').toLowerCase(), xml: x }
+  })
+}
+
+/** What a paragraph gets from its style and those it is based on: an attribute of `<w:ind>` or `<w:spacing>`. */
+function inherited(styles: Map<string, Style>, id: string | undefined, element: string, name: string, defaults: string): string | undefined {
+  for (let s = styles.get(id ?? ''), i = 0; s && i < 20; s = styles.get(/<w:basedOn\s+w:val="([^"]*)"/.exec(s.xml)?.[1] ?? ''), i++) {
+    const tag = new RegExp(`<w:${element}\\s[^>]*>`).exec(s.xml)?.[0]
+    const value = tag && attr(tag, name)
+    if (value !== undefined) return value
+  }
+  const tag = new RegExp(`<w:${element}\\s[^>]*>`).exec(/<w:pPrDefault>[^]*?<\/w:pPrDefault>/.exec(defaults)?.[0] ?? '')?.[0]
+  return tag && attr(tag, name)
+}
+
+/** Puts properties into a paragraph, in the order that Word asks for: `<w:spacing>`, `<w:ind>`, and only then `<w:jc>` and the like. */
+function withProperties(p: string, xml: string): string {
+  const own = /^<w:p(?:\s[^>]*)?>\s*<w:pPr>([^]*?)<\/w:pPr>/.exec(p)
+  if (!own) return p.replace(/^<w:p(?:\s[^>]*)?>/, (m) => `${m}<w:pPr>${xml}</w:pPr>`)
+  const from = own.index + own[0].length - '</w:pPr>'.length - own[1].length
+  const later = own[1].search(/<w:(?:contextualSpacing|mirrorIndents|suppressOverlap|jc|textDirection|textAlignment|textboxTightWrap|outlineLvl|divId|cnfStyle|rPr|sectPr|pPrChange)\b/)
+  const at = from + (later < 0 ? own[1].length : later)
+  return p.slice(0, at) + xml + p.slice(at)
+}
+
+export function finishWord(file: Buffer): Buffer {
+  const entries = readZip(file)
+  const find = (name: string) => entries?.find((e) => e.name.toString() === name)
+  const [stylesFile, documentFile, notesFile] = ['word/styles.xml', 'word/document.xml', 'word/footnotes.xml'].map(find)
+  if (!entries || !stylesFile || !documentFile) return file
+  let styles = unpack(stylesFile).toString('utf8')
+  const texts = [documentFile, notesFile].map((e) => (e ? unpack(e).toString('utf8') : ''))
+
+  const all = stylesOf(styles)
+  const byName = (type: string, ...names: string[]) => all.find((s) => s.type === type && names.includes(s.name))?.id
+  const normal = all.find((s) => s.type === 'paragraph' && /^<w:style\s[^>]*w:default="(?:1|true|on)"/.test(s.xml))?.id ?? byName('paragraph', 'normal') ?? 'Normal'
+  const body = byName('paragraph', 'body text') ?? normal
+  const caption = byName('paragraph', 'caption')
+  const byId = new Map(all.map((s) => [s.id, s]))
+  const of = (element: string, name: string, id = body) => inherited(byId, id, element, name, styles)
+  /** Lines of a fixed height: of whatever is higher only a slice is seen. */
+  const fixed = [body, normal].map((id) => (of('spacing', 'w:lineRule', id) === 'exact' ? of('spacing', 'w:line', id) : undefined)).find((x) => x)
+  const indented = [body, normal].some((id) => [of('ind', 'w:firstLineChars', id), of('ind', 'w:firstLine', id)].some((x) => Number(x ?? 0) > 0))
+
+  const paragraph = (name: string, properties: string, look = '', base = normal) => [name, 'paragraph', `<w:basedOn w:val="${base}"/><w:qFormat/><w:pPr>${properties}</w:pPr>${look && `<w:rPr>${look}</w:rPr>`}`]
+  const letters = (name: string, look: string) => [name, 'character', `<w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:rPr>${look}</w:rPr>`]
+  const line = (side: string) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`
+  const grid = byName('table', 'table grid') ?? byName('table', 'normal table')
+  const centred = `${NO_INDENT}<w:jc w:val="center"/>`
+  const wanted: Record<string, string[]> = {
+    ...(body !== normal ? { FirstParagraph: ['First Paragraph', 'paragraph', `<w:basedOn w:val="${body}"/><w:qFormat/>`] } : {}),
+    Compact: paragraph('Compact', `<w:spacing w:before="0" w:after="0"/>${NO_INDENT}`),
+    BlockText: paragraph('Block Text', '<w:ind w:left="480" w:right="480"/>'),
+    ImageCaption: paragraph('Image Caption', centred, '', caption),
+    TableCaption: paragraph('Table Caption', `<w:keepNext/>${centred}`, '', caption),
+    Figure: paragraph('Figure', centred),
+    CaptionedFigure: paragraph('Captioned Figure', `<w:keepNext/>${centred}`),
+    Author: paragraph('Author', centred),
+    Date: paragraph('Date', centred),
+    TOCHeading: paragraph('TOC Heading', centred, '<w:b/>'),
+    FootnoteText: paragraph('footnote text', `<w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${NO_INDENT}<w:jc w:val="left"/>`, '<w:sz w:val="18"/><w:szCs w:val="18"/>'),
+    FootnoteReference: letters('footnote reference', '<w:vertAlign w:val="superscript"/>'),
+    Hyperlink: letters('Hyperlink', '<w:color w:val="0563C1"/><w:u w:val="single"/>'),
+    VerbatimChar: letters('Verbatim Char', '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>'),
+    Table: ['Table', 'table', `${grid ? `<w:basedOn w:val="${grid}"/>` : ''}<w:tblPr><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(line).join('')}</w:tblBorders>` +
+      '<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>']
+  }
+  const used = new Set([...texts, styles].flatMap((x) => [...x.matchAll(/<w:(?:pStyle|rStyle|tblStyle|basedOn|link)\s+w:val="([^"]*)"/g)].map((m) => m[1])))
+  const added = Object.entries(wanted).filter(([id]) => used.has(id) && !byId.has(id))
+    .map(([id, [name, type, rest]]) => `<w:style w:type="${type}" w:customStyle="1" w:styleId="${id}"><w:name w:val="${name}"/>${rest}</w:style>`)
+  // Pandoc bases its style for code on one that a template in Chinese has under another id.
+  styles = styles.replace(/(<w:name\s+w:val="Source Code"\s*\/>\s*<w:basedOn\s+w:val=")[^"]*("\s*\/>[^]*?<w:pPr>\s*<w:wordWrap\s+w:val="off"\s*\/>)(\s*<\/w:pPr>)/, (_m, a, b, c) => `${a}${normal}${b}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${NO_INDENT}<w:jc w:val="left"/>${c}`)
+    .replace('</w:styles>', () => added.join('') + '</w:styles>')
+
+  // What of a page there is for a picture, in the units in which Word gives its size.
+  const page = (/<w:sectPr[^]*?<\/w:sectPr>/g[Symbol.match](texts[0]) ?? []).at(-1) ?? ''
+  const room = (size: string, a: string, b: string) => {
+    const [whole, first, second] = [[/<w:pgSz\s[^>]*>/, size], [/<w:pgMar\s[^>]*>/, a], [/<w:pgMar\s[^>]*>/, b]].map(([re, name]) => Number(attr((re as RegExp).exec(page)?.[0] ?? '', name as string)))
+    const left = (whole - Math.abs(first) - Math.abs(second)) * 635
+    return left > 0 ? left : Infinity
+  }
+  const [wide, high] = [room('w:w', 'w:left', 'w:right'), room('w:h', 'w:top', 'w:bottom') * .93]
+  const [document, notes] = texts.map((text) => text.replace(/<w:p(?:\s[^>]*)?>[^]*?<\/w:p>/g, (p) => {
+    const picture = p.includes('<w:drawing')
+    const spacing = fixed && (picture || p.includes('<m:oMath')) ? `<w:spacing w:line="${fixed}" w:lineRule="atLeast"/>` : ''
+    const indent = indented && (p.includes('<w:numPr>') || picture && !p.includes('<w:t>') && !p.includes('<w:t ')) ? '<w:ind w:firstLineChars="0"/>' : ''
+    if (spacing || indent) p = withProperties(p, spacing + indent)
+    return !picture ? p : p.replace(/<w:drawing[^]*?<\/w:drawing>/g, (d) => {
+      const size = /<wp:extent\s[^>]*>/.exec(d)?.[0] ?? ''
+      const [cx, cy] = [Number(attr(size, 'cx')), Number(attr(size, 'cy'))]
+      const by = Math.min(1, wide / cx, high / cy)
+      return !(by < 1) ? d : d.replace(/<(?:wp:extent|a:ext)\s[^>]*>/g, (tag) => tag.replace(/\s(c[xy])="(\d+)"/g, (_m, k, v) => ` ${k}="${Math.round(Number(v) * by)}"`))
+    })
+  }))
+
+  const put = (e: Entry | undefined, text: string) => { if (e) { const data = Buffer.from(text, 'utf8'); Object.assign(e, { method: 8, size: data.length, crc: crc32(data), packed: deflateRawSync(data) }) } }
+  put(stylesFile, styles)
+  put(documentFile, document)
+  put(notesFile, notes)
+  return writeZip(entries)
+}

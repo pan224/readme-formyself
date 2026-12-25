@@ -81,6 +81,8 @@ export interface Settings {
   codeWrap: boolean
   // Export
   pandocPath: string
+  /** A Word document whose styles, margins and headers exported ones get. Empty: those of Pandoc. */
+  wordTemplate: string
   pdfPageSize: 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal'
   pdfMargin: number
   pdfHeaderFooter: boolean

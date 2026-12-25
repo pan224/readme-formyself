@@ -86,6 +86,35 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
   return job
 }
 
+/** A diagram as a picture on white, for formats that cannot take the drawing itself. `css`: the stylesheet it takes its colours from. */
+export async function diagramPicture(lang: string, code: string, css: string): Promise<{ src: string; width: number } | null> {
+  const svg = new DOMParser().parseFromString(await renderDiagram(lang, code, false), 'text/html').querySelector('svg')
+  if (!svg) return null
+  const [, , w, h] = (svg.getAttribute('viewBox') ?? '').split(/[\s,]+/).map(Number)
+  const [width, height] = [w || parseFloat(svg.getAttribute('width') ?? ''), h || parseFloat(svg.getAttribute('height') ?? '')]
+  if (!(width > 0 && height > 0)) return null
+  svg.setAttribute('width', String(width))
+  svg.setAttribute('height', String(height))
+  svg.style.maxWidth = ''
+  const style = document.createElementNS('http://www.w3.org/2000/svg', 'style')
+  style.textContent = css
+  svg.prepend(style)
+  const picture = new Image()
+  // As an address of its own kind, not a blob: what a page has drawn from that may not be read again when there is HTML in it.
+  picture.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))
+  await picture.decode()
+  const canvas = document.createElement('canvas')
+  // Sharp on paper, but within what a canvas can hold.
+  const scale = Math.min(3, 8000 / width, 8000 / height)
+  canvas.width = Math.ceil(width * scale)
+  canvas.height = Math.ceil(height * scale)
+  const paint = canvas.getContext('2d')!
+  paint.fillStyle = '#fff'
+  paint.fillRect(0, 0, canvas.width, canvas.height)
+  paint.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  return { src: canvas.toDataURL('image/png'), width: Math.round(width) }
+}
+
 const purify = DOMPurify()
 purify.addHook('afterSanitizeAttributes', (el) => {
   if (el.tagName === 'IFRAME') {

@@ -33,7 +33,7 @@ Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在�
 - **版面**：正文宽度可调，从窗口的 40% 到占满；白天、黑夜各选一个主题，也可以跟随系统切换。
 - **粘贴**：Excel 表格、网页和 Word 内容转成 Markdown；选中文字再粘贴网址，就成了链接。
 - **表格**：列宽按内容分配，短列保持一行，长列换行；列很多时横向滚动。
-- **导出**：PDF、HTML、PNG。安装 [Pandoc](https://pandoc.org) 后还有 Word、EPUB、LaTeX 等格式。
+- **导出**：PDF、HTML、PNG。安装 [Pandoc](https://pandoc.org) 后还有 Word、EPUB、LaTeX 等格式；Word 可以用自己单位的模板，流程图作为图片带过去。
 - **专注**：专注模式、打字机模式、字数统计、中英文界面。
 
 ## 主题

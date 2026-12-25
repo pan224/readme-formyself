@@ -60,6 +60,7 @@ export const defaultSettings: Settings = {
   codeLineNumbers: false,
   codeWrap: true,
   pandocPath: '',
+  wordTemplate: '',
   pdfPageSize: 'A4',
   pdfMargin: 15,
   pdfHeaderFooter: false,

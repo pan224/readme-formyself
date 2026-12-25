@@ -1,7 +1,7 @@
 /** Files from and for other programs: encodings, Word and web pages, pictures of whole documents. */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { crc32, deflateSync } from 'node:zlib'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import iconv from 'iconv-lite'
 import { assert, output, root, start, suite } from './harness.mjs'
@@ -290,6 +290,69 @@ ${line}
       const xml = execFileSync('pandoc', ['-f', 'docx', '-t', 'native', await exportTo(t, 'docx', 'sizes.docx')], { encoding: 'utf8' })
       const widths = [...xml.matchAll(/"width"\s*,\s*"([\d.]+)in"/g)].map((m) => Math.round(Number(m[1]) * 96))
       assert.deepEqual(widths, Object.values(sizes))
+    },
+    'Word gets the looks of a template, and diagrams as pictures': async (t) => {
+      const { readZip, unpack, writeZip } = await import('../../src/main/docx.ts')
+      const inside = (file) => Object.fromEntries(readZip(readFileSync(file)).map((e) => [e.name.toString(), unpack(e)]))
+      // As an office would hand it out: the text indented, lines of a fixed height, and none of Pandoc's own styles.
+      const template = join(t.work, '模板 1.docx')
+      execFileSync('pandoc', ['-o', template, '--print-default-data-file', 'reference.docx'])
+      const files = readZip(readFileSync(template))
+      const change = (name, fn) => { const e = files.find((x) => x.name.toString() === name); const data = Buffer.from(fn(unpack(e).toString('utf8'))); Object.assign(e, { method: 0, size: data.length, crc: crc32(data), packed: data }) }
+      change('word/styles.xml', (x) => x.replace(/<w:style [^>]*w:styleId="(?:BodyText|FirstParagraph|Compact|Table|Figure|CaptionedFigure|ImageCaption|VerbatimChar)"[^]*?<\/w:style>/g, '')
+        .replace(/(<w:name w:val="Normal"\s*\/>)/, '$1<w:pPr><w:spacing w:line="520" w:lineRule="exact"/><w:ind w:firstLineChars="200"/></w:pPr>'))
+      change('word/document.xml', (x) => x.replace(/<w:sectPr\s*\/>|<w:sectPr[^]*?<\/w:sectPr>/, '<w:sectPr><w:pgSz w:w="8000" w:h="11000"/><w:pgMar w:top="1000" w:right="1111" w:bottom="1000" w:left="1222" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr>'))
+      writeFileSync(template, writeZip(files))
+      const md = '甲 `x` 与 $\\frac{a}{b}$\n\n- 一\n- 二\n\n| a |\n|---|\n| 1 |\n\n```mermaid\ngraph LR\n  A[采样] --> B[滤波]\n```\n\n```c\nint x;\n```\n'
+      await t.load(md)
+      await t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, template)
+      await t.cmd('wordTemplate')
+      await wait(t, () => window.__app.settings.wordTemplate.endsWith('模板 1.docx'))
+      // The preferences show it, with a button for another one.
+      const [prefs] = await Promise.all([t.app.waitForEvent('window'), t.cmd('preferences')])
+      await prefs.locator('#prefs-nav button', { hasText: '导出' }).click()
+      assert.equal(await prefs.locator('.row-file #pref-wordTemplate').inputValue(), template)
+      await prefs.screenshot({ path: join(output, 'prefs-export.png') })
+      await t.app.evaluate(() => { globalThis.__asked = 0 })
+      await t.app.evaluate(({ dialog }) => { const before = dialog.showOpenDialog; dialog.showOpenDialog = async (...a) => { globalThis.__asked++; return before(...a) } })
+      await prefs.locator('#choose-wordTemplate').click()
+      for (let i = 0; i < 60 && !(await t.app.evaluate(() => globalThis.__asked)); i++) await t.page.waitForTimeout(25)
+      assert.equal(await t.app.evaluate(() => globalThis.__asked), 1)
+      await prefs.close()
+      const made = inside(await exportTo(t, 'docx', 'styled.docx'))
+      const [doc, styles] = ['word/document.xml', 'word/styles.xml'].map((x) => made[x].toString('utf8'))
+      assert.match(doc, /<w:pgMar[^>]*w:left="1222"/)
+      for (const id of ['Compact', 'Table', 'VerbatimChar', 'Figure']) assert.match(styles, new RegExp(`w:styleId="${id}"`), id)
+      assert.match(doc, /<\/w:numPr><w:ind w:firstLineChars="0"\/>/)
+      // The diagram, narrower than the page of the template, and in lines that make room for it.
+      assert.equal(doc.match(/<w:drawing/g).length, 1)
+      assert.ok(Number(/<wp:extent cx="(\d+)"/.exec(doc)[1]) <= (8000 - 1111 - 1222) * 635)
+      assert.match(doc.slice(0, doc.indexOf('<w:drawing')).split('<w:p>').at(-1), /w:lineRule="atLeast"/)
+      assert.equal(doc.replace(/<[^>]*>/g, '').includes('graph LR'), false)
+      assert.equal(Object.keys(made).filter((x) => x.startsWith('word/media/')).length, 1)
+      // The colours are those of the page: its boxes have the ground of code, and not the violet of Mermaid.
+      const picture = 'data:image/png;base64,' + made[Object.keys(made).find((x) => x.startsWith('word/media/'))].toString('base64')
+      const colours = await t.page.evaluate(async (src) => {
+        const i = new Image(); i.src = src; await i.decode()
+        const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d'); c.drawImage(i, 0, 0)
+        const { data } = c.getImageData(0, 0, i.width, i.height); let dark = 0, coloured = 0
+        for (let k = 0; k < data.length; k += 4) { const [r, g, b] = data.subarray(k, k + 3); if (r + g + b < 300) dark++; if (Math.max(r, g, b) - Math.min(r, g, b) > 30) coloured++ }
+        return { dark: dark / data.length * 4, coloured: coloured / data.length * 4, corner: [...data.subarray(0, 4)].join() }
+      }, picture)
+      assert.ok(colours.dark > .003 && colours.coloured < .002 && colours.corner === '255,255,255,255', JSON.stringify(colours))
+      // In a text the source stays.
+      assert.match(readFileSync(await exportTo(t, 'latex', 'diagram.tex'), 'utf8'), /graph LR/)
+      // A template that has gone is said, and nothing is written.
+      rmSync(template)
+      await t.app.evaluate(({ dialog }) => { globalThis.__said = []; dialog.showErrorBox = (_t, text) => globalThis.__said.push(text) })
+      await t.saveTo(join(t.work, 'none.docx'))
+      await t.cmd('export', 'docx')
+      for (let i = 0; i < 100 && !(await t.app.evaluate(() => globalThis.__said.length)); i++) await t.page.waitForTimeout(50)
+      assert.match(await t.app.evaluate(() => globalThis.__said[0]), /找不到 Word 模板：\n.*模板 1\.docx/)
+      assert.equal(existsSync(join(t.work, 'none.docx')), false)
+      await t.cmd('wordTemplate', '')
+      await wait(t, () => window.__app.settings.wordTemplate === '')
+      assert.equal(await t.text(), md)
     },
     'a picture taller than a page of Word is made to fit': async (t) => {
       for (const [name, w, h] of [['tall', 700, 4000], ['phone', 1080, 2400], ['small', 200, 100], ['column', 400, 800]]) writeFileSync(join(t.work, name + '.png'), png(w, h))

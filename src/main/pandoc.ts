@@ -8,7 +8,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { tr } from '../shared/i18n'
 import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
-import { decode } from './files'
+import { finishWord, readZip } from './docx'
+import { decode, lookFor, noAnswer } from './files'
 import { localPath } from './images'
 import { serverOf } from './protocol'
 import { settings } from './store'
@@ -88,9 +89,38 @@ const guarded = (html: string, source: string | null): string =>
   mapSources(html, (raw) => (isAway(plainAddress(raw), source) ? '' : raw))
   .replace(/<iframe\b[^>]*>\s*<\/iframe>/g, (m) => { const src = / src="([^"]*)"/.exec(m)?.[1]; return src ? `<a href="${src}">${src}</a>` : '' })
 
+/** The Word file that gives the looks, copied: while it is open in Word, Pandoc may not read it. */
+async function wordTemplate(copy: string): Promise<boolean> {
+  const from = settings.wordTemplate
+  if (!from) return false
+  const fail = (zh: string, en: string) => new Error(`${tr(zh, en)}\n${from}\n\n${tr('可以在“文件 → 导出 → Word 模板”里另选一个，或选“不使用”。', 'Choose another one in File → Export → Word Template, or none.')}`)
+  const there = await lookFor(from)
+  if (there === undefined) throw fail(`打不开 Word 模板。${noAnswer()}`, `Cannot open the Word template. ${noAnswer()}`)
+  if (!there) throw fail('找不到 Word 模板：', 'The Word template is not there:')
+  const buf = await readFile(from).catch(() => null)
+  if (!buf || !readZip(buf)?.some((e) => e.name.toString() === 'word/styles.xml')) throw fail('这个文件不能用作 Word 模板，需要 .docx 或 .dotx：', 'This file cannot be a Word template, which has to be .docx or .dotx:')
+  await writeFile(copy, buf)
+  return true
+}
+
 export async function convertTo(format: string, r: ExportRequest, path: string): Promise<void> {
+  if (format === 'docx') {
+    const temp = join(app.getPath('temp'), `cinnabar-${randomUUID()}`)
+    const [template, made] = [temp + '-template.docx', temp + '.docx']
+    try {
+      if (await wordTemplate(template)) {
+        await convert(format, r, made, ['--reference-doc', template])
+        await writeFile(path, finishWord(await readFile(made)))
+        return
+      }
+    } finally { await Promise.all([template, made].map((x) => rm(x, { force: true }))) }
+  }
+  await convert(format, r, path)
+}
+
+async function convert(format: string, r: ExportRequest, path: string, more: string[] = []): Promise<void> {
   const dir = r.sourcePath ? dirname(r.sourcePath) : undefined
-  await pandoc(['-f', 'html', '-t', format, '--standalone', '-o', path, ...(dir ? ['--resource-path', dir] : []), ...(r.toc ? ['--toc', '--metadata', `toc-title=${tr('目录', 'Contents')}`] : []),
+  await pandoc(['-f', 'html', '-t', format, '--standalone', '-o', path, ...more, ...(dir ? ['--resource-path', dir] : []), ...(r.toc ? ['--toc', '--metadata', `toc-title=${tr('目录', 'Contents')}`] : []),
     ...Object.entries(r.meta ?? {}).flatMap(([k, v]) => ['--metadata', `${k}=${v}`])], EXPORT_FILTER, guarded(r.html, r.sourcePath), dir)
 }
 

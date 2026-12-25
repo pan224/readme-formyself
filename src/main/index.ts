@@ -118,6 +118,15 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
   },
   colorMode: (_w, v) => applySettings({ colorMode: v as Settings['colorMode'] }),
   imageInsertAction: (_w, v) => applySettings({ imageInsertAction: v as Settings['imageInsertAction'] }),
+  wordTemplate: async (w, path) => {
+    if (typeof path === 'string') { applySettings({ wordTemplate: path }); refreshMenu(); return }
+    const owner = prefs?.isFocused() ? prefs : w?.win
+    const options: Electron.OpenDialogOptions = {
+      title: tr('选择 Word 模板', 'Choose a Word Template'), properties: ['openFile'], ...(settings.wordTemplate ? { defaultPath: settings.wordTemplate } : {}), filters: [{ name: tr('Word 文档', 'Word documents'), extensions: ['docx', 'dotx'] }]
+    }
+    const [chosen] = (await (owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options))).filePaths
+    if (chosen) { applySettings({ wordTemplate: chosen }); refreshMenu() }
+  },
   toggleSpellcheck: () => applySettings({ spellcheck: !settings.spellcheck }),
   openThemeFolder: () => shell.openPath(userDir('themes')),
   openConfig: () => shell.openPath(ensureConfFile()),

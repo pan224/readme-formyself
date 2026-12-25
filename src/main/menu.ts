@@ -50,7 +50,12 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('导出', 'Export'), [
         exp('pdf', 'PDF'), exp('html', 'HTML'), exp('html-plain', tr('HTML（不含样式）', 'HTML (without styles)')), exp('image', tr('图像', 'Image')), sep,
         exp('docx', 'Word (.docx)'), exp('odt', 'OpenDocument (.odt)'), exp('rtf', 'RTF (.rtf)'), exp('epub', 'Epub (.epub)'), exp('latex', 'LaTeX (.tex)'), sep,
-        exp('mediawiki', 'Media Wiki'), exp('rst', 'reStructuredText'), exp('textile', 'Textile'), exp('opml', 'OPML')
+        exp('mediawiki', 'Media Wiki'), exp('rst', 'reStructuredText'), exp('textile', 'Textile'), exp('opml', 'OPML'), sep,
+        sub(tr('Word 模板', 'Word Template'), [
+          radio('wordTemplate', tr('不使用', 'None'), !settings.wordTemplate, ''),
+          ...(settings.wordTemplate ? [radio('wordTemplate', place(settings.wordTemplate), true, settings.wordTemplate)] : []), sep,
+          cmd('wordTemplate', tr('选择…', 'Choose…'))
+        ])
       ]),
       cmd('print', tr('打印…', 'Print…')), sep,
       cmd('preferences', tr('偏好设置…', 'Preferences…')), sep,

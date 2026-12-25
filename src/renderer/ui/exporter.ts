@@ -4,7 +4,9 @@ import type { ExportFormat, Settings } from '../../shared/types'
 import type { Editor } from '../editor/editor'
 import { escapeHtml } from '../editor/entities'
 import { docToHtml } from '../editor/html'
+import { DIAGRAMS } from '../editor/diagrams'
 import { groundOf, knownGround } from '../editor/paper'
+import { diagramPicture } from '../editor/render'
 import { localFile } from '../editor/paths'
 import { n } from '../editor/schema'
 import contentCss from '../styles/content.css?raw'
@@ -75,6 +77,21 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
   const pictures = { captions: settings.pictureCaptions, numbers: format !== 'latex' }
   const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
   const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true, latex: format === 'latex', pictures }), 'text/html')
+  // As pictures into files that hold pictures; in a text the source says more.
+  if (settings.diagrams && ['docx', 'odt', 'rtf', 'epub'].includes(format)) {
+    await Promise.all([...page.querySelectorAll('pre')].filter((pre) => DIAGRAMS.has(pre.className)).map(async (pre) => {
+      const made = await diagramPicture(pre.className, pre.textContent, contentCss).catch(() => null)
+      if (!made) return
+      const [box, p, img] = [page.createElement('div'), page.createElement('p'), page.createElement('img')]
+      // By the name of a style in Word, where pictures of their own are centred.
+      box.setAttribute('custom-style', 'Figure')
+      img.src = made.src
+      img.setAttribute('width', String(Math.min(WORD_TEXT, made.width)))
+      p.append(img)
+      box.append(p)
+      pre.replaceWith(box)
+    }))
+  }
   await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
     const load = async () => {
       const real = new Image()

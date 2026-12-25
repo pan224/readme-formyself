@@ -41,6 +41,13 @@ const number = (key: Key<number>, label: string, min: number, max: number, note?
   row(label, h('input', { type: 'number', id: `pref-${key}`, min, max, value: settings[key], onchange: (e: Event) => { const i = e.target as HTMLInputElement; const v = Math.max(min, Math.min(max, Number(i.value) || min)); i.value = String(v); set({ [key]: v }) } }), note)
 const text = (key: Key<string>, label: string, placeholder: string, note?: string) =>
   row(label, h('input', { type: 'text', id: `pref-${key}`, value: settings[key], placeholder, spellcheck: false, onchange: (e: Event) => set({ [key]: (e.target as HTMLInputElement).value }) }), note)
+/** The path of a file, which can also be looked for. */
+const file = (key: Key<string>, label: string, placeholder: string, command: string, note?: string) => {
+  const el = text(key, label, placeholder, note)
+  const field = el.lastElementChild!
+  el.append(h('span', { className: 'row-file' }, field, h('button', { type: 'button', id: `choose-${key}`, onclick: (e: Event) => { e.preventDefault(); cinnabar.mainCommand(command) } }, tr('选择…', 'Choose…'))))
+  return el
+}
 const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => cinnabar.mainCommand(command) }, action), note)
 const title = (t: string) => h('h3', null, t)
 const historyRow = () => {
@@ -131,6 +138,8 @@ const pages: [string, () => HTMLElement[]][] = [
     select('pdfPageSize', tr('纸张大小', 'Page size'), [['A4', 'A4'], ['A3', 'A3'], ['A5', 'A5'], ['Letter', 'Letter'], ['Legal', 'Legal']]), number('pdfMargin', tr('页边距（毫米）', 'Margin (mm)'), 0, 50), check('pdfHeaderFooter', tr('显示标题和页码', 'Show title and page numbers')),
     title(tr('样式', 'Style')),
     select('exportTheme', tr('导出主题', 'Export theme'), [['', tr('当前主题', 'Current theme')], ...themeOptions()]), number('imageExportWidth', tr('图片宽度（像素）', 'Image width (px)'), 400, 2000),
+    title('Word'),
+    file('wordTemplate', tr('Word 模板', 'Word template'), tr('不使用', 'None'), 'wordTemplate', tr('导出的 Word 文档用它的字体、页边距、页眉和页脚。模板里的正文不会带过去。', 'Exported documents get its fonts, margins, headers and footers. The text in it is left out.')),
     title('Pandoc'),
     text('pandocPath', tr('Pandoc 路径', 'Pandoc path'), tr('自动查找', 'Find automatically'), tr('导出 Word、EPUB、LaTeX 等格式以及导入时需要', 'Needed to import, and to export Word, EPUB, LaTeX and others'))
   ]]
