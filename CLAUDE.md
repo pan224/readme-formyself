@@ -16,6 +16,7 @@ npm run test:e2e                              # build, then all end-to-end suite
 node tests/e2e/typing.mjs                     # one suite, against the last build in out/
 MONKEY_SEED=7 node tests/e2e/monkey.mjs       # random editing with another seed; images-monkey.mjs and tabs-monkey.mjs do the same around images and tabs
 node tests/e2e/gallery.mjs sujian night       # screenshots of themes (default: all) in tests/e2e/output/themes
+node tests/e2e/readme.mjs                     # the two pictures in docs/ that the README shows
 npm run pack                                  # unpacked app in release/win-unpacked
 npm run dist                                  # NSIS installer in release/, and the small package for updates
 node tests/installer/registry.mjs             # what the installer writes to the registry, in a key of its own
