@@ -18,6 +18,7 @@ import { remarkOf } from '../renderer/editor/remarks'
 import { n } from '../renderer/editor/schema'
 import { offsetInBlock } from '../renderer/editor/source-map'
 import { readWave, waveIssues } from '../renderer/editor/wave-source'
+import { isTimed, timingIssues } from '../renderer/editor/wave-time'
 import { headingFor, outlineOf } from '../shared/outline'
 
 /** `error`: something is missing on the page or stands there as source. `warn`: probably not what was meant. `hint`: could be better. */
@@ -175,10 +176,12 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
       const src = node.textContent
       try {
         const wave = readWave(src)
-        for (const { level, text, near } of waveIssues(wave)) say(level, lineAt(start + Math.max(0, src.indexOf(near))), text)
+        for (const { level, text, near } of [...waveIssues(wave, isTimed(wave)), ...timingIssues(wave)]) say(level, lineAt(start + Math.max(0, src.indexOf(near))), text)
       } catch (e) {
         const text = (e as Error).message
-        const line = Number(/^第 (\d+) 行/.exec(text)?.[1] ?? 1)
+        // Those about real time name the signal or the span instead.
+        const named = /^(?:信号“(.+?)”|(?:timing|highlight) (.+?)：)/.exec(text)?.slice(1).find(Boolean)
+        const line = Number(/^第 (\d+) 行/.exec(text)?.[1] ?? (named ? src.slice(0, Math.max(0, src.indexOf(`"${named}"`))).split('\n').length : 1))
         say('error', lineAt(start) + line - 1, `时序图画不出来：${text.replace(/^第 \d+ 行/, '')}`)
       }
     } else if (['wave', 'wavejson', 'timing', 'bitfield'].includes(lang) && /[{[]/.test(node.textContent)) say('warn', lineAt(start) - 1, `${lang} 不会画成图，时序图和寄存器用 wavedrom`)

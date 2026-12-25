@@ -1,7 +1,7 @@
 {
   "name": "cinnabar",
   "productName": "Cinnabar",
-  "version": "0.9.1+1",
+  "version": "0.9.1+2",
   "description": "Cinnabar — a seamless live-preview Markdown editor for Windows",
   "main": "out/main/index.js",
   "type": "module",
@@ -60,6 +60,7 @@
     "prosemirror-tables": "^1.8.5",
     "prosemirror-transform": "^1.13.1",
     "prosemirror-view": "^1.45.0",
+    "tspan": "^0.4.0",
     "turndown": "^7.2.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

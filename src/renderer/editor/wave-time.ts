@@ -1,0 +1,232 @@
+/**
+ * Timing diagrams in real time, for what WaveDrom has no signs for: clocks of any frequency, delays between a smallest and a
+ * largest value, setup and hold times. They are fields of our own beside those of WaveJSON, and WaveDrom passes over fields
+ * it does not know. Everything here is counted in cells, one of which is as long as a letter of `wave`. Pure, for the checker.
+ */
+import { tr } from '../../shared/i18n'
+import { lanesOf, type PlacedLane, type Wave, type WaveIssue } from './wave-source'
+
+/** `0 1 z u d`, `x`, or a box: `=` and `3` to `9`. */
+export type State = string
+export interface Change {
+  at: number
+  /** The earliest and the latest, if that is not one and the same. */
+  min: number; max: number
+  state: State
+  /** Upright, and with the head of an arrow. */
+  sharp?: boolean; arrow?: boolean
+  /** A typical value was given beside the smallest and the largest. */
+  typical?: boolean
+  text?: unknown
+}
+export interface TimedLane extends PlacedLane { name: string; /** The first is what there is at the left edge. */ changes: Change[]; gaps: number[] }
+/** A place in the diagram. Without a lane it is a time. */
+export interface Point { x: number; lane: number | null }
+export interface Span {
+  from: Point; to: Point; name: string; text: string
+  /** Smallest, typical and largest, as they are written, and what they are measured in. */
+  values: [string, string, string]; unit: string
+  /** What the drawing shows, and in what way that is not what is allowed. */
+  drawn: string; wrong: string
+}
+export interface Band { from: Point; to: Point | null; text: string; colour: string }
+export interface Timeline { lanes: TimedLane[]; from: number; to: number; unit: string; /** Of one cell, in `unit`. */ cycle: number; spans: Span[]; bands: Band[]; nodes: Map<string, Point> }
+
+const OWN = ['freq', 'duty', 'shift', 'ddr', 'times']
+/** Uses at least one of the fields that WaveDrom does not know. */
+export const isTimed = (w: Wave): boolean => !!w.signal && (w.config?.cycle !== undefined || w.timing !== undefined || w.highlight !== undefined || !!w.head?.time || lanesOf(w.signal).some(({ lane }) => OWN.some((k) => lane[k] !== undefined)))
+
+const SECONDS: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, 'µs': 1e-6, 'μs': 1e-6, ns: 1e-9, ps: 1e-12, fs: 1e-15 }
+const HERTZ: Record<string, number> = { hz: 1, khz: 1e3, mhz: 1e6, ghz: 1e9 }
+/** Nobody can look at more. */
+const MOST_CELLS = 4000
+const MOST_CHANGES = 40_000
+
+const fail = (zh: string, en: string): never => { throw new Error(tr(zh, en)) }
+function amount(v: unknown): { value: number; unit: string } | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? { value: v, unit: '' } : null
+  const m = typeof v === 'string' ? /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(°|[a-zµμ]*)\s*$/i.exec(v) : null
+  return m && { value: Number(m[1]), unit: m[2] }
+}
+/** As one writes it: no more places than anybody can measure. */
+export const tidy = (v: number) => String(Number(v.toPrecision(4)))
+export const wordsOf = (x: unknown): string => (Array.isArray(x) ? x.slice(1).map(wordsOf).join('') : typeof x === 'string' || typeof x === 'number' ? String(x).replace(/<\/?\w+>/g, '') : '')
+
+interface Scale { cycle: number; unit: string }
+function scaleOf(w: Wave): Scale {
+  const c = w.config?.cycle
+  if (c === undefined) return { cycle: 0, unit: '' }
+  const a = amount(c)
+  const unit = a?.unit.toLowerCase() ?? ''
+  if (!a || a.value <= 0 || !Object.hasOwn(SECONDS, unit)) return fail('cycle 是一格有多长，要写成这样：cycle: "5ns"', 'cycle is the length of one cell, written like this: cycle: "5ns"')
+  return { cycle: a.value, unit: a.unit }
+}
+/** In cells. A number alone is in the unit of `cycle`, or in cells if there is none. `whole`: what 360° are. */
+function cellsIn(v: unknown, { cycle, unit }: Scale, what: string, whole = 1): number {
+  const a = amount(v)
+  if (!a) return fail(`${what} 的 ${JSON.stringify(v)} 读不懂，要写成 "1.5ns" 这样`, `${what}: ${JSON.stringify(v)} is not a time such as "1.5ns"`)
+  const u = a.unit.toLowerCase()
+  if (!u) return cycle ? a.value / cycle : a.value
+  if (u === '°' || u === 'deg') return a.value / 360 * whole
+  if (u === 'tck') return a.value
+  if (!Object.hasOwn(SECONDS, u)) return fail(`${what} 的单位 ${a.unit} 读不懂，可以用 ns、ps、us 或 °`, `${what}: the unit ${a.unit} is not known; use ns, ps, us or °`)
+  if (!cycle) return fail(`${what} 写了时间，还要在 config 里写一格有多长：config: { cycle: "5ns" }`, `${what} is a time, so config has to say how long a cell is: config: { cycle: "5ns" }`)
+  return a.value * SECONDS[u] / (cycle * SECONDS[unit.toLowerCase()])
+}
+function periodOf(v: unknown, scale: Scale, what: string): number {
+  const a = amount(v)
+  const per = a && HERTZ[a.unit.toLowerCase()]
+  if (a && per) {
+    if (!scale.cycle) return fail(`${what} 写了 freq，还要在 config 里写一格有多长：config: { cycle: "5ns" }`, `${what} has a freq, so config has to say how long a cell is: config: { cycle: "5ns" }`)
+    if (a.value > 0) return 1 / (a.value * per * scale.cycle * SECONDS[scale.unit.toLowerCase()])
+  }
+  const cells = a?.unit && !per ? cellsIn(v, scale, what) : 0
+  return cells > 0 ? cells : fail(`${what} 的 freq 要写成 "125MHz" 或 "8ns" 这样`, `${what}: freq is written like "125MHz" or "8ns"`)
+}
+
+const CLOCK = /[pn]/i
+const isBox = (s: State) => /[=3-9]/.test(s)
+interface Letters { changes: Change[]; gaps: number[]; length: number; starts: number[] }
+
+/** What the letters say, `cell` for each. A clock goes on in both directions as far as `reach` asks for. */
+function lettersOf(wave: string, cell: number, duty: number, reach: [number, number]): Letters {
+  const out: Letters = { changes: [], gaps: [], length: 0, starts: [] }
+  const put = (at: number, state: State, more: Partial<Change> = {}) => { out.changes.push({ at, min: at, max: at, state, ...more }) }
+  const tick = (kind: string, at: number) => {
+    const up = kind.toLowerCase() === 'p'
+    put(at, up ? '1' : '0', { sharp: true, arrow: kind !== kind.toLowerCase() })
+    put(at + cell * (up ? duty : 1 - duty), up ? '0' : '1', { sharp: true })
+  }
+  let [t, last, half] = [0, '', false]
+  if (CLOCK.test(wave[0] ?? '')) for (let k = Math.ceil(-reach[0] / cell); k > 0; k--) tick(wave[0], -k * cell)
+  for (const c of wave) {
+    if (c === '<' || c === '>') { half = c === '<'; continue }
+    const long = half ? 0.5 : cell
+    out.starts.push(t)
+    if (c === '|') out.gaps.push(t + long / 2)
+    if (c === '.' || c === '|') { if (CLOCK.test(last)) tick(last, t) } else {
+      if (CLOCK.test(c)) tick(c, t)
+      else put(t, /[lL]/.test(c) ? '0' : /[hH]/.test(c) ? '1' : c === '2' ? '=' : /[01zud=3-9]/.test(c) ? c : 'x', { sharp: /[lh]/i.test(c), arrow: /[LH]/.test(c) })
+      last = c
+    }
+    t += long
+  }
+  out.length = t
+  if (CLOCK.test(last)) for (; t < reach[1]; t += cell) tick(last, t)
+  return out
+}
+
+export function timeline(w: Wave): Timeline {
+  const scale = scaleOf(w)
+  const placed = lanesOf(w.signal!)
+  const names = placed.map(({ lane }, i) => wordsOf(lane.name).trim() || tr(`第 ${i + 1} 行`, `line ${i + 1}`))
+  const what = (i: number) => tr(`信号“${names[i]}”`, `Signal “${names[i]}”`)
+  const told = placed.map(({ lane }, i) => {
+    const wave = typeof lane.wave === 'string' ? lane.wave : ''
+    if (Array.isArray(lane.wave)) fail(`${what(i)}是分段曲线，不能和 cycle、timing 这些字段一起用`, `${what(i)} is a curve, which does not go with fields like cycle and timing`)
+    const own = lane.freq === undefined ? null : periodOf(lane.freq, scale, what(i))
+    const whole = own ?? Number(lane.period ?? 1)
+    const range = (Array.isArray(lane.shift) ? lane.shift : [lane.shift ?? 0]).map((v) => cellsIn(v, scale, what(i) + tr('的 shift', ', shift'), whole)).sort((a, b) => a - b)
+    if (!range.length || range.length > 3) fail(`${what(i)}的 shift 写一个值，或 [最小, 最大]，或 [最小, 典型, 最大]`, `${what(i)}: shift is one value, [min, max] or [min, typical, max]`)
+    const typical = range.length === 2 ? (range[0] + range[1]) / 2 : range[range.length >> 1]
+    const back = Number(lane.phase ?? 0)
+    const duty = lane.duty === undefined ? 0.5 : parseFloat(String(lane.duty)) / 100
+    if (!(duty > 0 && duty < 1)) fail(`${what(i)}的 duty 是高电平占百分之几，写 1 到 99`, `${what(i)}: duty is the share of the high level, from 1 to 99 percent`)
+    if (lane.times !== undefined && !Array.isArray(lane.times)) fail(`${what(i)}的 times 要写成列表：times: [3.5, 5.8]`, `${what(i)}: times has to be a list: times: [3.5, 5.8]`)
+    const times = (lane.times as unknown[] | undefined)?.map((v) => cellsIn(v, scale, what(i) + tr('的 times', ', times'), whole))
+    const cell = own ?? whole * (lane.ddr ? 0.5 : 1)
+    if (!cell) fail(`${what(i)}的 period 不能是 0`, `${what(i)}: period cannot be 0`)
+    return { lane, wave, own, times, cell, duty, shift: { min: range[0] - back, typical: typical - back, max: range.at(-1)! - back } }
+  })
+  // Clocks of their own go on as far as the others.
+  const letters = (wave: string) => wave.replace(/[<>]/g, '').length
+  const ends = told.map((x) => (x.own !== null ? (letters(x.wave) > 1 ? letters(x.wave) : 0) : x.times ? Math.ceil((x.times.at(-1) ?? 0) + 0.25) : lettersOf(x.wave, x.cell, 0.5, [0, 0]).length))
+  const end = Math.max(...ends) || 8
+  const bounds = Array.isArray(w.config?.hbounds) ? w.config.hbounds.map(Number) : []
+  const [from, to] = [Number.isFinite(bounds[0]) ? Math.max(0, bounds[0]) : 0, Number.isFinite(bounds[1]) ? bounds[1] : end]
+  if (!(to > from)) fail('hbounds 要写成 [从第几格, 到第几格]', 'hbounds is written [first cell, last cell]')
+  if (to - from > MOST_CELLS || to > MOST_CELLS * 4 || told.some((x) => Math.abs(x.shift.max) > MOST_CELLS || Math.abs(x.shift.min) > MOST_CELLS) || told.reduce((sum, x) => sum + (x.own !== null || CLOCK.test(x.wave) ? 2 * to / x.cell : 0), 0) > MOST_CHANGES) fail('这张图太长了，画不下', 'This diagram is too long to be drawn')
+
+  const nodes = new Map<string, Point>()
+  const lanes = told.map(({ lane, wave, own, times, cell, duty, shift }, i): TimedLane => {
+    const reach: [number, number] = [Math.min(0, from - shift.max - cell), to - shift.min + cell]
+    let read: Letters
+    if (times && own === null) {
+      const states = [...wave].filter((c) => !/[.|<>]/.test(c))
+      if (states.some((c) => CLOCK.test(c))) fail(`${what(i)}写了 times，wave 里就不能有时钟 p、n；时钟用 freq`, `${what(i)} has times, so wave cannot have a clock (p, n); that is what freq is for`)
+      if (states.length !== times.length + 1) fail(`${what(i)}的 wave 有 ${states.length} 个状态，times 要写 ${Math.max(0, states.length - 1)} 个时刻，现在是 ${times.length} 个`, `${what(i)}: with ${states.length} states in wave there have to be ${Math.max(0, states.length - 1)} times, not ${times.length}`)
+      if (times.some((t, k) => t <= (times[k - 1] ?? 0))) fail(`${what(i)}的 times 要从小到大写`, `${what(i)}: times have to go up`)
+      read = lettersOf(states.join(''), 1, 0.5, [0, 0])
+      read.changes.forEach((c, k) => { c.at = c.min = c.max = k ? times[k - 1] : 0 })
+      read.starts = read.changes.map((c) => c.at)
+    } else read = lettersOf(own === null ? wave : CLOCK.test(wave[0] ?? '') ? wave[0] : 'p', cell, duty, reach)
+    const data = typeof lane.data === 'string' ? lane.data.trim().split(/\s+/) : Array.isArray(lane.data) ? lane.data : []
+    let box = 0
+    for (const c of read.changes) if (isBox(c.state)) c.text = data[box++]
+    // What is the same goes on, but each sign for a box begins a new one.
+    const kept = read.changes.filter((c, k, all) => !k || isBox(c.state) || c.state !== all[k - 1].state)
+    const moved = kept.map((c, k): Change => (k || c.at < 0 || CLOCK.test(wave[0] ?? '') || own !== null ? { ...c, at: c.at + shift.typical, min: c.min + shift.min, max: c.max + shift.max, typical: Array.isArray(lane.shift) && lane.shift.length === 3 } : { ...c, at: -Infinity, min: -Infinity, max: -Infinity }))
+    if (typeof lane.node === 'string') {
+      const starts = own !== null ? Array.from({ length: Math.min(lane.node.length, MOST_CELLS) }, (_v, k) => k * own) : read.starts;
+      [...lane.node.replace(/[<>]/g, '')].forEach((c, k) => { if (c !== '.' && k < starts.length) nodes.set(c, { x: starts[k] + (k || CLOCK.test(wave[0] ?? '') || own !== null ? shift.typical : Math.max(0, shift.typical)), lane: i }) })
+    }
+    // What there is at the edge on the left. Before its first tick a clock is at the other level.
+    const first = moved.findLastIndex((c) => c.at < from)
+    const begin: Change = first >= 0 ? moved[first] : { at: from, min: from, max: from, state: moved[0] ? (/[01]/.test(moved[0].state) ? String(1 - Number(moved[0].state)) : moved[0].state) : '' }
+    return { lane, depth: placed[i].depth, name: names[i], gaps: read.gaps.map((g) => g + shift.typical), changes: [{ ...begin, at: from, min: from, max: from, sharp: false, arrow: false }, ...moved.slice(first + 1).filter((c) => c.at < to)] }
+  })
+
+  const point = (ref: unknown, where: string): Point => {
+    const text = typeof ref === 'string' ? ref.trim() : ''
+    if ([...text].length === 1 && nodes.has(text)) return nodes.get(text)!
+    const m = /^(.+?)\s*(?:\b(rise|fall|edge)\b|([↑↓↕]))\s*(\d*)(?:\s*(min|max))?$/i.exec(text)
+    if (m) {
+      const lane = names.findIndex((n) => n.toLowerCase() === m[1].trim().toLowerCase())
+      if (lane < 0) return fail(`${where}：没有叫“${m[1]}”的信号`, `${where}: there is no signal “${m[1]}”`)
+      const kind = m[3] ? { '↑': 'rise', '↓': 'fall', '↕': 'edge' }[m[3]]! : m[2].toLowerCase()
+      const found = lanes[lane].changes.slice(1).filter((c) => kind === 'edge' || c.state === (kind === 'rise' ? '1' : '0'))
+      const number = Number(m[4] || 1)
+      const c = found[number - 1]
+      if (!c) return fail(`${where}：“${m[1]}”只有 ${found.length} 个${{ rise: '上升沿', fall: '下降沿', edge: '变化' }[kind]}，没有第 ${number} 个`, `${where}: “${m[1]}” has only ${found.length} of them (${kind})`)
+      return { x: m[5] ? c[m[5].toLowerCase() as 'min' | 'max'] : c.at, lane }
+    }
+    if (ref !== undefined && amount(ref)) return { x: cellsIn(ref, scale, where), lane: null }
+    return fail(ref === undefined ? `${where}：少了 from 或 to` : `${where}：找不到 ${JSON.stringify(ref)}。可以写 node 里的字母、"CLK rise 2" 或时刻 "12ns"`, ref === undefined ? `${where}: from or to is missing` : `${where}: ${JSON.stringify(ref)} is not there. Use a letter from node, "CLK rise 2" or a time like "12ns"`)
+  }
+  const listed = (key: 'timing' | 'highlight') => {
+    const list = w[key] ?? []
+    return Array.isArray(list) && list.every((x) => x && typeof x === 'object' && !Array.isArray(x)) ? list as Record<string, unknown>[] : fail(`${key} 要写成列表：${key}: [ { from: "a", to: "b" } ]`, `${key} has to be a list: ${key}: [ { from: "a", to: "b" } ]`)
+  }
+  const spans = listed('timing').map((x, i): Span => {
+    const name = wordsOf(x.name).trim()
+    const where = `timing ${name || i + 1}`
+    const [a, b] = [point(x.from, where), point(x.to, where)]
+    const limits = [x.min, x.typ, x.max].map((v) => ({ v, a: amount(v) }))
+    const units = new Set(limits.flatMap(({ v, a }) => (v === undefined || v === null ? [] : [a ? a.unit || wordsOf(x.unit) || scale.unit : '?'])))
+    const unit = units.size === 1 && !units.has('?') ? [...units][0] : ''
+    const values = limits.map(({ v, a }) => (v === undefined || v === null ? '' : a && unit ? tidy(a.value) : a && !a.unit ? tidy(a.value) + (scale.unit && ' ' + scale.unit) : wordsOf(v))) as Span['values']
+    const long = Math.abs(b.x - a.x)
+    const drawn = scale.cycle ? `${tidy(long * scale.cycle)} ${scale.unit}` : ''
+    let wrong = ''
+    // Without a scale it is a sketch.
+    if (scale.cycle) {
+      const limit = (k: 0 | 2) => { const { a } = limits[k]; return a && (!a.unit || a.unit.toLowerCase() === 'tck' || Object.hasOwn(SECONDS, a.unit.toLowerCase())) ? cellsIn(a.unit || !unit || unit === scale.unit ? limits[k].v : a.value + unit, scale, where) : null }
+      const [least, most] = [limit(0), limit(2)]
+      const both = (k: 0 | 2) => values[k] + (unit && ' ' + unit)
+      if (least !== null && long < least - 1e-6) wrong = tr(`图上是 ${drawn}，小于最小值 ${both(0)}`, `${drawn} as drawn, less than the smallest value ${both(0)}`)
+      else if (most !== null && long > most + 1e-6) wrong = tr(`图上是 ${drawn}，大于最大值 ${both(2)}`, `${drawn} as drawn, more than the largest value ${both(2)}`)
+    }
+    return { from: a, to: b, name, text: wordsOf(x.text), values, unit, drawn, wrong }
+  })
+  const bands = listed('highlight').map((x, i): Band => {
+    const where = `highlight ${wordsOf(x.text) || i + 1}`
+    return { from: point(x.from, where), to: x.to === undefined ? null : point(x.to, where), text: wordsOf(x.text), colour: /^[3-9]$/.test(String(x.color)) ? String(x.color) : '' }
+  })
+  return { lanes, from, to, unit: scale.unit, cycle: scale.cycle, spans, bands, nodes }
+}
+
+/** What a diagram in real time shows that is not as its own limits have it. Chinese, as all that the checker says. */
+export function timingIssues(w: Wave): WaveIssue[] {
+  if (!isTimed(w)) return []
+  return timeline(w).spans.flatMap((s) => (s.wrong ? [{ level: 'warn', near: s.name || 'timing', text: `${s.name || 'timing'}：${s.wrong}` }] : []))
+}

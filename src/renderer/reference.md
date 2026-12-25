@@ -376,6 +376,53 @@ c(no)->e
 - `period: 2` 让一行的周期加倍，`phase: 0.5` 往左移半个周期。
 - 图太长时，`config: { skin: "narrow" }` 把周期画窄一半。
 
+#### 真实时间与手册标注
+
+上面的图只认“第几格”。要画多个时钟、相位偏移、建立和保持时间，就在 `config` 里写一格有多长：`cycle: "5ns"`，再用下面这些字段。它们是这个编辑器加的，WaveDrom 会略过不认识的字段，图照样打得开。
+
+| 写在信号里 | 作用 |
+| :--- | :--- |
+| `freq: "125MHz"` | 这个时钟有自己的频率，也可以写周期 `"8ns"`；`wave` 只写一个 `p` 或 `n` |
+| `duty: 30` | 高电平占百分之几 |
+| `shift: "90°"` | 往右移：角度按它自己的周期算，也可以写时间 `"0.6ns"`，负数往左 |
+| `shift: ["0.8ns", "2.6ns"]` | 每次变化都落在最小和最大之间，画成不确定区；中间可以再写一个典型值 |
+| `ddr: true` | 双沿：`wave` 的一个字符只占半格 |
+| `times: [3, 6.2]` | 变化发生在这些时刻，`wave` 里每个字符是一个状态，个数比 `times` 多一个 |
+
+时刻有三种写法：`node` 里的字母，`"12ns"`，或者 `"CLK rise 2"`，也就是信号名、`rise`（上升沿）`fall`（下降沿）`edge`（任何变化）和第几个；不确定区可以再加 `min` 或 `max`。`timing` 量出两个时刻之间的距离，写了最小、典型、最大值就在图下列成表；`highlight` 标出一段，不写 `to` 就标一个时刻。
+
+```wavedrom
+{ signal: [
+  { name: "CLK",  wave: "p...." },
+  { name: "DIN",  wave: "x=x=x", times: [3, 6.2, 13, 16.2], data: ["D0", "D1"] },
+  { name: "DOUT", wave: "==.=.", shift: ["0.8ns", "2.6ns"], data: ["Q0", "Q1", "Q2"] }
+],
+timing: [
+  { name: "tSU", text: "建立时间", from: "DIN edge 1", to: "CLK rise 2", min: 1.5 },
+  { name: "tH", text: "保持时间", from: "CLK rise 2", to: "DIN edge 2", min: 0.8 },
+  { name: "tCO", text: "时钟到输出", from: "CLK rise 2", to: "DOUT edge 1 max", min: 0.8, max: 2.6 }
+],
+highlight: [{ from: "DIN edge 1", to: "DIN edge 2", text: "有效窗口" }],
+config: { cycle: "5ns" }, head: { text: "同步接口的时间参数", time: true } }
+```
+
+图是按真实时间画的，所以图上的距离超出你写的范围时，那一条会变红，并写出实际是多少。双沿的数据和几个时钟画在一起：
+
+```wavedrom
+{ signal: [
+  { name: "CK",  wave: "p......" },
+  { name: "DQS", wave: "z0pp.0z", shift: "90°" },
+  { name: "DQ",  wave: "zzx3456789xzz", ddr: true, data: ["D0", "D1", "D2", "D3", "D4", "D5", "D6"] },
+  { name: "clk_125", wave: "p", freq: "125MHz" },
+  { name: "clk_100", wave: "p", freq: "100MHz", duty: 30 }
+], config: { cycle: "2.5ns" }, head: { time: true } }
+```
+
+- 不带单位的数，按 `cycle` 的单位算。`"0.35tCK"` 是几分之几格。
+- `head: { time: true }` 画出时间刻度，`config: { table: false }` 不要下面的表，数值直接写在图上。
+
+#### 寄存器与逻辑电路
+
 `reg` 画寄存器，从最低位写起。`type` 是底色，`attr` 写在下面，`config: { lanes: 2 }` 分成两行：
 
 ```wavedrom

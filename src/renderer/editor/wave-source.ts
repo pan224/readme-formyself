@@ -76,12 +76,19 @@ const wide = (text: string) => [...text].reduce((sum, c) => sum + (/[⺀-￯]/.t
 
 export interface WaveIssue { level: 'error' | 'warn'; text: string; /** Words that stand where it is. */ near: string }
 
-/** What is drawn but hardly as it was meant. */
-export function waveIssues(w: Wave): WaveIssue[] {
+const KNOWN = { signal: /^(?:name|wave|data|node|period|phase|over|under|freq|duty|shift|ddr|times)$/, timing: /^(?:from|to|name|text|min|typ|max|unit)$/, highlight: /^(?:from|to|text|color)$/ }
+
+/** What is drawn but hardly as it was meant. `timed`: in real time, where a box takes the room it needs. */
+export function waveIssues(w: Wave, timed = false): WaveIssue[] {
   if (!w.signal) return []
   const out: WaveIssue[] = []
   const nodes = new Set<string>()
   const scale = Math.max(1, Math.round(Number(w.config?.hscale) || 1)) * ({ narrow: 0.5, narrower: 0.25, narrowerer: 0.125 }[String(w.config?.skin)] ?? 1)
+  for (const [key, known] of Object.entries(KNOWN)) {
+    const all = key === 'signal' ? lanesOf(w.signal).map((x) => x.lane) : Array.isArray(w[key]) ? w[key].filter(isBag) : []
+    const odd = all.flatMap((x) => Object.keys(x)).find((k) => !known.test(k))
+    if (odd) out.push({ level: 'warn', near: odd, text: `${key} 里没有 ${odd} 这个字段，写了不起作用` })
+  }
   for (const { lane } of lanesOf(w.signal)) {
     if (typeof lane.node === 'string') for (const c of lane.node) if (c !== '.') nodes.add(c)
     const wave = typeof lane.wave === 'string' ? lane.wave : ''
@@ -92,7 +99,7 @@ export function waveIssues(w: Wave): WaveIssue[] {
     // One box, from its sign to the next one.
     const boxes = [...wave.matchAll(/([^.|<>])([.|]*)/g)].filter((m) => DATA.test(m[1])).map((m) => m[2].length + 1)
     if (data.length > boxes.length) out.push({ level: 'warn', near: wave, text: `信号“${name}”有 ${data.length} 个 data，wave 里只有 ${boxes.length} 个数据格（= 或 2–9），多的不显示` })
-    if (/[<>]/.test(wave)) continue
+    if (timed || /[<>]/.test(wave)) continue
     const room = Number(lane.period ?? 1) * scale * 40
     const long = data.findIndex((d, i) => typeof d === 'string' && boxes[i] && wide(d.replace(/<[^>]*>/g, '')) * SMALLEST > boxes[i] * room)
     if (long >= 0) out.push({ level: 'warn', near: wave, text: `“${String(data[long])}”比它的格子宽，写不下：config 里加大 hscale，或在 wave 里用 . 把这一格拉长` })

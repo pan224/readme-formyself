@@ -26,7 +26,7 @@ await suite('smoke', {}, {
   },
   'shows every kind of Markdown in the reference': async (t) => {
     await t.cmd('markdownReference')
-    await t.page.waitForFunction(() => window.__app.name === 'Markdown 语法参考.md' && document.querySelectorAll('#write .md-preview svg:not(.katex *)').length === 10, null, { timeout: 15000 })
+    await t.page.waitForFunction(() => window.__app.name === 'Markdown 语法参考.md' && document.querySelectorAll('#write .md-preview svg:not(.katex *)').length === 12, null, { timeout: 15000 })
     // Each block is drawn once, out of view as well.
     await t.page.waitForFunction(() => !document.querySelector('#write .md-later'))
     const is = await t.page.evaluate(() => ({

@@ -9,6 +9,14 @@ const WAVE = `{ signal: [
   { name: "clk", wave: "P....." },
   ["地址通道", { name: "一个相当长的中文信号名", wave: "x3..4x", data: ["0xDEADBEEF_CAFE", "很长的中文数据名很长的中文数据名"], node: ".a..b" }, { name: "x", wave: "01....", node: ".C" }]
 ], edge: ["a~>b 说明", "a-|>C"], head: { text: "标题", tick: 0 } }`
+const TIMED = `{ signal: [
+  { name: "CLK", wave: "p...." }, { name: "DIN", wave: "x=x=x", times: [3, 6.2, 13, 16.2], data: ["D0", "D1"] },
+  { name: "DOUT", wave: "==.=.", shift: ["0.8ns", "1.5ns", "2.6ns"], data: ["Q0", "Q1", "Q2"] }, { name: "nOE", wave: "10..1", shift: ["0.3ns", "1.2ns"] } ],
+  timing: [ { name: "tSU", text: "建立时间", from: "DIN edge 1", to: "CLK rise 2", min: 1.5 }, { name: "tH", text: "保持时间", from: "CLK rise 2", to: "DIN edge 2", min: 2 },
+    { name: "tCO", from: "CLK rise 2", to: "DOUT edge 1 max", min: 0.8, typ: 1.5, max: 2.6 }, { name: "tCYC", from: "CLK rise 3", to: "CLK rise 4", typ: 5 } ],
+  highlight: [{ from: "DIN edge 1", to: "DIN edge 2", text: "有效窗口" }, { from: "CLK rise 4", text: "采样" }], config: { cycle: "5ns" }, head: { text: "同步接口", time: true } }`
+const DDR = `{ signal: [ { name: "CK", wave: "p......." }, ["写操作", { name: "DQS", wave: "z.0pp.0z", shift: "90°" }, { name: "DQ[7:0]", wave: "zzzzx34567893x", ddr: true, data: ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"] }],
+  { name: "clk_125", wave: "p", freq: "125MHz", node: "a" }, { name: "clk_pix", wave: "P", freq: "148.5MHz", shift: "-45°", duty: 30, node: ".b" } ], edge: ["a~>b 说明"], config: { cycle: "2.5ns" }, head: { tick: 0 } }`
 const REG = '{ reg: [ { bits: 4, name: "EN", type: 4 }, { bits: 4 } ] }'
 const LOGIC = '{ assign: [["out", ["&", "a", ["~", "b"]]]] }'
 
@@ -58,6 +66,37 @@ await suite('waves', {}, {
     assert.notEqual(day.box, night.box)
     await set(t, { colorMode: 'light' })
   },
+  'in real time every edge is at its moment, and no words lie on others': async (t) => {
+    await t.load(fence(TIMED) + '\n' + fence(DDR))
+    await drawn(t, 2)
+    await t.shot('waves-time')
+    const svgs = await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].map((svg) => {
+      const s = svg.getBoundingClientRect()
+      const words = [...svg.querySelectorAll('text')].map((x) => { const r = x.getBoundingClientRect(); return { is: x.textContent, l: r.left - s.left, r: r.right - s.left, t: r.top - s.top + 3, b: r.bottom - s.top - 3 } })
+      return {
+        kind: svg.getAttribute('class'), width: s.width, height: s.height, words,
+        out: words.filter((x) => x.l < -1 || x.r > s.width + 1 || x.t < -3 || x.b > s.height + 3).map((x) => x.is),
+        over: words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1).map((b) => a.is + ' / ' + b.is))
+      }
+    }))
+    for (const s of svgs) assert.deepEqual([s.kind, s.out, s.over], ['md-wave w-timed', [], []])
+    const said = svgs[0].words.map((x) => x.is)
+    for (const x of ['tSU', '建立时间', '最小', '最大', 'ns', '采样', 'tH = 1.2 ns']) assert.ok(said.some((y) => y === x), x + ' in ' + said.join('|'))
+    // 5 ns a cell: from the numbers of the scale one can read where an edge has to be.
+    const places = await t.page.evaluate(() => {
+      const svg = document.querySelector('#write svg.md-wave')
+      const at = (words) => { const x = [...svg.querySelectorAll('.muted text')].find((y) => y.textContent === words); return Number(x.getAttribute('x')) }
+      const [a, b] = [at('0'), at('10')]
+      const band = svg.querySelector('.w-band')
+      return [Number(band.getAttribute('x')), Number(band.getAttribute('x')) + Number(band.getAttribute('width'))].map((x) => Math.round((x - a) / (b - a) * 1000) / 100)
+    })
+    assert.deepEqual(places, [3, 6.2])
+    assert.equal(await t.page.evaluate(() => getComputedStyle(document.querySelector('#write .w-bad')).fill), 'rgb(224, 82, 76)')
+    assert.match(await t.page.evaluate(() => document.querySelector('#write .w-wrong title').textContent), /1\.2 ns.*2 ns/)
+    // What is wrong is said, by the name of what it is about.
+    await t.load(fence('{ signal: [{ name: "C", wave: "p" }], timing: [{ name: "tSU", from: "C rise 1", to: "C rise 7" }] }'))
+    await wait(t, () => document.querySelector('.md-diagram-error')?.textContent === 'timing tSU：“C”只有 1 个上升沿，没有第 7 个')
+  },
   'nothing in it leads out of the page': async (t) => {
     await t.load(fence(`{ signal: [ { name: ["a", { "xlink:href": "javascript:alert(1)" }, "甲"], wave: "=", data: [["image", { href: "//server/share/x.png" }], ["tspan", { onclick: "alert(1)", style: "fill:url(//server/a);font-weight:bold" }, "乙"]] }, { name: ["style", "body{display:none}"], wave: "p" } ], config: { skin: "__proto__" } }`))
     await drawn(t, 1)
@@ -87,7 +126,11 @@ await suite('waves', {}, {
     await t.press('Control+z')
     assert.equal(await t.text(), '前\n')
     const labels = await menu(t)
-    for (const x of ['图表', '时序图', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
+    for (const x of ['图表', '时序图', '带时间参数的时序图', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
+    await t.cmd('diagram', 'timing')
+    await drawn(t, 1)
+    assert.equal(await t.page.locator('#write svg.w-timed').count(), 1)
+    await t.press('Control+z')
   },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))

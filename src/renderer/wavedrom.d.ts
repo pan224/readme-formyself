@@ -6,3 +6,7 @@ declare module 'wavedrom/skins/*' {
   const skins: Record<string, [string, ...unknown[]]>
   export default skins
 }
+declare module 'tspan' {
+  const tspan: { parse(text: unknown): unknown[] }
+  export default tspan
+}
