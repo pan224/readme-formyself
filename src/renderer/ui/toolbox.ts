@@ -99,7 +99,7 @@ export class Toolbox {
     const align = (value: string, label: string) => pic('align', label, { arg: value, on: (s) => s.align === value }, `align-${value}`)
     const wide = (id: string, label: string, name = id, o: Partial<Tool> = {}) => this.tool(id, label, [icon(name), h('span', null, label)], { can: () => true, ...o })
     // In other source a code block has no place; in one of its own kind the button turns it back into text.
-    const source = (id: string) => ({ on: (s: FormatState) => s.block === id, can: (s: FormatState) => s.block === id || s.block !== null })
+    const source = (id: string) => ({ on: (s: FormatState) => s.block === id, can: (s: FormatState) => s.block === id || s.block !== null && !/^(?:code|math)Block$/.test(s.block) })
 
     this.custom = h('input', { type: 'color', value: '#d0402b', title: tr('其他颜色', 'Another colour'), ariaLabel: tr('其他颜色', 'Another colour') })
     // The click that closes the palette also moves the selection, and only then `change` comes. The field has lost the focus before that.

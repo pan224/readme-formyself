@@ -65,6 +65,31 @@ function footnoteDef(s: StateBlock, start: number, end: number, silent: boolean)
 }
 
 type Rule = (s: StateBlock, start: number, end: number, silent: boolean) => boolean
+
+/**
+ * The library drops cells beyond the last column, and with them words that would be gone from the file once somebody
+ * changes the table. They go into the last cell, where one sees that a sign before a `|` is missing.
+ */
+const withAllCells = (table: Rule): Rule => (s, start, end, silent) => {
+  const first = s.tokens.length
+  if (!table(s, start, end, silent)) return false
+  let wide = 0
+  let cells = 0
+  let line = 0
+  for (const [i, t] of s.tokens.slice(first).entries()) {
+    if (t.type === 'th_open') wide++
+    else if (t.type === 'tr_open') { cells = 0; line = t.map?.[0] ?? start }
+    else if (t.type === 'td_open' && ++cells === wide) {
+      const all = lineText(s, line).trim().split(/(?<!\\)\|/)
+      if (!all[0]) all.shift()
+      if (all.length > wide && !all.at(-1)) all.pop()
+      const more = all.slice(wide)
+      const text = s.tokens[first + i + 1]
+      if (more.some((x) => x.trim())) text.content = [text.content, ...more.map((x) => x.replace(/\\\|/g, '|').trim())].join(' | ')
+    }
+  }
+  return true
+}
 const DEEPEST = 90
 const md = new MarkdownIt({ html: true })
 md.core.ruler.enableOnly(['normalize', 'block'])
@@ -76,6 +101,7 @@ md.block.ruler.before('fence', 'math_block', mathBlock, { alt: ['paragraph', 'bl
 md.block.ruler.before('reference', 'footnote_def', footnoteDef, { alt: ['paragraph'] })
 // Beyond a depth the library gives up and drops the rest of the document. There a bullet is text instead: `- - - - … cut here`.
 for (const { name, fn, alt } of (md.block.ruler as unknown as { __rules__: { name: string; fn: Rule; alt: string[] }[] }).__rules__) {
+  if (name === 'table') md.block.ruler.at(name, withAllCells(fn), { alt })
   if (name === 'list' || name === 'blockquote') md.block.ruler.at(name, (s, start, end, silent) => s.level < DEEPEST && fn(s, start, end, silent), { alt })
 }
 md.core.ruler.push('definitions', (s) => {

@@ -17,6 +17,12 @@ export function remarkRing(note: string): HTMLElement {
   return el
 }
 
+/** Whether a place in a paragraph is within a comment that has an end. */
+export function inComment(text: string, at: number): boolean {
+  const open = text.lastIndexOf('<!--', at - 4)
+  return open >= 0 && text.indexOf('-->', open + 4) >= at
+}
+
 /** The words of a text that is nothing but comments, or null if there is no note in it. */
 export function remarkOf(source: string): string | null {
   const said: string[] = []

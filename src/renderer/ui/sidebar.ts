@@ -14,6 +14,8 @@ import { enterRows, keepingRow, walkRows } from './rows'
 export interface SidebarHost {
   settings(): Settings
   setSettings(p: Partial<Settings>): void
+  /** A command's shortcut in brackets, for a tooltip. */
+  key(id: string): string
   /** With `temp`, by a mere click: the next one takes its place. */
   open(path: string, opts?: { newWindow?: boolean; line?: number; link?: { source: string; at: number }; temp?: boolean }): void
   current(): string | null
@@ -123,7 +125,7 @@ export class Sidebar {
     this.searchBox = h('div', { className: 'search-box' }, h('div', { className: 'search-input' }, input, flag('caseSensitive', 'Aa', tr('区分大小写', 'Match Case')), flag('wholeWord', 'W', tr('全字匹配', 'Whole Word')), flag('regexp', '.*', tr('正则表达式', 'Regular Expression'))), this.search.results)
     root.append(
       h('div', { className: 'sidebar-tabs' }, this.tabs.files, this.tabs.outline, this.tabs.proof,
-        h('button', { className: 'sidebar-search-btn', title: tr('在文件夹中搜索 (Ctrl+Shift+F)', 'Search in folder (Ctrl+Shift+F)'), onclick: () => this.show(this.mode === 'search' ? 'files' : 'search') }, icon('search'))),
+        h('button', { className: 'sidebar-search-btn', title: tr('在文件夹中搜索', 'Search in folder') + host.key('searchFiles'), onclick: () => this.show(this.mode === 'search' ? 'files' : 'search') }, icon('search'))),
       this.kinds, this.body, this.links, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
     this.body.addEventListener('contextmenu', (e) => { if (e.target === this.body && this.mode === 'files') void this.menu(null) })
     this.body.addEventListener('dragover', (e) => { if (this.mode === 'files' && this.folder) e.preventDefault() })

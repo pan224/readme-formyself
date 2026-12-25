@@ -3,6 +3,7 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { n, schema } from './schema'
 import { emptyOrigin, type Origin } from './origin'
 import { parseMarkdown } from './parse'
+import { remarkOf } from './remarks'
 import { alignTag, loneTag, readsAsHtml } from './tags'
 
 export interface SerializeOptions {
@@ -29,8 +30,14 @@ const indent = (text: string, by: string) => text.replace(/\n(?=[^\n])/g, '\n' +
 
 /** Escapes line starts that would turn paragraph text into another block when read back. */
 function guardParagraph(text: string): string {
+  let within = false
   return text.replace(/^(?:[ \t]*\n)+/, '').split('\n').map((line, i, all) => {
     const s = line.replace(/^[ \t]+/, '')
+    // In a comment a `\` would be one of its words. Indented this far, nothing begins in the middle of a paragraph.
+    const inside = within
+    const [open, close] = [s.lastIndexOf('<!--'), s.lastIndexOf('-->')]
+    within = open > close ? all.slice(i + 1).some((x) => x.includes('-->')) : close < 0 && within
+    if (inside) return /^(?:[\p{L}\p{N}_](?!\d*[.)](?:\s|$)))/u.test(s) ? s : '    ' + s
     // An image alone on the first line would make HTML of what is below it.
     if (!i && all.length > 1 && all[1].trim() && /^<img\b/i.test(s) && loneTag(s)) return s.trimEnd() + '\\'
     // An opening fence or "$$" would take in everything after it, to the end of the file if need be.
@@ -57,6 +64,15 @@ function htmlCloser(text: string): string {
  * escaped, unless a block further on ends it: then it is meant.
  */
 function paragraphText(text: string, later: (test: (x: PMNode) => boolean) => boolean): string {
+  // At a blank line the paragraph would end, and the rest of the comment be text for everybody to read.
+  text = text.replace(/<!--[^]*?-->/g, (x) => x.replace(/\n(?:[ \t]*\n)+/g, '\n'))
+  // At the beginning it makes HTML of its line, signs and all. A note goes where `insertRemark` puts one that is about all of the paragraph.
+  const [lead, notes] = /^\s*((?:<!--(?:(?!-->)[^])*-->[ \t]*)+)(?=\S)/.exec(text) ?? []
+  if (lead) {
+    const rest = text.slice(lead.length)
+    if (remarkOf(notes) === null) return `${notes.trimEnd()}\n${paragraphText(rest, later)}`
+    text = rest.replace(/\s*$/, (end) => (/\\$/.test(rest) ? ' ' : '') + notes.trimEnd() + end)
+  }
   const closer = htmlCloser(text)
   const escaped = closer && !(closer.length > 1 && later((x) => x.textContent.includes(closer)))
   return guardParagraph(escaped ? text.replace('<', '\\<') : text)

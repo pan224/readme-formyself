@@ -158,6 +158,62 @@ await suite('typing', {}, {
     await t.page.waitForTimeout(100)
     assert.match(await t.text(), /^---\ntitle: x\n---\n\nbody\n/)
   },
+  'a chapter goes to another place as a whole': async (t) => {
+    const md = '# 题\n\n## 甲章\n\n甲的内容。\n\n## 乙章\n\n乙的内容。\n\n## 丙章\n\n丙的内容。\n'
+    const moved = '# 题\n\n## 乙章\n\n乙的内容。\n\n## 甲章\n\n甲的内容。\n\n## 丙章\n\n丙的内容。\n'
+    const select = (from, to, end) => t.page.evaluate(([from, to, end]) => {
+      const { view } = window.__app.editor
+      const at = {}
+      view.state.doc.descendants((x, pos) => { if (x.isTextblock) at[x.textContent] = [pos + 1, pos + 1 + x.content.size] })
+      view.dispatch(view.state.tr.setSelection(view.state.selection.constructor.create(view.state.doc, at[from][0], at[to][end])))
+      view.focus()
+    }, [from, to, end])
+    // Down to the beginning of the next heading, and down to the end of the chapter.
+    for (const [to, end] of [['丙章', 0], ['乙的内容。', 1]]) {
+      await t.load(md)
+      await select('乙章', to, end)
+      await t.press('Control+x')
+      assert.equal((await t.text()).replace(/\n{3,}/g, '\n\n'), '# 题\n\n## 甲章\n\n甲的内容。\n\n## 丙章\n\n丙的内容。\n')
+      await t.caret('甲章', 0)
+      await t.press('Control+v')
+      await t.page.waitForTimeout(100)
+      assert.equal((await t.text()).replace(/\n{3,}/g, '\n\n'), moved)
+    }
+    await t.load(md)
+    await select('乙章', '乙的内容。', 1)
+    await t.press('Delete')
+    await t.type('新的')
+    assert.equal(await t.text(), '# 题\n\n## 甲章\n\n甲的内容。\n\n新的\n\n## 丙章\n\n丙的内容。\n')
+  },
+  'Enter in an empty line leads out of a footnote': async (t) => {
+    await t.load('正文[^1]\n\n[^1]: 脚注\n')
+    await t.press('Control+End', 'Enter')
+    await t.type('第二段')
+    await t.press('Enter', 'Enter')
+    await t.type('## 下一章')
+    assert.equal(await t.text(), '正文[^1]\n\n[^1]: 脚注\n\n    第二段\n\n## 下一章\n')
+  },
+  'cells beyond the last column are still there after a change': async (t) => {
+    await t.load('| a | b |\n| --- | --- |\n| 1 | x|y | z |\n')
+    await t.caret('1', 1)
+    await t.type('0')
+    assert.match(await t.text(), /\| 10 +\| x \\\| y \\\| z \|/)
+  },
+  'code is copied as HTML of code, and source mode says what it cannot do': async (t) => {
+    await t.load('```c\n#define A 1\n* x < y\n```\n')
+    await t.page.locator('.md-fences .cm-content').click()
+    await t.press('Control+a')
+    await t.cmd('copyHtml')
+    await t.page.waitForTimeout(200)
+    assert.match((await t.page.evaluate(() => window.cinnabar.readClipboardText())).replace(/<\/?span[^>]*>/g, ''), /^<pre[^>]*><code[^>]*>#define A 1\n\* x &lt; y<\/code><\/pre>/)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ toolboxShown: true, toolboxOpen: true }))
+    await t.page.waitForFunction(() => document.querySelector('#toolbox [data-id=mathBlock]')?.disabled)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ toolboxShown: false }))
+    await t.cmd('sourceMode')
+    await t.cmd('taskList')
+    assert.equal(await t.page.locator('.md-toast').innerText(), '源代码模式里用不了这个，先回到页面 (Ctrl+/)')
+    await t.cmd('sourceMode')
+  },
   'checkbox click': async (t) => {
     await t.load('- [ ] a\n- [x] b')
     await t.page.locator('.md-task-list-item input').first().click()

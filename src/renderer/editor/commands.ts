@@ -515,6 +515,16 @@ export const selectScope = (ctx: LiveContext): Command => (state, dispatch, view
   const { $from } = state.selection
   return $from.parent.isTextblock && selectRange($from.start(), $from.end())(state, dispatch, view)
 }
+/** Deletes what is selected. Of a chapter that goes as a whole no empty heading stays behind. */
+export const deleteSelected: Command = (state, dispatch) => {
+  const { selection } = state
+  if (selection.empty) return false
+  const tr = state.tr.deleteSelection()
+  const { $from } = tr.selection
+  if (selection instanceof TextSelection && !selection.$from.sameParent(selection.$to) && $from.parent.type === n.heading && !$from.parent.content.size) tr.setNodeMarkup($from.before(), n.paragraph)
+  dispatch?.(tr.scrollIntoView())
+  return true
+}
 /** Runs a selecting command, then deletes what it selected. */
 export const deleteAfter = (select: Command): Command => (state, dispatch, view) => {
   let picked: Transaction | null = null

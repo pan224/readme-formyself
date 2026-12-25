@@ -36,7 +36,7 @@ describe('the checker for documents', () => {
     ['a file that is not there', '[见](没有.md)\n', 1, 'error', /文件不存在/],
     ['a picture that is not there', '![图](没有.png)\n', 1, 'error', /图片不存在/],
     ['a place on this computer', '![图](C:/a.png)\n', 1, 'warn', /绝对路径/],
-    ['cells that get lost', '| a | b |\n| - | - |\n| 1 | 2 |\n| x|y | 2 |\n', 4, 'error', /多出来的会丢掉/],
+    ['cells that get lost', '| a | b |\n| - | - |\n| 1 | 2 |\n| x|y | 2 |\n', 4, 'error', /多出来的在别处会丢掉/],
     ['a table without its second line', '| a | b |\n| 1 | 2 |\n', 1, 'error', /表格没有被认出来/],
     ['a title behind the mark of an alert', '> [!NOTE] 标题\n> 甲\n', 1, 'error', /提示框/],
     ['Markdown in HTML', '甲\n\n<div align="center">\n**粗**\n</div>\n', 3, 'warn', /留空行/],

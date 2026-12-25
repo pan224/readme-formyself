@@ -340,7 +340,25 @@ describe('pictures and aligned text', () => {
     }
     // Somebody writes a comment over several paragraphs.
     expect(write('<!-- one', 'two -->', 'end')).toBe('<!-- one\n\ntwo -->\n\nend\n')
-    expect(write('<!-- all --> text', 'end')).toBe('<!-- all --> text\n\nend\n')
+    // A note in front would make HTML of its line. What is for a program has a line of its own.
+    expect(write('<!-- all --> **text**', 'end')).toBe('**text**<!-- all -->\n\nend\n')
+    expect(write('<!-- a --><!-- b\nc -->text\\')).toBe('text\\ <!-- a --><!-- b\nc -->\n')
+    expect(write('<!-- more -->- text')).toBe('<!-- more -->\n\\- text\n')
+  })
+  it('a note stays in one piece, whatever stands in it', () => {
+    for (const [note, want] of [['一\n\n二\n \n三', '一\n二\n三'], ['一\n- 二\n# 三\n1. 四\n> 五\n```\n| 六\n---', null]] as [string, string | null][]) {
+      const text = `前<!-- ${note} -->后`
+      for (const doc of [schema.node('doc', null, [n.paragraph.create(null, schema.text(text))]), schema.node('doc', null, [n.bullet_list.create(null, n.list_item.create(null, n.paragraph.create(null, schema.text(text))))])]) {
+        const again = parseMarkdown(serializeMarkdown(doc, emptyOrigin()).text).doc
+        expect([again.childCount, again.textContent]).toEqual([1, `前<!-- ${want ?? note} -->后`])
+      }
+    }
+  })
+  it('cells beyond the last column stay, in the last one', () => {
+    const { doc } = parseMarkdown('> | a | b |\n> | --- | --- |\n> | 1 | 2 | 3 \\| 4 | 5 |\n> | 1 | 2 | |\n> | `x|y` | z\n')
+    const rows = doc.child(0).child(0).children.map((r) => r.children.map((c) => c.textContent))
+    expect(rows).toEqual([['a', 'b'], ['1', '2 | 3 | 4 | 5'], ['1', '2'], ['`x', 'y` | z']])
+    expect(serializeMarkdown(doc, emptyOrigin()).text).toContain('| 1   | 2 \\| 3 \\| 4 \\| 5 |')
   })
   it('text right below a definition stays text when the definition goes', () => {
     for (const [md, want] of [['[r]: x\n+\n\nend\n', '\\+\n\nend\n'], ['[r]: x\n    indented\n\nend\n', 'indented\n\nend\n'], ['[r]: x\n\n    code\n\nend\n', '    code\n\nend\n']]) {

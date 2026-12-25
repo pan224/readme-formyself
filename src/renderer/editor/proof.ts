@@ -8,6 +8,8 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import type { Transaction } from 'prosemirror-state'
 import { tr } from '../../shared/i18n'
+import { headingFor, slug } from '../../shared/outline'
+import { collectHeadings } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 
@@ -32,7 +34,7 @@ export interface Issue {
   id: string
   /** For a word in several spellings: which one, and how often each is there. */
   term?: { key: string; forms: [string, number][] }
-  /** The other spelling is hardly more frequent, so both may be meant: not to be changed together with the others. */
+  /** What is there may be meant, or links lead to this heading by its words: not to be changed together with the others. */
   unsure?: true
 }
 /** What is put right when all of its kind are. */
@@ -73,7 +75,7 @@ const HAN = /\p{Script=Han}/u
 const isZh = (c: string | undefined): boolean => !!c && (HAN.test(c) || /[，。；：？！、“”‘’（）《》【】「」『』]/.test(c))
 const FULL: Record<string, string> = { ',': '，', ';': '；', ':': '：', '?': '？', '!': '！', '.': '。' }
 
-type Add = (rule: Rule, from: number, to: number, changes: [number, number, string][], why: string, shown?: [number, number]) => void
+type Add = (rule: Rule, from: number, to: number, changes: [number, number, string][], why: string, shown?: [number, number], unsure?: boolean) => void
 
 function punctuation({ text, at, end }: Prose, add: Add): void {
   if (!HAN.test(text)) return
@@ -108,6 +110,8 @@ function punctuation({ text, at, end }: Prose, add: Add): void {
 
 const UNITS = ('ms us µs μs ns ps min Hz kHz MHz GHz mV µV μV uV kV mA µA μA uA nA mW µW kW MW mΩ kΩ MΩ Ω pF nF µF μF uF mF nH µH μH uH mH mm cm dm km µm μm um nm mg µg μg ug kg Pa hPa kPa MPa GPa kJ kN mN dB dBm dBi ' +
   'bit bps kbps Mbps Gbps KB MB GB TB kB rpm rad mrad deg lx lm mol mL ml ℃ °C °F V A W N J F H m s g h L').split(' ')
+/** As often no unit: 20H is a number, 2N twice N, 3F a floor. */
+const MAY_BE_NONE = /^[HFNJhL]$/
 const UNIT = `(?:${[...UNITS].sort((a, b) => b.length - a.length).join('|')})(?:[²³]|\\^-?\\d)?`
 // Not in the names of parts and versions (STM32F4, v1.5, 802.11), nor where something goes on behind it (3V3, 8B/10B).
 const QUANTITY = new RegExp(`(?<![A-Za-z0-9_#\\\\/.]|[A-Za-z]-)(\\d+(?:\\.\\d+)?)(${UNIT}(?:[/·]${UNIT})*)(?![A-Za-z0-9_²³])`, 'g')
@@ -118,7 +122,7 @@ function spaces({ text }: Prose, add: Add): void {
     if (unit.length === 1 && (/(?:表|图|式|第|附录|附件|方案|型号|版|节|章|步骤|选项|编号|引脚|table|figure|fig\.?|step|option)\s*$/i.test(text.slice(Math.max(0, m.index - 8), m.index)) || unit === 's' && /^(?:19|20)?\d0$/.test(number) && /^(?:\s*年代)/.test(text.slice(m.index + m[0].length)) || /^(?:19|20)\d0$/.test(number) && unit === 's')) continue
     if (/^802\.\d+$/.test(number)) continue
     const at = m.index + number.length
-    add('space', m.index, m.index + m[0].length, [[at, at, ' ']], tr('数字和单位之间空一格', 'A space between number and unit'))
+    add('space', m.index, m.index + m[0].length, [[at, at, ' ']], tr('数字和单位之间空一格', 'A space between number and unit'), undefined, MAY_BE_NONE.test(unit) && !number.includes('.'))
   }
 }
 
@@ -174,7 +178,8 @@ function pairs({ text }: Prose, add: Add): void {
     const lost = quotes.find((m, i) => (m[0] === '“' ? quotes[i + 1]?.[0] !== '”' : quotes[i - 1]?.[0] !== '“'))
     if (lost) alone(lost.index, lost[0] === '“' ? '缺少右引号' : '缺少左引号', lost[0] === '“' ? 'Its closing mark is missing' : 'Its opening mark is missing')
   }
-  const straight = [...text.matchAll(/"/g)]
+  // Behind a number it stands for inches or seconds, unless it ends what is quoted.
+  const straight = [...text.matchAll(/"/g)].filter((m, i, all) => !/\d/.test(text[m.index - 1] ?? '') || i % 2 && !/\d/.test(text[all[i - 1].index - 1] ?? ''))
   if (straight.length % 2 === 0) for (let i = 0; i < straight.length; i += 2) {
     const [a, b] = [straight[i].index, straight[i + 1].index]
     if (HAN.test(text.slice(a, b)) && !text.slice(a, b).includes('\n')) add('quote', a, b + 1, [[a, a + 1, '“'], [b, b + 1, '”']], tr('中文用弯引号', 'Chinese takes curved quotation marks'))
@@ -231,14 +236,17 @@ function context({ text }: Prose, from: number, to: number): [string, string] {
 const inBlock = perBlock((block, opts) => {
   const issues: Issue[] = []
   const words: Word[] = []
+  const leads: string[] = []
   const look = (node: PMNode, at: number) => {
     if (!node.isTextblock || node.type.spec.code || !node.content.size) return
     const raw = node.textContent
-    const prose = proseOf(raw, parseInline(raw, opts))
+    const tree = parseInline(raw, opts)
+    const prose = proseOf(raw, tree)
+    if (raw.includes('](#')) leadsOf(tree, leads)
     if (!prose.text.trim()) return
     const base = at + 1
     const found: Issue[] = []
-    const add: Add = (rule, from, to, changes, why, shown = [from, to]) => {
+    const add: Add = (rule, from, to, changes, why, shown = [from, to], unsure = false) => {
       const edits = changes.map(([a, b, text]): Edit => ({ from: base + (prose.at[a] ?? raw.length), to: base + (b > a ? prose.end[b - 1] : prose.at[a] ?? raw.length), text }))
       // Signs of Markdown between the letters would go with them.
       const whole = changes.every(([a, b]) => { for (let i = a + 1; i < b; i++) if (prose.at[i] !== prose.end[i - 1]) return false; return true })
@@ -248,7 +256,7 @@ const inBlock = perBlock((block, opts) => {
       for (const [x, y, text] of changes) { now += prose.text.slice(pos, x) + text; pos = y }
       const [before, after] = context(prose, a, b)
       const text = prose.text.slice(a, b).replaceAll(OBJECT, '□')
-      found.push({ rule, from: base + prose.at[from], to: base + prose.end[to - 1], edits: whole ? edits : [], text, now: (now + prose.text.slice(pos, b)).replaceAll(OBJECT, '□'), why, before, after, id: `${rule}|${before.slice(-4)}|${text}|${after.slice(0, 4)}` })
+      found.push({ rule, from: base + prose.at[from], to: base + prose.end[to - 1], edits: whole ? edits : [], text, now: (now + prose.text.slice(pos, b)).replaceAll(OBJECT, '□'), why, before, after, id: `${rule}|${before.slice(-4)}|${text}|${after.slice(0, 4)}`, ...(unsure ? { unsure } : {}) })
     }
     for (const rule of [punctuation, pairs, spaces, repeats, typos]) rule(prose, add)
     // Of two things in one place one is enough; changed one after the other they would get in each other's way.
@@ -264,16 +272,22 @@ const inBlock = perBlock((block, opts) => {
   }
   look(block, 0)
   if (!block.isTextblock) block.descendants((node, pos) => { look(node, pos + 1); return !node.isTextblock })
-  return { issues, words }
+  return { issues, words, leads }
 })
+
+function leadsOf(nodes: InlineNode[], out: string[]): void {
+  for (const x of nodes) { if (x.type === 'link' && x.href?.startsWith('#')) out.push(x.href.slice(1)); leadsOf(x.children, out) }
+}
 
 /** `choice`: which spelling of a word the author has decided for, by its key. */
 export function proofread(doc: PMNode, opts: InlineOptions, choice: ReadonlyMap<string, string> = new Map()): Issue[] {
   const out: Issue[] = []
   const words = new Map<string, { forms: Map<string, number>; all: { word: Word; offset: number }[] }>()
+  const linked = new Set<string>()
   doc.forEach((block, offset) => {
     if (block.type.spec.code) return
-    const { issues, words: here } = inBlock(block, opts)
+    const { issues, words: here, leads } = inBlock(block, opts)
+    for (const x of leads) linked.add(x)
     for (const x of issues) out.push({ ...x, from: x.from + offset, to: x.to + offset, edits: x.edits.map((e) => ({ ...e, from: e.from + offset, to: e.to + offset })) })
     for (const word of here) {
       let w = words.get(word.key)
@@ -292,11 +306,26 @@ export function proofread(doc: PMNode, opts: InlineOptions, choice: ReadonlyMap<
       if (text === right) continue
       const [a, b] = [base + offset + prose.at[from], base + offset + prose.end[to - 1]]
       const [before, after] = context(prose, from, to)
-      out.push({ rule: 'term', from: a, to: b, edits: b - a === to - from ? [{ from: a, to: b, text: right }] : [], text, now: right, why: tr('同一个词有几种写法：', 'One word in several spellings: ') + list.map(([x, n]) => `${x} ${n}`).join(tr('，', ', ')), before, after, id: `term|${key}|${text}`, term: { key, forms: list }, ...(known || forms.get(right)! >= 2 * forms.get(text)! ? {} : { unsure: true as const }) })
+      out.push({ rule: 'term', from: a, to: b, edits: b - a === to - from ? [{ from: a, to: b, text: right }] : [], text, now: right, why: tr('同一个词有几种写法：', 'One word in several spellings: ') + list.map(([x, n]) => `${x} ${n}`).join(tr('，', ', ')), before, after, id: `term|${key}|${text}`, term: { key, forms: list }, ...(known || forms.get(right)! >= 2 * forms.get(text)! && !otherThing(text, right) ? {} : { unsure: true as const }) })
+    }
+  }
+  if (linked.size) {
+    const headings = collectHeadings(doc, opts)
+    const at = new Set([...linked].flatMap((x) => headingFor(headings, x)?.pos ?? []))
+    for (const x of out) {
+      if (x.unsure || !x.edits.length) continue
+      const $at = doc.resolve(x.from)
+      if (!at.has($at.before($at.depth)) || !$at.parent.isTextblock) continue
+      const { textContent } = $at.parent
+      const now = x.edits.toSorted((a, b) => b.from - a.from).reduce((s, e) => s.slice(0, e.from - $at.start()) + e.text + s.slice(e.to - $at.start()), textContent)
+      if (slug(now) !== slug(textContent)) { x.unsure = true; x.why += tr('。有链接指向这个标题，改了要一起改链接', '. A link leads to this heading and has to be changed as well') }
     }
   }
   return out.sort((a, b) => a.from - b.from || a.to - b.to)
 }
+
+/** CNT may be a signal beside a variable cnt. The other way round it is an IMU that somebody has typed in a hurry. */
+const otherThing = (text: string, right: string): boolean => text === right.toUpperCase() && right === right.toLowerCase()
 
 const meet = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to
 

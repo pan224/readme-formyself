@@ -7,10 +7,11 @@ import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-li
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { goToNextCell, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
-import { ancestor, insertBlock, makeTable, splitInline, table, tableEnter } from './commands'
+import { ancestor, deleteSelected, insertBlock, makeTable, splitInline, table, tableEnter } from './commands'
 import type { InlineNode } from './inline'
 import { treeAt, type LiveContext } from './live'
 import { leaveRemark } from './margin'
+import { inComment, remarkOf } from './remarks'
 import { liveKey } from './live-key'
 import { alertMarker, parseMarkdown } from './parse'
 import { hasInline, isSourceBlock, n, textNodes } from './schema'
@@ -321,6 +322,9 @@ export function appendParagraph(state: EditorState, dispatch?: (tr: Transaction)
 const softBreak: Command = (state, dispatch) => {
   const { $from, $to } = state.selection
   if (!hasInline($from.parent) || $from.parent.type === n.heading || !$from.sameParent($to)) return false
+  // A blank line in a note would end the paragraph, and in a table the `<br/>` would be one of its words.
+  const words = $from.parent.textContent
+  if (inComment(words, $from.parentOffset) && ($from.parent.type === n.cell_text || /\n[ \t]*$/.test(words.slice(0, $from.parentOffset)) || /^[ \t]*\n/.test(words.slice($to.parentOffset)))) return true
   dispatch?.(state.tr.insertText($from.parent.type === n.cell_text ? '<br/>' : '\n').scrollIntoView())
   return true
 }
@@ -339,10 +343,14 @@ const enterOverBlocks: Command = (state, dispatch) => {
 }
 
 export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
-  const afterSplit = chainCommands(tableEnter, splitListItem(n.list_item, { checked: null }), liftListItemIfEmpty, createParagraphNear, liftEmptyBlock, splitBlock)
+  const afterSplit = chainCommands(tableEnter, leaveFootnote, splitListItem(n.list_item, { checked: null }), liftListItemIfEmpty, createParagraphNear, liftEmptyBlock, splitBlock)
   const enter: Command = (state, dispatch, view) => {
     if (ctx.remarks() && leaveRemark(ctx)(state, dispatch)) return true
     if (enterOverBlocks(state, dispatch) || enterBlock(state, dispatch, view)) return true
+    // A note belongs to the words before it. In front of the others it would be the beginning of a paragraph, which makes HTML of that.
+    const { $from, empty } = state.selection
+    const notes = ctx.remarks() && empty && view && $from.parent.type === n.paragraph && $from.parentOffset ? /^(?:<!--(?:(?!-->)[^])*-->)+/.exec($from.parent.textContent.slice($from.parentOffset))?.[0] : null
+    if (notes && remarkOf(notes) !== null) { dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, $from.pos + notes.length))); state = view!.state }
     if (splitInline(ctx)(state, dispatch, view)) return true
     return keepTask(afterSplit)(view ? view.state : state, dispatch, view)
   }
@@ -362,11 +370,11 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
     keymap({
       Enter: enter,
       'Shift-Enter': softBreak,
-      Backspace: chainCommands(undoInputRule, deletePair(ctx), headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
-      'Shift-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
-      'Mod-Backspace': chainCommands(headingBackspace, joinBackwardOutOfList, erase(ctx, true, true)),
-      Delete: chainCommands(erase(ctx, false, false), deleteForward),
-      'Mod-Delete': chainCommands(erase(ctx, false, true), deleteForward),
+      Backspace: chainCommands(undoInputRule, deletePair(ctx), deleteText, headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
+      'Shift-Backspace': chainCommands(deleteText, headingBackspace, joinBackwardOutOfList, erase(ctx, true, false)),
+      'Mod-Backspace': chainCommands(deleteText, headingBackspace, joinBackwardOutOfList, erase(ctx, true, true)),
+      Delete: chainCommands(deleteText, erase(ctx, false, false), deleteForward),
+      'Mod-Delete': chainCommands(deleteText, erase(ctx, false, true), deleteForward),
       Tab: tab,
       'Shift-Tab': shiftTab,
       ArrowLeft: intoSource('left'),
@@ -382,8 +390,24 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
   ]
 }
 
+const deleteText: Command = (state, dispatch) => state.selection instanceof TextSelection && deleteSelected(state, dispatch)
+
 const liftListItemIfEmpty: Command = (state, dispatch) =>
   !state.selection.$from.parent.content.size && state.selection.$from.node(-1)?.type === n.list_item && liftListItem(n.list_item)(state, dispatch)
+
+/** Enter in an empty paragraph at the end of a footnote leads out of it, as out of a list. */
+const leaveFootnote: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection
+  const note = $from.depth > 1 ? $from.node(-1) : null
+  if (!empty || note?.type !== n.footnote_def || $from.parent.type !== n.paragraph || $from.parent.content.size || $from.index(-1) < note.childCount - 1) return false
+  const { tr } = state
+  const behind = $from.after(-1)
+  tr.insert(behind, n.paragraph.create())
+  tr.setSelection(TextSelection.create(tr.doc, behind + 1))
+  if (note.childCount > 1) tr.delete($from.before(), $from.after())
+  dispatch?.(tr.scrollIntoView())
+  return true
+}
 
 /** Splitting a task item should create another (unchecked) task. */
 const keepTask = (cmd: Command): Command => (state, dispatch, view) => {

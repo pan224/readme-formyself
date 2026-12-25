@@ -213,7 +213,7 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
 
   function table(node: PMNode, p: number, b: { node: PMNode; src: string; at: number }): void {
     const wide = node.firstChild!.childCount
-    if (b.node === node) for (const [i, l] of b.src.split('\n').entries()) if (i > 1 && cellsIn(l) > wide) say('error', lineOf(b.at) + i, `这一行有 ${cellsIn(l)} 格，表头只有 ${wide} 格，多出来的会丢掉（格里的竖线写成 \\|）`)
+    if (b.node === node) for (const [i, l] of b.src.split('\n').entries()) if (i > 1 && cellsIn(l) > wide) say('error', lineOf(b.at) + i, `这一行有 ${cellsIn(l)} 格，表头只有 ${wide} 格，多出来的在别处会丢掉（格里的竖线写成 \\|）`)
     for (let c = 0; c < wide && node.childCount > 2; c++) {
       const cells = node.children.slice(1).map((r) => r.maybeChild(c)?.textContent.trim() ?? '')
       const numbers = cells.filter(Boolean)

@@ -9,8 +9,9 @@ import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { parseMarkdown } from './parse'
 import { plainText } from './plain-text'
 import { Serializer, type SerializeOptions } from './serialize'
+import { inComment } from './remarks'
 import { hasInline, n, schema } from './schema'
-import { changeCells, selectLine } from './commands'
+import { changeCells, deleteSelected, selectLine } from './commands'
 import type { Settings } from '../../shared/types'
 
 const MIME = 'application/x-cinnabar-slice'
@@ -97,13 +98,17 @@ function selectionDoc(state: EditorState): PMNode | null {
   }
   if (selection.$from.sameParent(selection.$to) && selection.$from.parent.isTextblock) return null
   const { content } = selection.content()
-  const kids = content.content.map((c) => (c.isBlock ? c : n.paragraph.create(null, c)))
+  const kids = withoutBeginning(content).content.map((c) => (c.isBlock ? c : n.paragraph.create(null, c)))
   try {
     const doc = schema.node('doc', null, kids)
     doc.check()
     return doc
   } catch { return null }
 }
+
+/** A selection that ends where a block begins has nothing of that block, and must not bring an empty heading along. */
+const withoutBeginning = (blocks: Fragment): Fragment =>
+  blocks.childCount > 1 && blocks.lastChild!.isTextblock && !blocks.lastChild!.content.size ? Fragment.from(blocks.content.slice(0, -1)) : blocks
 
 /** Text that is put behind other text cannot bring its front matter along as such. */
 function asInner(slice: Slice): Slice {
@@ -137,9 +142,10 @@ function pasteCells(view: EditorView, slice: Slice): boolean {
 }
 
 /** Puts several blocks above the heading at whose beginning the caret is. Fitted into it, they would take its place, and its words would end up behind the last of them. */
-function aboveHeading(view: EditorView, blocks: Fragment): boolean {
+function aboveHeading(view: EditorView, copied: Fragment): boolean {
+  let blocks = withoutBeginning(copied)
   const { tr, selection: { $from, empty } } = view.state
-  if (!empty || $from.parent.type !== n.heading || $from.parentOffset || !$from.parent.content.size || blocks.childCount < 2) return false
+  if (!empty || $from.parent.type !== n.heading || $from.parentOffset || !$from.parent.content.size || copied.childCount < 2) return false
   const at = $from.before()
   if (at) blocks = asInner(new Slice(blocks, 0, 0)).content
   const index = $from.index(-1)
@@ -148,6 +154,13 @@ function aboveHeading(view: EditorView, blocks: Fragment): boolean {
   tr.insert(at, blocks)
   view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(at + blocks.size), -1)).scrollIntoView())
   return true
+}
+
+/** The same blocks, but the next one, of which only the beginning is selected, is no heading: what it is put in front of would become one. */
+function endingInText(slice: Slice): Slice {
+  const last = slice.content.lastChild
+  return slice.openEnd === 1 && slice.content.childCount > 1 && last!.type === n.heading && !last!.content.size
+    ? new Slice(slice.content.replaceChild(slice.content.childCount - 1, n.paragraph.create()), slice.openStart, 1) : slice
 }
 
 /** What the private clipboard type holds. */
@@ -175,12 +188,22 @@ function linkSelection(view: EditorView, text: string, opts: InlineOptions): boo
   return true
 }
 
+/** Within a note there are only words: a blank line would end its paragraph, and `-->` the note. */
+function pasteInComment({ state, dispatch }: EditorView, text: string): boolean {
+  const { $from, $to } = state.selection
+  if (!hasInline($from.parent) || !$from.sameParent($to) || !inComment($from.parent.textContent, $from.parentOffset)) return false
+  const inLine = $from.parent.type !== n.paragraph
+  dispatch(state.tr.insertText(text.trim().replace(/\s*\n\s*/g, inLine ? ' ' : '\n').replaceAll('-->', '->')).scrollIntoView())
+  return true
+}
+
 export function pasteMarkdown(view: EditorView, markdown: string): void {
   const text = markdown.replace(/\r\n?/g, '\n')
   const { state } = view
   const { selection } = state
   const { $from } = selection
   const inCell = inTableCell(view)
+  if (pasteInComment(view, text)) return
   if (inCell) {
     const { doc } = parseMarkdown(text.trim())
     let copied = doc.child(0)
@@ -231,9 +254,9 @@ export function clipboard(ctx: ClipboardContext): Plugin {
     data.setData('text/plain', ctx.settings().copyMarkdownAsPlainText ? markdown : selectionPlain(state, ctx.inline()))
     data.setData('text/html', html)
     // Part of one block is copied as text, without the list item, quote or heading around it.
-    const slice = doc ? state.selection.content() : state.doc.slice(state.selection.from, state.selection.to)
+    const slice = doc ? endingInText(state.selection.content()) : state.doc.slice(state.selection.from, state.selection.to)
     data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown } satisfies Own))
-    if (cut) view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
+    if (cut) deleteSelected(view.state, view.dispatch)
     return true
   }
 
@@ -270,7 +293,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
           if (ours) {
             const { slice: json, markdown } = JSON.parse(ours) as Own
             const slice = Slice.fromJSON(schema, json)
-            if (pasteCells(view, slice)) return true
+            if (pasteInComment(view, text) || pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)
             else if (!aboveHeading(view, slice.content)) view.dispatch(view.state.tr.replaceSelection(view.state.selection.from > 1 ? asInner(slice) : slice).scrollIntoView())
             return true

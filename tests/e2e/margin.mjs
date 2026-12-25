@@ -128,6 +128,28 @@ await suite('margin', { open: 'a.md', files: { 'a.md': MD } }, {
     await t.type('一条')
     assert.ok((await t.text()).includes('<!-- 单独一条 -->'))
   },
+  'stay notes, whatever is done around and in them': async (t) => {
+    await t.load('前面的字。<!-- 批 -->后面的**字**。\n')
+    // Enter in front of a note: it belongs to the words before it.
+    await t.caret('前面的字。', 5)
+    await t.press('Enter')
+    assert.equal(await t.text(), '前面的字。<!-- 批 -->\n\n后面的**字**。\n')
+    await t.press('Control+z')
+    // Two blank lines would end the paragraph in the middle of it.
+    await t.caret('批', 1)
+    await t.press('Shift+Enter', 'Shift+Enter')
+    await t.type('注')
+    await t.page.evaluate(() => window.cinnabar.writeClipboard({ text: '一\n\n- 二 --> 三\n' }))
+    await t.press('Control+v')
+    await t.page.waitForTimeout(100)
+    assert.equal(await t.text(), '前面的字。<!-- 批\n注一\n    - 二 -> 三 -->后面的**字**。\n')
+    // Nothing is left of what stood before the note.
+    await t.caret('前面的字。', 5)
+    await t.press('Shift+Home', 'Delete')
+    assert.equal(await t.text(), '后面的**字**。<!-- 批\n注一\n    - 二 -> 三 -->\n')
+    await t.load(await t.text())
+    assert.equal(await t.page.evaluate(() => [document.querySelectorAll('#write strong').length, document.querySelectorAll('#margin .margin-remark').length].join()), '1,1')
+  },
   'come along in a long document, and only those near the window are there': async (t) => {
     await t.load(LONG)
     await count(t, 1)

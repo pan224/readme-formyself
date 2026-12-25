@@ -111,6 +111,8 @@ export class App {
   private toolboxWanted = false
   private images: ImageActions
   private keys: Map<string, string>
+  /** A command's shortcut in brackets, for a tooltip. */
+  private key: (id: string) => string
   private menuBar: MenuBar | null = null
   private themePanel: ThemePanel | null = null
   private proof: ProofPanel
@@ -134,6 +136,7 @@ export class App {
     this.settings = init.settings
     this.update = new UpdateView(init.update, () => this.editor.focus())
     this.keys = keyTable(init.keys)
+    this.key = (id) => (init.keys[id] ? ` (${init.keys[id]})` : '')
     $('titlebar').hidden = !init.ownTitleBar
     if (init.ownTitleBar) this.menuBar = new MenuBar($('titlebar'), (e) => this.keys.has(eventKey(e)))
     this.tabs = init.docs.map((d) => this.makeTab(d, d.id))
@@ -192,6 +195,7 @@ export class App {
       proof: this.proof,
       settings: () => this.settings,
       setSettings: (p) => this.patch(p),
+      key: (id) => this.key(id),
       open: (path, o = {}) => void this.openPath(path, o),
       current: () => this.file.path,
       jump: (i) => this.editor.jumpToHeading(i),
@@ -241,11 +245,11 @@ export class App {
       fold: () => this.run('foldToolbox')
     })
     $('statusbar').append(
-      h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
+      h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏', 'Toggle Sidebar') + this.key('toggleSidebar'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
       this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
-    this.status.toolbox.title = tr('打开/关闭工具箱 (Ctrl+Shift+B)', 'Show or hide the toolbox (Ctrl+Shift+B)')
+    this.status.toolbox.title = tr('打开/关闭工具箱', 'Show or hide the toolbox') + this.key('toggleToolbox')
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
-    this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
+    this.status.source.title = tr('源代码模式', 'Source Code Mode') + this.key('sourceMode')
 
     this.listen()
     this.applyLayout()
@@ -1306,7 +1310,7 @@ export class App {
     paragraph: this.pm(cmd.toParagraph),
     headingUp: this.pm(cmd.shiftHeading(-1)),
     headingDown: this.pm(cmd.shiftHeading(1)),
-    table: () => this.hold(this.insertTable()),
+    table: () => (this.editor.source ? false : this.hold(this.insertTable())),
     tableRowAbove: this.pm(cmd.table.rowAbove),
     tableRowBelow: this.pm(cmd.table.rowBelow),
     tableColBefore: this.pm(cmd.table.colBefore),
@@ -1449,6 +1453,7 @@ export class App {
     if (this.tab.left && !WHILE_READING.has(id)) { toast(tr('正在看历史版本，不能修改。按 Esc 回到现在。', 'This is an earlier version, which cannot be changed. Press Esc for the present one.')); return true }
     const r = handler(arg)
     if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
+    if (r === false && this.editor.source && !PASS_THROUGH.has(id)) toast(tr('源代码模式里用不了这个，先回到页面', 'Not in source mode. Go back to the page first') + this.key('sourceMode'))
     return r !== false
   }
 
@@ -1463,7 +1468,10 @@ export class App {
     const { state } = this.editor.view
     if (this.editor.source) { const { main } = this.editor.source.state.selection; window.cinnabar.writeClipboard({ text: this.editor.source.state.sliceDoc(main.from, main.to) }); return }
     if (state.selection.empty) return
+    const { $from, $to } = state.selection
     if (kind === 'plain') window.cinnabar.writeClipboard({ text: selectionPlain(state, this.editor.inlineOptions()) })
+    // What is written in code is no Markdown.
+    else if (kind === 'html' && isSourceBlock($from.parent) && $from.sameParent($to)) void docToHtml(schema.node('doc', null, $from.parent.cut($from.parentOffset, $to.parentOffset)), this.editor.htmlOptions(false)).then((html) => window.cinnabar.writeClipboard({ text: html }))
     else {
       const markdown = selectionMarkdown(state, this.editor.serializeOptions())
       if (kind === 'markdown') window.cinnabar.writeClipboard({ text: markdown })
@@ -1477,7 +1485,6 @@ export class App {
   }
 
   private async insertTable(): Promise<void> {
-    if (this.editor.source) return
     const r = await ask(tr('插入表格', 'Insert Table'), [
       { id: 'cols', label: tr('列', 'Columns'), value: '3', type: 'number', min: 1, max: 50 }, { id: 'rows', label: tr('行', 'Rows'), value: '4', type: 'number', min: 1, max: 500 }
     ], tr('确定', 'OK'), tr('取消', 'Cancel'))

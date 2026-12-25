@@ -113,6 +113,15 @@ describe('all of a kind at once', () => {
       expect(proofread(doc, opts).filter((x) => x.rule === 'punct' && x.edits.length), md).toEqual([])
     }
   })
+  it('leaves alone what may be meant as it is', () => {
+    for (const [md, rule] of [['写 20H 和 2N 个，在 3F', 'space'], ['屏幕有 5" 和 7" 两种', 'quote'], ['计数器 cnt，再加 cnt 和 cnt，信号 CNT 为高', 'term'], ['## 滤波, 说明\n\n见[上文](#滤波-说明)。', 'punct']] as const) expect(put(md, rule).count, md).toBe(0)
+    expect(put('他说"长 5"，"宽 6"', 'quote').text).toBe('他说“长 5”，“宽 6”')
+    expect(put('用 0.5H 的电感，10V', 'space').text).toBe('用 0.5 H 的电感，10 V')
+    // The words by which the link finds it are the same afterwards; and nothing leads to the second one.
+    expect(put('## 滤波,说明\n\n## 甲, 乙\n\n见[上文](#滤波说明)。', 'punct').count).toBe(2)
+    // One by one it can still be changed.
+    expect(all('## 滤波, 说明\n\n见[上文](#滤波-说明)。')[0]).toMatchObject({ unsure: true, edits: [{ text: '，' }], why: expect.stringContaining('链接') })
+  })
   it('spares what was ignored, also when the words around it change', () => {
     const md = '甲,乙,丙,丁\n'
     const [, second] = all(md)
