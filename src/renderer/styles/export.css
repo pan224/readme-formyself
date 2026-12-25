@@ -7,6 +7,8 @@ body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-c
 .typora-export-pdf #write { max-width: none !important; padding: 0 !important; }
 .typora-export-pdf .typora-export-content { margin: 0; }
 .typora-export-pdf .md-caption { margin-inline: 0; }
+/* The seal of the author, which does not stand alone on a page. */
+.md-colophon { margin: 2.6em 0 .6em; text-align: right; line-height: 0; break-before: avoid; break-inside: avoid; }
 /* Tinted paper would end at the margins and leave a coloured box on each page. */
 html:not(.dark-paper) > .typora-export-pdf { background: #fff !important; }
 /* Nothing scrolls on paper or in a picture: columns get as narrow as it takes. */

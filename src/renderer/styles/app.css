@@ -1,6 +1,9 @@
 @import './content.css';
 @import './swatches.css';
 
+/* The seal of the icon, small: the same C, without the crystal. */
+:root { --seal: #c23a24; --seal-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11'%3E%3Cpath fill-rule='evenodd' d='M2 0H9Q11 0 11 2V9Q11 11 9 11H2Q0 11 0 9V2Q0 0 2 0ZM9 2H3.5Q2 2 2 3.500V7.500Q2 9 3.500 9H9V7.500H4Q3.500 7.500 3.500 7V4Q3.500 3.500 4 3.500H9Z'/%3E%3C/svg%3E"); }
+.dark { --seal: #e4674c; }
 :root { --sidebar-width: 260px; --ring: var(--primary-color); --ui-font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -31,8 +34,21 @@ body:is(.has-sidebar, .has-toolbox, .has-tabs) #titlebar { background: var(--sid
 .menu-all { display: grid; place-items: center; width: 34px; padding: 0; }
 .menu-name { height: 26px; padding: 0 9px; font: inherit; color: inherit; background: none; border: 0; border-radius: 5px; -webkit-app-region: no-drag; }
 .menu-name:hover, .menu-name.active { color: var(--control-text-hover-color); background: var(--item-hover-bg-color); }
-.titlebar-title { padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.titlebar-title.dirty::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0 2px 8px; border-radius: 50%; background: var(--active-file-border-color); }
+/* The seal stands beside the name and does not move it. */
+.titlebar-title { position: relative; display: flex; min-width: 0; padding: 0 22px; }
+.titlebar-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.titlebar-title:is(.dirty, .pressed)::after { position: absolute; right: 5px; top: calc(50% - 5px); }
+/* Unsaved text: a seal that has not been put down yet. Saving does that, and its ink sinks into the paper. */
+:is(.titlebar-title:is(.dirty, .pressed), .tab:is(.unsaved, .pressed) .tab-close:not(:hover))::after { content: ''; width: 11px; height: 11px; background: var(--seal); mask: var(--seal-shape) center / 100% no-repeat; }
+:is(.titlebar-title.pressed, .tab.pressed .tab-close:not(:hover))::after { animation: seal .9s both; }
+@keyframes seal {
+  0% { transform: none; animation-timing-function: cubic-bezier(.2, .7, .4, 1); }
+  26% { transform: translateY(-2px) scale(1.42); animation-timing-function: cubic-bezier(.7, 0, 1, .6); }
+  42% { transform: scale(.84); animation-timing-function: ease-out; }
+  54%, 68% { transform: none; opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { @keyframes seal { 0%, 68% { opacity: 1; } 100% { opacity: 0; } } }
 .menu-panel {
   position: fixed; z-index: 90; min-width: 210px; max-width: 420px; max-height: calc(100vh - 12px); padding: 5px; overflow: auto; background: var(--bg-color); color: var(--text-color);
   border: 1px solid rgba(128, 128, 128, .32); border-radius: 7px; box-shadow: 0 8px 26px rgba(0, 0, 0, .2); -webkit-app-region: no-drag;
@@ -69,11 +85,10 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .tab-name small { margin-left: 7px; font-size: 11px; opacity: .65; }
 .tab.temp .tab-name { font-style: italic; }
 .tab-close { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; opacity: 0; }
-.tab:is(:hover, [aria-selected=true], .unsaved) .tab-close { opacity: 1; }
+.tab:is(:hover, [aria-selected=true], .unsaved, .pressed) .tab-close { opacity: 1; }
 .tab-close svg { width: 12px; }
 .tab-close:hover { background: var(--item-hover-bg-color); }
-.unsaved .tab-close:not(:hover) .icon { display: none; }
-.unsaved .tab-close:not(:hover)::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--active-file-border-color); }
+.tab:is(.unsaved, .pressed) .tab-close:not(:hover) .icon { display: none; }
 .tab.dragged { z-index: 1; background: var(--bg-color); box-shadow: 0 2px 9px rgba(0, 0, 0, .22); }
 
 /* Earlier versions: a drawer at the foot of the side bar. */

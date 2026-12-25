@@ -4,8 +4,9 @@ import './styles/swatches.css'
 import './styles/prefs.css'
 import type { Settings, ThemeInfo } from '../shared/types'
 import { setLocale, tr } from '../shared/i18n'
-import { h } from './ui/dom'
+import { fade, h } from './ui/dom'
 import { reportFrame } from './ui/menubar'
+import { drawSeal, MOST } from './ui/seal'
 import { themeChooser } from './ui/themes'
 
 const { cinnabar } = window
@@ -50,6 +51,21 @@ const file = (key: Key<string>, label: string, placeholder: string, command: str
 }
 const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => cinnabar.mainCommand(command) }, action), note)
 const title = (t: string) => h('h3', null, t)
+/** Shows the seal while its name is being written. */
+const sealRow = () => {
+  const picture = h('span', { id: 'seal-preview', ariaHidden: 'true' })
+  const draw = (name: string) => {
+    const seal = drawSeal(name)
+    if (seal) Object.assign(seal.canvas.style, { width: `${seal.width}px`, height: `${seal.height}px` })
+    picture.replaceChildren(...(seal ? [seal.canvas] : []))
+  }
+  const el = text('sealText', tr('文末印章', 'Seal at the end'), tr('不盖', 'None'), tr(`填姓名或斋号，最多 ${MOST} 个字。导出的 PDF、网页、图像和 Word 文档会在文末盖上这枚印`, 'Your name or initials. Exported PDFs, web pages, pictures and Word documents end with it as a seal'))
+  const field = el.lastElementChild as HTMLInputElement
+  field.addEventListener('input', () => draw(field.value))
+  el.append(h('span', { className: 'row-seal' }, picture, field))
+  draw(settings.sealText)
+  return el
+}
 const historyRow = () => {
   const note = h('small', { id: 'history-size' })
   const clear = h('button', { type: 'button', id: 'clear-history', onclick: async () => show(await cinnabar.clearHistory()) }, tr('清空…', 'Delete…'))
@@ -139,7 +155,7 @@ const pages: [string, () => HTMLElement[]][] = [
     title('PDF'),
     select('pdfPageSize', tr('纸张大小', 'Page size'), [['A4', 'A4'], ['A3', 'A3'], ['A5', 'A5'], ['Letter', 'Letter'], ['Legal', 'Legal']]), number('pdfMargin', tr('页边距（毫米）', 'Margin (mm)'), 0, 50), check('pdfHeaderFooter', tr('显示标题和页码', 'Show title and page numbers')),
     title(tr('样式', 'Style')),
-    select('exportTheme', tr('导出主题', 'Export theme'), [['', tr('当前主题', 'Current theme')], ...themeOptions()]), number('imageExportWidth', tr('图片宽度（像素）', 'Image width (px)'), 400, 2000),
+    select('exportTheme', tr('导出主题', 'Export theme'), [['', tr('当前主题', 'Current theme')], ...themeOptions()]), number('imageExportWidth', tr('图片宽度（像素）', 'Image width (px)'), 400, 2000), sealRow(),
     title('Word'),
     file('wordTemplate', tr('Word 模板', 'Word template'), tr('不使用', 'None'), 'wordTemplate', tr('导出的 Word 文档用它的字体、页边距、页眉和页脚。模板里的正文不会带过去。', 'Exported documents get its fonts, margins, headers and footers. The text in it is left out.')),
     title('Pandoc'),
@@ -160,7 +176,7 @@ function show(i: number): void {
 show(0)
 applyTheme(activeTheme)
 cinnabar.onSettings((s, theme) => {
-  if (theme !== activeTheme) applyTheme(theme)
+  if (theme !== activeTheme) fade(() => { const { style } = document.documentElement, before = style.colorScheme; applyTheme(theme); return style.colorScheme !== before })
   const changed = JSON.stringify(s) !== JSON.stringify(settings)
   settings = s
   chooser?.update()

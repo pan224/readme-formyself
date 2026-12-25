@@ -66,6 +66,7 @@ export const defaultSettings: Settings = {
   pdfMargin: 15,
   pdfHeaderFooter: false,
   exportTheme: '',
+  sealText: '',
   imageExportWidth: 900
 }
 

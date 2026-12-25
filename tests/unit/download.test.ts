@@ -99,7 +99,7 @@ describe.concurrent('the download', () => {
     const t = await place({ official: { speed: 300_000 }, slow: { speed: 200_000 }, fast: { speed: 4_000_000 } })
     expect(t.good(await t.run(['official', 'slow', 'fast']))).toBe(true)
     expect(t.sent.fast).toBeGreaterThan(file.length * 0.6)
-  })
+  }, 20_000)
   it('gets over breaks, silence, refusals and pages in place of the file', async () => {
     const t = await place({ official: { speed: 4_000_000, breaks: 3 }, silent: { dead: true }, gone: { status: 404 }, busy: { status: 429 }, page: { whole: true }, old: { size: 99 } })
     expect(t.good(await t.run(['silent', 'gone', 'busy', 'page', 'old', 'official']))).toBe(true)

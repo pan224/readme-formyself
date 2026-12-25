@@ -25,7 +25,7 @@ import { isSourceBlock, n, schema } from './editor/schema'
 import { formatSource } from './editor/source-format'
 import type { Align } from './editor/tags'
 import reference from './guide.md?raw'
-import { $, ask, debounce, h, icon, themeLink, toast } from './ui/dom'
+import { $, ask, debounce, fade, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { HistoryPanel, versionName } from './ui/history'
@@ -324,8 +324,12 @@ export class App {
     void loaded.then((ok) => {
       if (!ok) { if (id !== 'github') this.loadTheme('github'); return }
       if (!link.isConnected) return
-      this.editor.keepPlace(() => { link.media = 'all'; for (const x of old) x.remove() })
-      this.themeShown()
+      fade(() => {
+        const [before, first] = [this.themeDark, !this.themeReady]
+        this.editor.keepPlace(() => { link.media = 'all'; for (const x of old) x.remove() })
+        this.themeShown()
+        return !first && this.themeDark !== before
+      })
     })
   }
   private themeShown(): void {
@@ -894,7 +898,13 @@ export class App {
       if (!this.dirty && !o.as) return true
     }
     this.saving = this.write(o)
-    try { return await this.saving } finally { this.saving = null }
+    const { tab } = this
+    try {
+      const done = await this.saving
+      // For whoever has asked for it. What is saved by itself every few seconds would be a flicker.
+      if (done && !o.quiet) { this.tabBar.press(tab.id); if (tab === this.tab) this.menuBar?.press() }
+      return done
+    } finally { this.saving = null }
   }
 
   /** For work on files that no save may meet: it would write to the old name of one that is just being renamed. */

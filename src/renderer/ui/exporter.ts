@@ -11,6 +11,7 @@ import { localFile } from '../editor/paths'
 import { n } from '../editor/schema'
 import contentCss from '../styles/content.css?raw'
 import exportCss from '../styles/export.css?raw'
+import { drawSeal } from './seal'
 import { tr } from '../../shared/i18n'
 
 const fontUrls = import.meta.glob('/../../node_modules/katex/dist/fonts/*.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>
@@ -65,6 +66,8 @@ async function themeStyles(id: string, embed: boolean): Promise<{ imports: strin
   return { imports: remote.join('\n'), css }
 }
 
+const sealName = (name: string) => tr(`印章：${name}`, `Seal: ${name}`)
+
 /** Width of the text that Pandoc reckons with for Word (420 pt), in pixels. */
 const WORD_TEXT = 560
 /** What of a page Word has for one picture (640 pt). It cuts off the rest of a taller one, and Pandoc only looks at the width. */
@@ -91,6 +94,16 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
       box.append(p)
       pre.replaceWith(box)
     }))
+  }
+  // Only into files that hold pictures. Pandoc knows no paragraphs that stand on the right.
+  const seal = ['docx', 'odt', 'rtf', 'epub'].includes(format) ? drawSeal(settings.sealText, WORD_TEXT) : null
+  if (seal) {
+    const [p, img] = [page.createElement('p'), page.createElement('img')]
+    img.src = seal.canvas.toDataURL('image/png')
+    img.alt = sealName(seal.name)
+    img.setAttribute('width', String(seal.width))
+    p.append(img)
+    page.body.append(p)
   }
   await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
     const load = async () => {
@@ -142,6 +155,8 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   const heading = editor.frontMatter('title') ?? title
   const head = `<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(heading)}</title>`
   if (plain) return `<!DOCTYPE html>\n<html>\n<head>\n${head}\n</head>\n<body>\n${body}</body>\n</html>\n`
+  const seal = drawSeal(settings.sealText)
+  const colophon = seal ? `<div class="md-colophon"><img src="${seal.canvas.toDataURL('image/png')}" width="${seal.width}" height="${seal.height}" alt="${escapeHtml(sealName(seal.name))}"></div>\n` : ''
   const theme = await themeStyles(themeId, !local)
   const css = [theme.imports, contentCss, exportCss, theme.css, body.includes('class="katex') ? await mathCss() : ''].join('\n').replace(/<\/style/gi, '')
   // As in the editor (editor.css). Paper and pictures have a width of their own.
@@ -157,7 +172,7 @@ ${csp}<style>${css}
 <body class="typora-export${local ? ' typora-export-' + format : ''}">
 <div class="typora-export-content">
 <div id="write">
-${body}</div>
+${body}${colophon}</div>
 </div>
 </body>
 </html>

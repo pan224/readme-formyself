@@ -1,7 +1,7 @@
 /** The row of tabs above the text. A window with a single document has none. */
 import { basename, dirname } from '../editor/paths'
 import { tr } from '../../shared/i18n'
-import { h, icon } from './dom'
+import { h, icon, pressSeal } from './dom'
 
 export interface TabLook {
   id: string
@@ -63,12 +63,16 @@ export class TabBar {
       el.title = (t.path ?? t.name) + (t.temp ? '\n' + tr('临时打开：在侧边栏点别的文件会取代它，双击这里可保留', 'Opened for the time being: the next file clicked in the side bar takes its place. Double-click to keep it.') : '')
       el.ariaSelected = String(t.id === shown)
       el.classList.toggle('temp', t.temp)
+      if (t.unsaved && !el.classList.contains('unsaved')) el.classList.remove('pressed')
       el.classList.toggle('unsaved', t.unsaved)
       button.ariaLabel = t.unsaved ? tr('关闭（有未保存的更改）', 'Close (unsaved changes)') : tr('关闭', 'Close')
       if (this.dragging ? !el.isConnected : this.root.children[i] !== el) this.root.insertBefore(el, this.root.children[i] ?? null)
     })
     if (!this.dragging) this.tabs.get(shown)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+
+  /** The document has been saved. */
+  press(id: string): void { const el = this.tabs.get(id); if (el) pressSeal(el) }
 
   private make(id: string): HTMLElement {
     const el = h('div', {

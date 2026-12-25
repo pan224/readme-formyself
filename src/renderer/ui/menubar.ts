@@ -1,7 +1,7 @@
 /** Title bar with the menu bar, drawn by the page so that both follow the theme. The menu itself is built by the main process. */
 import type { MenuNode } from '../../shared/types'
 import { tr } from '../../shared/i18n'
-import { $, h, icon } from './dom'
+import { $, h, icon, pressSeal } from './dom'
 
 /** What Windows needs for its buttons, what must stay free to move the window by, and what a tab wants. */
 const [CORNER, HANDLE, TAB] = [138, 48, 118]
@@ -13,7 +13,8 @@ export class MenuBar {
   private names = h('div', { className: 'menu-names', role: 'menubar' })
   /** All of the menus behind one button, when tabs need the room. */
   private all = h('button', { className: 'menu-name menu-all', type: 'button', tabIndex: -1, ariaHasPopup: 'menu', title: tr('菜单 (Alt)', 'Menu (Alt)'), onmousedown: () => { if (this.panels.length) this.close(); else void this.openAll() } }, icon('menu'))
-  private title = h('div', { className: 'titlebar-title' })
+  private name = h('span')
+  private title = h('div', { className: 'titlebar-title' }, this.name)
   private panels: Panel[] = []
   /** The highlighted top-level entry, or -1 while the menu bar is idle. */
   private current = -1
@@ -42,9 +43,12 @@ export class MenuBar {
 
   setTitle(name: string, dirty: boolean): void {
     // Even the same text would make the browser draw a frame, and this comes after every key.
-    if (this.title.textContent !== name) this.title.textContent = name
+    if (this.name.textContent !== name) this.name.textContent = name
+    if (dirty && !this.title.classList.contains('dirty')) this.title.classList.remove('pressed')
     this.title.classList.toggle('dirty', dirty)
   }
+  /** The document has been saved. */
+  press(): void { pressSeal(this.title) }
 
   /** Reads the menu again, for example after the language changed. */
   async load(): Promise<void> {

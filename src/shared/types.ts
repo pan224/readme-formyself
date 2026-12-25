@@ -89,6 +89,8 @@ export interface Settings {
   pdfMargin: number
   pdfHeaderFooter: boolean
   exportTheme: string
+  /** A name that is put as a seal at the end of exported documents. Empty: none. */
+  sealText: string
   imageExportWidth: number
 }
 

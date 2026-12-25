@@ -21,6 +21,9 @@ body { margin: 0; overflow: hidden; font: 13px/1.6 var(--ui-font); color: var(--
 .row > :is(input:not([type=checkbox]), select) { flex: none; width: 220px; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
 .row-file { display: flex; flex: none; gap: 6px; width: 290px; }
 .row-file input { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
+.row-seal { display: flex; flex: none; align-items: center; gap: 14px; }
+#seal-preview { display: flex; } #seal-preview:empty { display: none; }
+.row-seal input { width: 220px; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
 .row > input[type=checkbox] { flex: none; width: 16px; height: 16px; accent-color: var(--primary-color); }
 .row > input[type=number] { width: 90px; }
 :is(.row, .row-file) > button { flex: none; padding: 4px 14px; font: inherit; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }

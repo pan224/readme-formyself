@@ -5,6 +5,7 @@ const dir = 'resources/themes/'
 const vars = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
 const [lightCss, darkCss] = readFileSync('src/renderer/styles/content.css', 'utf8').split(':root:where(.dark-paper)')
 const base = vars(lightCss)
+const seal = [...readFileSync('src/renderer/styles/app.css', 'utf8').matchAll(/--seal: (#\w+)/g)].map((m) => m[1])
 const remark = [...readFileSync('src/renderer/styles/editor.css', 'utf8').matchAll(/--remark: (#\w+)/g)].map((m) => m[1])
 
 const rgb = (hex: string) => (hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : hex.slice(1).match(/../g)!).map((h) => parseInt(h, 16) / 255)
@@ -48,6 +49,9 @@ describe('built-in themes', () => {
       at('--md-char-color', '--bg-color', 2.9)
       v['--remark'] ??= remark[/color-scheme: dark/.test(css) || !file.endsWith('.css') ? 1 : 0]
       at('--remark', '--bg-color', 4.5)
+      v['--seal'] ??= seal[seal.length === 2 && v['--remark'] === remark[1] ? 1 : 0]
+      at('--seal', '--bg-color', 3)
+      at('--seal', '--side-bar-bg-color', 3)
       for (const k of Object.keys(base).filter((x) => x.startsWith('--syn-'))) at(k, '--code-bg-color', k === '--syn-comment' ? 3.5 : 4)
     })
   }

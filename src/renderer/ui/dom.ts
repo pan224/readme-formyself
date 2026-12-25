@@ -28,6 +28,31 @@ export function themeLink(id: string, media = 'all'): { link: HTMLLinkElement; l
   return { link, loaded }
 }
 
+/** The seal that stands for unsaved text is put down on the paper, and its ink fades (app.css). */
+export function pressSeal(el: HTMLElement): void {
+  el.classList.remove('pressed')
+  // Or it would go on with the last time.
+  void el.offsetWidth
+  el.classList.add('pressed')
+  setTimeout(() => el.classList.remove('pressed'), 1000)
+}
+
+/**
+ * From day to night and back. The new look is there at once, below a veil in the colour of the old paper that lifts
+ * by and by. The transitions the browser offers for this swallow every click as long as they last.
+ * `change` tells whether it has become night or day.
+ */
+export function fade(change: () => boolean): void {
+  const old = getComputedStyle(document.body).backgroundColor
+  if (!change() || document.visibilityState !== 'visible' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  document.querySelector('.veil')?.remove()
+  const veil = h('div', { className: 'veil', ariaHidden: 'true' })
+  veil.style.background = old
+  document.body.append(veil)
+  const lift = veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'cubic-bezier(.3, 0, .5, 1)' })
+  lift.onfinish = lift.oncancel = () => veil.remove()
+}
+
 /** Runs `fn` when no call has come for `ms`, and at the latest `most` after the first one. `flush` runs it now if it is still to come. */
 export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number, most = Infinity): ((...a: A) => void) & { cancel(): void; flush(): void } {
   let t = 0
