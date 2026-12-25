@@ -129,6 +129,17 @@ export interface SearchHit {
   end: number
 }
 
+/** A link that leads to a document. */
+export interface LinkHit extends SearchHit {
+  /** The headings it stands below, the outermost first. */
+  chapters: string[]
+  /** The part of its address after `#`, or nothing. */
+  heading: string
+  /** How it is written, and how far into its line. */
+  source: string
+  at: number
+}
+
 export interface SearchResult {
   hits: SearchHit[]
   /** How many documents were read. */
@@ -361,7 +372,7 @@ export interface Bridge {
   chooseFolder(): Promise<string | null>
   watchFolder(path: string | null): void
   /** The places in the documents below `folder` that link to this one. */
-  linksTo(path: string, folder: string): Promise<SearchHit[]>
+  linksTo(path: string, folder: string): Promise<LinkHit[]>
   /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
   outlines(folder: string | null): Promise<DocOutline[]>
   /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */

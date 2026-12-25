@@ -4,6 +4,9 @@ import type { DocOutline } from './types'
 /** What a heading is called in an address, as on GitHub. */
 export const slug = (text: string): string => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
 
+/** An address as one reads it. */
+export const readable = (address: string): string => { try { return decodeURIComponent(address) } catch { return address } }
+
 /** GitHub makes a dash of every space, so a sign between two leaves two of them: `a--b`. */
 const even = (s: string): string => slug(s).replace(/-+/g, '-')
 

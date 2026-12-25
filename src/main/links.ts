@@ -4,11 +4,11 @@ import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mapAddresses, type Around } from '../shared/addresses'
 import { outlineOf, outsideFences, words } from '../shared/outline'
-import type { DocOutline, SearchHit } from '../shared/types'
+import type { DocOutline, LinkHit } from '../shared/types'
 import { decode, isMarkdown, walk } from './files'
 
-/** Like a hit of the search. `to` is the document it leads to, in lower case. */
-interface Link extends Omit<SearchHit, 'path'> { to: string }
+/** `to` is the document it leads to, in lower case. */
+interface Link extends Omit<LinkHit, 'path' | 'chapters'> { to: string }
 
 const LINK = /(?<!\\)\[((?:[^[\]\\]|\\.|\[[^[\]]{0,100}\]){0,300})\]\(\s*(<[^<>]*>|(?:[^\s()<>]|\([^\s()]*\)){1,1000})[^)]{0,300}\)|^ {0,3}\[([^\]]+)\]:\s*(<[^<>]*>|\S+)|<a\s[^>]{0,300}?href\s*=\s*["']([^"']*)["'][^>]{0,300}>/gi
 
@@ -36,7 +36,8 @@ export function linksIn(text: string, dir: string): Link[] {
     // Code shows how a link is written; it is none.
     const s = raw.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, (x) => ' '.repeat(x.length))
     for (const m of s.matchAll(LINK)) {
-      const to = target(m[2] ?? m[4] ?? m[5], dir)
+      const address = m[2] ?? m[4] ?? m[5]
+      const to = target(address, dir)
       if (!to) continue
       const end = m.index + m[0].length
       const [, before] = /^[\s>#|]*(?:[*+-]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(.*)$/.exec(words(raw.slice(Math.max(0, m.index - 400), m.index)))!
@@ -44,7 +45,7 @@ export function linksIn(text: string, dir: string): Link[] {
       const after = raw.slice(end, end + 400)
       const label = words(tag ? /^(.*?)<\/a>/i.exec(after)?.[1] ?? m[5] : m[1] ?? m[3]) || basenameOf(to)
       const head = before.length > 24 ? '…' + before.slice(-24) : before
-      out.push({ line, to, text: (head + label + words(tag ? after.replace(/^.*?<\/a>/i, '') : m[3] ? '' : after)).slice(0, 200), start: head.length, end: head.length + label.length })
+      out.push({ line, to, heading: /#([^#]*?)>?$/.exec(address)?.[1] ?? '', source: raw.slice(m.index, end), at: m.index, text: (head + label + words(tag ? after.replace(/^.*?<\/a>/i, '') : m[3] ? '' : after).replace(/^\s*\|/.test(raw) ? /\s*\|\s*$/ : /$^/, '')).slice(0, 200), start: head.length, end: head.length + label.length })
     }
   }
   return out
@@ -52,13 +53,20 @@ export function linksIn(text: string, dir: string): Link[] {
 const basenameOf = (path: string) => path.replace(/^.*[\\/]/, '')
 
 export interface Address { address: string; around: Around }
-interface Known { mtime: number; size: number; links: Link[]; outline: DocOutline; addresses: Address[] }
+interface Known { mtime: number; size: number; links: (Link & { chapters: string[] })[]; outline: DocOutline; addresses: Address[] }
 /** All addresses in a text, each once. */
 export function addressesIn(text: string): Address[] {
   if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=/i.test(text)) return []
   const out = new Map<string, Address>()
   mapAddresses(text, (address, around) => { out.set(`${around} ${address}`, { address, around }); return null })
   return [...out.values()]
+}
+/** The headings that a line stands below, the outermost first. */
+export function chaptersOf(headings: DocOutline['headings'], line: number): string[] {
+  const out: string[] = []
+  let level = 7
+  for (let i = headings.findLastIndex((x) => x.line <= line); i >= 0 && level > 1; i--) if (headings[i].level < level) { level = headings[i].level; out.unshift(headings[i].text) }
+  return out
 }
 /** What each document says, as of when it was read. */
 const read = new Map<string, Known>()
@@ -71,7 +79,9 @@ async function look(path: string): Promise<Known | null> {
   const buf = await readFile(path).catch(() => null)
   if (!buf) return null
   const { content } = decode(buf)
-  const now = { mtime: info.mtimeMs, size: info.size, links: linksIn(content, dirname(path)), outline: { path, ...outlineOf(content) }, addresses: addressesIn(content) }
+  const outline = { path, ...outlineOf(content) }
+  const links = linksIn(content, dirname(path)).map((x) => ({ ...x, chapters: chaptersOf(outline.headings, x.line) }))
+  const now = { mtime: info.mtimeMs, size: info.size, links, outline, addresses: addressesIn(content) }
   if (read.size > 50_000) read.clear()
   read.set(path, now)
   return now
@@ -90,9 +100,9 @@ async function through(root: string, stop: AbortSignal, each: (path: string, doc
 }
 
 /** The places in the documents below `root` that lead to `path`. */
-export async function linksTo(path: string, root: string, stop: AbortSignal): Promise<SearchHit[]> {
+export async function linksTo(path: string, root: string, stop: AbortSignal): Promise<LinkHit[]> {
   const to = resolve(path).toLowerCase()
-  const hits: SearchHit[] = []
+  const hits: LinkHit[] = []
   await through(root, stop, (path, { links }) => {
     if (path.toLowerCase() !== to) for (const { to: there, ...x } of links) if (there === to) hits.push({ path, ...x })
     return hits.length <= 500

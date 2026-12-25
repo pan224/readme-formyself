@@ -8,6 +8,7 @@ import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { countChars } from '../shared/count'
 import { tr } from '../shared/i18n'
+import { readable } from '../shared/outline'
 import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor, type InView, type Place, type Sheet } from './editor/editor'
@@ -51,7 +52,7 @@ type OpenFile = Omit<DocFile, 'content' | 'path'> & { path: string | null }
 /** A document that has not been shown yet. `text` is for one that has no file. */
 type Fresh = Omit<OpenDoc, 'id'> & { text?: string }
 /** A place in a document. The heading comes first, because its line may be another one by now. */
-interface Spot { heading?: string; line?: number }
+interface Spot { heading?: string; line?: number; /** The link in that line. */ link?: { source: string; at: number } }
 
 /** One of the documents of the window. */
 interface Tab {
@@ -84,7 +85,6 @@ interface Tab {
 }
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
 const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
-const readable = (address: string): string => { try { return decodeURIComponent(address) } catch { return address } }
 const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
 const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
@@ -755,9 +755,10 @@ export class App {
   }
 
   /** To a place in the document in view that a link or a list has named. */
-  private jump({ heading, line }: Spot): boolean {
+  private jump({ heading, line, link }: Spot): boolean {
     if (heading && this.editor.jumpTo(heading)) return true
-    if (line !== undefined) this.editor.jumpToLine(line)
+    if (line !== undefined && link) this.editor.jumpToLink(line, link)
+    else if (line !== undefined) this.editor.jumpToLine(line)
     else if (heading) toast(tr('找不到标题：', 'Heading not found: ') + readable(heading))
     else return false
     return true
@@ -867,14 +868,14 @@ export class App {
   /** Files that are being read, by path in lower case, and the last one that was clicked. */
   private opening = new Map<string, { temp: boolean }>()
   private clicked = ''
-  private async openPath(path: string, { newWindow, line, heading, temp = false }: { newWindow?: boolean; temp?: boolean } & Spot = {}): Promise<void> {
+  private async openPath(path: string, { newWindow, temp = false, ...to }: { newWindow?: boolean; temp?: boolean } & Spot = {}): Promise<void> {
     const key = path.toLowerCase()
     const open = this.tabs.find((t) => samePath(t.file.path, path))
     if (open) {
       if (!temp) this.keep(open)
       await this.inTurn(async () => {
         if (this.tabs.includes(open)) await this.showNow(open)
-        if (!this.jump({ line, heading })) this.editor.focus()
+        if (!this.jump(to)) this.editor.focus()
       })
       return
     }
@@ -892,7 +893,7 @@ export class App {
       // A large file can take longer than the one clicked after it.
       if (how.temp && this.clicked !== key) { window.cinnabar.closeDoc(id, false); return }
       // A double click ends the same way however fast it is: the file takes the temporary tab, and stays.
-      const tab = await this.inTurn(() => this.add({ file }, { id, temp: how.temp, over: temp, to: { line, heading } }))
+      const tab = await this.inTurn(() => this.add({ file }, { id, temp: how.temp, over: temp, to }))
       if (tab.temp && !how.temp) this.keep(tab)
     } finally { this.opening.delete(key) }
   }

@@ -1,10 +1,11 @@
 /** Sidebar: file tree, article list, outline and folder search. */
-import type { FileEntry, FileSummary, PopupItem, SearchHit, Settings } from '../../shared/types'
+import type { FileEntry, FileSummary, LinkHit, PopupItem, SearchHit, Settings } from '../../shared/types'
 import { basename, dirname, isInside } from '../editor/paths'
 import type { Heading } from '../editor/headings'
 import { renderMath } from '../editor/render'
 import { byChapter, kindName, type Thing, type ThingKind } from '../editor/things'
 import { tr } from '../../shared/i18n'
+import { headingFor, readable } from '../../shared/outline'
 import { debounce, h, icon, toast } from './dom'
 import { enterRows, keepingRow, walkRows } from './rows'
 
@@ -12,7 +13,7 @@ export interface SidebarHost {
   settings(): Settings
   setSettings(p: Partial<Settings>): void
   /** With `temp`, by a mere click: the next one takes its place. */
-  open(path: string, opts?: { newWindow?: boolean; line?: number; temp?: boolean }): void
+  open(path: string, opts?: { newWindow?: boolean; line?: number; link?: { source: string; at: number }; temp?: boolean }): void
   current(): string | null
   /** Goes to a heading, by its index in the outline. */
   jump(index: number): void
@@ -447,16 +448,27 @@ export class Sidebar {
     this.linksOf = path
     this.links.hidden = !hits.length
     const groups = [...Map.groupBy(hits, (x) => x.path)].sort(([a], [b]) => NATURAL.compare(basename(a), basename(b)))
-    this.links.replaceChildren(h('summary', null, tr('链接到本文的文档', 'Linked from'), h('span', { className: 'search-num' }, String(groups.length))),
+    this.links.replaceChildren(h('summary', null, tr('链接到本文', 'Links to this document'), h('span', { className: 'search-num' }, tr(`${groups.length} 篇 ${hits.length} 处`, `${hits.length} in ${groups.length} ${groups.length > 1 ? 'files' : 'file'}`))),
       ...groups.flatMap(([from, list]) => [
-        h('div', { className: 'link-from', title: from, onclick: (e: MouseEvent) => this.host.open(from, { newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(from) }, icon('file'), h('span', { className: 'file-name' }, basename(from).replace(/\.[^.]+$/, ''))),
-        ...list.map((x) => this.hit(x))
+        h('div', { className: 'link-from', title: from, onclick: (e: MouseEvent) => this.openLink(list[0], e.ctrlKey), ondblclick: () => this.host.open(from) }, icon('file'), h('span', { className: 'file-name' }, basename(from).replace(/\.[^.]+$/, ''))),
+        ...list.map((x, i) => this.linkRow(x, list[i - 1]))
       ]))
   }
-  /** A line of a document that leads to that place. */
+  /** The place in the other document: below which heading, in which words, and to which part of this one. */
+  private linkRow(x: LinkHit, before?: LinkHit): HTMLElement {
+    const chapter = x.chapters.join(' › ')
+    const to = x.heading && (headingFor(this.headings, x.heading)?.text ?? '#' + readable(x.heading))
+    return h('div', {
+      className: 'search-hit link-hit', title: [basename(x.path), chapter, tr(`第 ${x.line + 1} 行`, `Line ${x.line + 1}`)].filter(Boolean).join('\n'),
+      onclick: (e: MouseEvent) => this.openLink(x, e.ctrlKey), ondblclick: () => this.host.open(x.path)
+    }, chapter !== before?.chapters.join(' › ') && h('div', { className: 'link-chapter' }, x.chapters.length > 1 && h('span', null, x.chapters.at(-2)!), x.chapters.length > 1 && '\u00a0›\u00a0', h('span', null, x.chapters.at(-1) ?? tr('开头', 'Beginning'))),
+    h('div', { className: 'link-text' }, ...this.marked(x)), to && h('div', { className: 'link-part' }, tr(`指向本文“${to}”`, `To “${to}” in this document`)))
+  }
+  private openLink({ path, line, source, at }: LinkHit, newWindow: boolean): void { this.host.open(path, { line, link: { source, at }, newWindow, temp: true }) }
+  private marked = (x: SearchHit) => [x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end)]
+  /** A line of a document that the search has found. */
   private hit(x: SearchHit): HTMLElement {
-    return h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(x.path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(x.path) },
-      x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end))
+    return h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(x.path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(x.path) }, ...this.marked(x))
   }
 
   // Search --------------------------------------------------------------------------------------

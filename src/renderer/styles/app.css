@@ -246,6 +246,13 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .sidebar-links summary { padding: 5px 4px; font-size: 12px; cursor: pointer; }
 .link-from { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; color: var(--control-text-hover-color); cursor: pointer; }
 .link-from:hover { background: var(--item-hover-bg-color); }
+.sidebar-links .link-hit { padding: 3px 6px 5px 28px; white-space: normal; line-height: 1.55; }
+.link-chapter { display: flex; font-size: 11px; opacity: .8; white-space: nowrap; }
+.link-chapter span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Of two headings the upper one gives way. */
+.link-chapter span:not(:last-child) { flex-shrink: 1000; min-width: 2em; }
+.link-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; color: var(--control-text-hover-color); }
+.link-part { overflow: hidden; font-size: 11px; opacity: .8; text-overflow: ellipsis; white-space: nowrap; }
 .search-hit mark { background: var(--mark-bg-color); color: inherit; }
 
 /* Toolbox */

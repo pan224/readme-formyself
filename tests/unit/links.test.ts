@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getLocale: () => 'zh', on: () => {} }, nativeTheme: {}, shell: {} }))
-const { linksIn, linksTo } = await import('../../src/main/links')
+const { chaptersOf, linksIn, linksTo } = await import('../../src/main/links')
+const { outlineOf } = await import('../../src/shared/outline')
 const { linkAddress, relativePath } = await import('../../src/renderer/editor/paths')
 const { parseInline } = await import('../../src/renderer/editor/inline')
 const { rank } = await import('../../src/renderer/ui/suggest')
@@ -23,6 +24,14 @@ describe('links in a text', () => {
     expect(found('```\n[a](a.md)\n```\n`[a](a.md)` [x](https://a.b/c.md) [y](#z) [z](z.pdf) \\[a](a.md) [m](mailto:a@b.md)')).toEqual([])
     expect(found('````\n```\n[a](a.md)\n````\n[b](b.md)').length).toBe(1)
     expect(found('- ```js\n  [a](a.md)\n  ```\n- [b](b.md)').length).toBe(1)
+  })
+  it('are noted as they are written, with the part they lead to', () => {
+    expect(linksIn('`x` 看[`乙`](<乙 b.md#第二节>)，<a href="乙.md#z">这里</a>', 'C:\\').map((x) => [x.at, x.source, x.heading])).toEqual([[5, '[`乙`](<乙 b.md#第二节>)', '第二节'], [25, '<a href="乙.md#z">', 'z']])
+    expect(linksIn('[id]: 乙.md "题"', 'C:\\').map((x) => [x.source, x.heading])).toEqual([['[id]: 乙.md', '']])
+  })
+  it('stand below headings', () => {
+    const { headings } = outlineOf('零\n\n# 一\n\n### 深\n\n## 二\n\n字\n\n# 三\n')
+    expect([0, 2, 3, 4, 8, 11].map((line) => chaptersOf(headings, line).join('/'))).toEqual(['', '一', '一', '一/深', '一/二', '三'])
   })
   it('do not take long with strange text', () => {
     const began = performance.now()

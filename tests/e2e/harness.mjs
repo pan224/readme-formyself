@@ -42,7 +42,14 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   const errors = []
   const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
   app.on('window', watch)
-  await app.evaluate(({ app: a, dialog }) => {
+  await app.evaluate(({ app: a, clipboard, dialog }) => {
+    // The clipboard of the computer belongs to whoever sits at it, and is shared with the suites beside this one.
+    let items = []
+    Object.assign(clipboard, {
+      write: async (x) => { items = x },
+      read: async () => items,
+      readText: async () => { const x = items.find((x) => x.types.includes('text/plain')); return x ? (await x.getType('text/plain')).text() : '' }
+    })
     a.on('render-process-gone', (_e, _w, d) => console.error('renderer gone: ' + JSON.stringify(d)))
     // A dialog no step prepared for is cancelled and reported; a real one would wait for a person.
     const cancel = (o) => { console.error('unexpected dialog: ' + (o?.message ?? o?.title ?? '')); return o }
@@ -58,13 +65,27 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   await page.waitForFunction(() => window.__app)
   await page.waitForTimeout(150)
 
+  /** What the browser does for Ctrl+C, X and V, with the clipboard of the test: the page gets the same events. */
+  const clip = async (type) => {
+    const held = type === 'paste' ? await app.evaluate(async ({ clipboard }) => { const [x] = await clipboard.read(); return x ? Promise.all(x.types.map(async (k) => [k, await (await x.getType(k)).text()])) : [] }) : []
+    const data = await page.evaluate(([type, held]) => {
+      const data = new DataTransfer()
+      for (const [k, v] of held) data.setData(k, v)
+      const left = document.activeElement.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }))
+      if (left && type === 'paste') document.execCommand('insertText', false, data.getData('text/plain'))
+      if (left && type !== 'paste') { data.setData('text/plain', String(getSelection())); if (type === 'cut') document.execCommand('delete') }
+      return [...data.types].map((k) => [k, data.getData(k)])
+    }, [type, held])
+    if (type !== 'paste' && data.some(([, v]) => v)) await app.evaluate(({ clipboard, ClipboardItem }, data) => clipboard.write([new ClipboardItem(Object.fromEntries(data))]), data)
+  }
+
   const t = {
     app, page, dir, work, profile, errors,
     text: () => page.evaluate(() => window.__app.editor.getText()),
     cmd: (id, arg) => page.evaluate(([i, a]) => { window.__app.run(i, a) }, [id, arg]),
     load: async (md) => { await page.evaluate((m) => { window.__app.editor.load(m); window.__app.editor.focus() }, md); await page.waitForTimeout(30) },
     type: (s) => page.keyboard.type(s),
-    press: async (...keys) => { for (const k of keys) await page.keyboard.press(k) },
+    press: async (...keys) => { for (const k of keys) await (CLIP[k] ? clip(CLIP[k]) : page.keyboard.press(k)) },
     /** Puts the caret at the first occurrence of `needle`, plus an offset into it. */
     caret: (needle, offset = 0) => page.evaluate(([s, o]) => {
       const { view } = window.__app.editor
@@ -110,6 +131,8 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   }
   return t
 }
+
+const CLIP = { 'Control+c': 'copy', 'Control+x': 'cut', 'Control+v': 'paste' }
 
 /** Runs named steps in one app instance; each reports separately. */
 export async function suite(name, options, steps) {

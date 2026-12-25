@@ -119,6 +119,12 @@ export interface EditorHost {
   plugins(): Plugin[]
 }
 
+/** Shows for a moment which one is meant. As an animation, because the text editors watch the attributes of what they show. */
+function pointAt(el: Element): void {
+  const lit = { backgroundColor: 'var(--mark-bg-color)', boxShadow: '0 0 0 3px var(--mark-bg-color)' }
+  el.animate([{ ...lit, offset: 0 }, { ...lit, offset: .65 }], { duration: 2600, easing: 'ease-out' })
+}
+
 export class Editor implements LiveContext {
   view: EditorView
   source: CM | null = null
@@ -755,12 +761,15 @@ export class Editor implements LiveContext {
   }
   /** Brings a place in the text into view, unless it is there. The caret stays where it is, since it would show the signs around it. */
   showPlace(pos: number): void {
-    const { view, content } = this
-    this.offscreen.drawAround(view.state.doc.resolve(pos).index(0))
-    const [at, room] = [view.coordsAtPos(pos), content.getBoundingClientRect()]
+    this.offscreen.drawAround(this.view.state.doc.resolve(pos).index(0))
+    this.bring(this.view.coordsAtPos(pos), this.view.domAtPos(pos).node)
+  }
+  private bring(at: { top: number; bottom: number }, node: Node): void {
+    const { content } = this
+    const room = content.getBoundingClientRect()
     if (at.top < room.top + this.cover + 30 || at.bottom > room.bottom - 60) {
       content.scrollTo({ top: content.scrollTop + at.top - room.top - this.cover - room.height / 3 })
-      this.offscreen.aimAt(view.domAtPos(pos).node)
+      this.offscreen.aimAt(node)
     }
     this.offscreen.arrived()
   }
@@ -891,6 +900,37 @@ export class Editor implements LiveContext {
     this.jumpToOffset(offsetOfLine(this.getText(), line))
   }
 
+  /**
+   * Goes to a link that was found in the file, and shows for a moment which one it is. The text here may be another one by
+   * now, so the same link is looked for, as near to that place as there is one.
+   */
+  jumpToLink(line: number, { source, at }: { source: string; at: number }): void {
+    const text = this.source ? this.source.state.doc.toString() : this.getText()
+    const want = offsetOfLine(text, line) + at
+    const [before, after] = [text.lastIndexOf(source, want), text.indexOf(source, want)]
+    const found = before < 0 || after >= 0 && after - want < want - before ? after : before
+    if (found < 0) { this.jumpToLine(line); return }
+    if (this.source) {
+      this.source.dispatch({ selection: { anchor: found }, effects: CM.scrollIntoView(found, { y: 'center' }) })
+      this.source.focus()
+      // The line is drawn when the view has gone there.
+      this.source.requestMeasure({ read: (v) => { const { node } = v.domAtPos(found); return (node instanceof Element ? node : node.parentElement)?.closest('.cm-line') }, write: (row) => { if (row) pointAt(row) } })
+      return
+    }
+    // The caret goes to the beginning of the line: in the link it would show its signs.
+    this.jumpToOffset(text.lastIndexOf('\n', found - 1) + 1)
+    const { view } = this
+    const pos = this.posOfOffset(found)
+    const $pos = view.state.doc.resolve(pos)
+    this.offscreen.drawAround($pos.index(0))
+    const block = $pos.depth ? view.nodeDOM($pos.before()) : null
+    if (!(block instanceof HTMLElement)) return
+    // By its words, since the signs in front of them are hidden and have no place on the page.
+    const link = [...block.querySelectorAll('[data-href]')].find((x) => view.posAtDOM(x, 0) >= pos)
+    if (link) this.bring(link.getBoundingClientRect(), link)
+    pointAt(link ?? block)
+  }
+
   centerCaret(): void {
     requestAnimationFrame(() => {
       const block = this.view.state.selection.$head.index(0)
@@ -993,7 +1033,9 @@ export class Editor implements LiveContext {
 
   /** Top-level block containing a text offset, with its document position and start offset. */
   /** Moves to an offset in the document's Markdown. */
-  private jumpToOffset(target: number): void {
+  private jumpToOffset(target: number): void { this.jumpToPos(this.posOfOffset(target)) }
+  /** The place on the page of one in the Markdown. */
+  private posOfOffset(target: number): number {
     const { origin } = serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions())
     let text = 0
     let pos = 0
@@ -1005,7 +1047,7 @@ export class Editor implements LiveContext {
       text = start + b.src.length
       pos += b.node.nodeSize
     }
-    this.jumpToPos(last.pos + posInBlock(last.node, last.src, Math.min(target - last.start, last.src.length)))
+    return last.pos + posInBlock(last.node, last.src, Math.min(target - last.start, last.src.length))
   }
 
   toggleSource(): boolean {
