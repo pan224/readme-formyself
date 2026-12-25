@@ -137,7 +137,7 @@ After a rename or move in the side bar, `App.follow` asks `main/moved.ts` which 
 
 ### Sidebar
 
-Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. For files that were only written (`moved` is false) the tree is not read again; it shows nothing of them unless it is sorted by date. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away. `ui/rows.ts` has the keys for all lists in it; a new kind of row goes in `ROWS` there.
+Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. For files that were only written (`moved` is false) the tree is not read again; it shows nothing of them unless it is sorted by date. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away. `ui/rows.ts` has the keys for all lists in it; a new kind of row goes in `ROWS` there. Beside the headings the outline lists pictures, tables, formulas and open tasks: `editor/things.ts` (pure, once per block) finds them, `Editor.showThing` goes to one, by its index because places change with every letter.
 
 ### Toolbox
 

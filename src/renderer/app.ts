@@ -170,6 +170,9 @@ export class App {
       open: (path, o = {}) => void this.openPath(path, o),
       current: () => this.file.path,
       jump: (i) => this.editor.jumpToHeading(i),
+      things: () => this.editor.things(),
+      showThing: (i) => this.editor.showThing(i),
+      src: (address) => this.editor.src(address),
       // By way of the main process, which remembers the folder for the next start.
       setFolder: (p) => window.cinnabar.openPath(p, false),
       still: (work) => this.still(work),

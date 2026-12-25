@@ -4,6 +4,7 @@ import { n } from './schema'
 
 /** A line of a formula that has a number, or could have one. */
 interface Row {
+  from: number
   /** Where the number goes. */
   end: number
   labels: string[]
@@ -28,7 +29,7 @@ const TOKEN = /\\(?:(label|tag\*?|begin|end)\s*\{((?:[^{}]|\{[^{}]*\})*)\}|(nota
 
 export function planOf(tex: string): Plan {
   const plan: Plan = { tex, rows: [], plain: true, cut: [] }
-  const row = (counts: boolean): Row => ({ end: tex.length, labels: [], silent: false, counts })
+  const row = (counts: boolean, from = 0): Row => ({ from, end: tex.length, labels: [], silent: false, counts })
   const whole = row(false)
   /** The line that is being read, if it is one of an environment that numbers. */
   let line: Row | null = null
@@ -49,15 +50,15 @@ export function planOf(tex: string): Plan {
     else if (quiet) at.silent = true
     else if (name === 'begin') {
       const env = NUMBERED.exec(arg)
-      if (env && !line && !depth) { plan.plain = false; kind = env[1]; line = row(!env[2]); from = m.index + all.length; inner = 0 } else if (line) inner++
+      if (env && !line && !depth) { plan.plain = false; kind = env[1]; from = m.index + all.length; line = row(!env[2], from); inner = 0 } else if (line) inner++
     } else if (name === 'end' && line) {
       if (inner) inner--
       else if (NUMBERED.test(arg)) close(m.index, kind !== 'equation')
     } else if (all === '\\\\' && line && !inner && !depth && kind !== 'equation') {
       const { counts } = line as Row
       close(m.index, false)
-      line = row(counts)
       from = m.index + 2
+      line = row(counts, from)
     }
   }
   if (plan.plain) plan.rows.push(whole)
@@ -75,6 +76,20 @@ export function withNumbers(plan: Plan, start: number | null, all: boolean, writ
   let out = plan.tex
   for (const [a, b, s] of edits.sort((x, y) => y[0] - x[0])) out = out.slice(0, a) + s + out.slice(b)
   return out
+}
+
+/** The first line of a formula, for a list of them, where one line is enough. */
+export function firstLine({ tex, rows, plain }: Plan): string {
+  const line = plain ? tex : tex.slice(rows[0]?.from ?? 0, rows[0]?.end)
+  // The columns of `alignat` are an argument that stands before the first line.
+  const bare = line.replace(/\\label\s*\{[^{}]*\}|\\tag\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}|\\(?:notag|nonumber)(?![a-zA-Z])/g, '').replace(/^\s*\{\d+\}/, plain ? '$&' : '')
+  return (plain || bare.includes('\\begin') ? bare : bare.replace(/(?<!\\)&/g, '')).trim()
+}
+/** The numbers beside a formula, as (1), or (2)–(4) for several. */
+export function numbersOf({ plan, start }: Equation, all: boolean): string {
+  let next = start
+  const shown = plan.rows.map((r) => r.own ?? (numbered(r, plan, all) ? `(${next++})` : '')).filter(Boolean)
+  return shown.length > 1 ? `${shown[0]}–${shown.at(-1)}` : shown[0] ?? ''
 }
 
 /** Where a label leads. `shown` has brackets, as `\eqref` writes it, `bare` has none. */

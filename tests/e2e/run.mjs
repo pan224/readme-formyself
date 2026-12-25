@@ -4,7 +4,7 @@ import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
 /** The slowest first, so that none of them is left over at the end. `tabs 2/3` is the second third of a suite whose steps do not depend on each other. */
-const all = ['update', 'tabs 1/3', 'tabs 2/3', 'tabs 3/3', 'links', 'history 1/3', 'history 2/3', 'history 3/3', 'safety', 'long', 'toolbox', 'saving', 'outside 1/2', 'outside 2/2', 'keeping 1/2', 'keeping 2/2', 'restart', 'folder', 'format', 'daily', 'strip', 'exchange', 'places', 'launch', 'modes', 'files', 'regress', 'switching', 'typing', 'strokes', 'staying', 'lasting', 'keyboard', 'meanwhile', 'looks', 'images', 'chrome', 'windows', 'pictures', 'equations', 'documents', 'smoke', 'images-monkey', 'tabs-monkey', 'monkey', 'recovery']
+const all = ['update', 'tabs 1/3', 'tabs 2/3', 'tabs 3/3', 'links', 'history 1/3', 'history 2/3', 'history 3/3', 'safety', 'long', 'toolbox', 'saving', 'outside 1/2', 'outside 2/2', 'keeping 1/2', 'keeping 2/2', 'restart', 'folder', 'format', 'daily', 'strip', 'exchange', 'places', 'launch', 'modes', 'files', 'regress', 'switching', 'typing', 'strokes', 'staying', 'lasting', 'keyboard', 'meanwhile', 'looks', 'images', 'chrome', 'windows', 'pictures', 'equations', 'things', 'documents', 'smoke', 'images-monkey', 'tabs-monkey', 'monkey', 'recovery']
 const picked = process.argv.slice(2).length ? process.argv.slice(2) : all
 /** With all of them at once the computer is so busy that steps come too late which count on a moment. */
 const lanes = Math.max(3, Math.floor(availableParallelism() * 0.75))

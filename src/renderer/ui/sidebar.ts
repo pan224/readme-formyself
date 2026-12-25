@@ -2,6 +2,8 @@
 import type { FileEntry, FileSummary, PopupItem, SearchHit, Settings } from '../../shared/types'
 import { basename, dirname, isInside } from '../editor/paths'
 import type { Heading } from '../editor/headings'
+import { renderMath } from '../editor/render'
+import type { Thing, ThingKind } from '../editor/things'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon, toast } from './dom'
 import { enterRows, keepingRow, walkRows } from './rows'
@@ -14,6 +16,12 @@ export interface SidebarHost {
   current(): string | null
   /** Goes to a heading, by its index in the outline. */
   jump(index: number): void
+  /** The pictures, tables, formulas and open tasks of the document. */
+  things(): Thing[]
+  /** Goes to one of them, by its index. */
+  showThing(index: number): void
+  /** Where the page gets a picture from. */
+  src(address: string): string
   /** The user chose this folder. */
   setFolder(path: string): void
   /** Does something with files while no document is being saved. */
@@ -22,15 +30,25 @@ export interface SidebarHost {
   moved(from: string, to: string): void
   /** Shows the earlier versions of a file. */
   history(path: string): void
-  /** The user has deleted this file or folder. */
   /** Links that lead to what has moved can follow it. */
   follow(from: string, to: string): void
+  /** The user has deleted this file or folder. */
   trashed(path: string): void
   focusEditor(): void
 }
 
 const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base' })
+
+/** What the outline can list instead of headings. */
+type Kind = 'heading' | ThingKind
+const KINDS: [Kind, string, string][] = [
+  ['heading', tr('标题', 'Headings'), tr('标题', 'Headings')],
+  ['figure', tr('图', 'Figures'), tr('图片和图表', 'Pictures and diagrams')],
+  ['table', tr('表', 'Tables'), tr('表格', 'Tables')],
+  ['formula', tr('公式', 'Math'), tr('公式', 'Formulas')],
+  ['task', tr('待办', 'To do'), tr('没有打勾的待办', 'Tasks that are not done')]
+]
 
 export class Sidebar {
   folder: string | null = null
@@ -53,6 +71,11 @@ export class Sidebar {
   private collapsed = new Set<string>()
   private headings: Heading[] = []
   private activeHeading = -1
+  private things: Thing[] = []
+  private kind: Kind = 'heading'
+  private kinds = h('div', { className: 'outline-kinds', hidden: true })
+  /** Formulas are drawn when their row comes into view. */
+  private drawing = new IntersectionObserver((all) => { for (const x of all) if (x.isIntersecting) { this.drawing.unobserve(x.target); this.drawFormula(x.target as HTMLElement) } }, { rootMargin: '200px' })
   private body = h('div', { className: 'sidebar-content', id: 'sidebar-content' })
   private search: { input: HTMLInputElement; flags: { caseSensitive: boolean; wholeWord: boolean; regexp: boolean }; results: HTMLElement }
   private drawId = 0
@@ -81,7 +104,7 @@ export class Sidebar {
     root.append(
       h('div', { className: 'sidebar-tabs' }, this.tabs.files, this.tabs.outline,
         h('button', { className: 'sidebar-search-btn', title: tr('在文件夹中搜索 (Ctrl+Shift+F)', 'Search in folder (Ctrl+Shift+F)'), onclick: () => this.show(this.mode === 'search' ? 'files' : 'search') }, icon('search'))),
-      this.body, this.links, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
+      this.kinds, this.body, this.links, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
     this.body.addEventListener('contextmenu', (e) => { if (e.target === this.body && this.mode === 'files') void this.menu(null) })
     this.body.addEventListener('dragover', (e) => { if (this.mode === 'files' && this.folder) e.preventDefault() })
     this.body.addEventListener('drop', (e) => { if (this.mode === 'files' && this.folder) void this.dropOn(e, this.folder) })
@@ -115,7 +138,7 @@ export class Sidebar {
   show(mode: 'files' | 'outline' | 'search'): void {
     // Who asks for what is there already wants to go into it.
     const { sidebarVisible, fileView } = this.host.settings()
-    const again = sidebarVisible && mode === this.mode && this.shown.view === (mode === 'files' ? fileView : mode) && !this.body.parentElement!.contains(document.activeElement)
+    const again = sidebarVisible && mode === this.mode && this.shown.view === (mode === 'files' ? fileView : mode === 'outline' ? this.outlineView : mode) && !this.body.parentElement!.contains(document.activeElement)
     if (again && mode !== 'search' && enterRows(this.body)) return
     this.mode = mode
     if (mode !== 'search') this.host.setSettings({ sidebarMode: mode, sidebarVisible: true })
@@ -169,10 +192,12 @@ export class Sidebar {
   setHeadings(h: Heading[]): void {
     const same = h.length === this.headings.length && h.every((x, i) => x.level === this.headings[i].level && x.id === this.headings[i].id && x.text === this.headings[i].text)
     this.headings = h
-    if (same) return
-    this.left.delete('outline')
-    if (this.mode === 'outline' && this.host.settings().sidebarVisible) this.drawOutline()
+    if (!same) this.left.delete('outline')
+    if (this.mode === 'outline' && this.host.settings().sidebarVisible) this.drawOutline(same)
   }
+  /** What is listed: a document need not have any of what was chosen. */
+  private get listed(): Kind { return this.things.some((x) => x.kind === this.kind) ? this.kind : 'heading' }
+  private get outlineView(): string { return this.listed === 'heading' ? 'outline' : this.listed }
   setActiveHeading(i: number): void {
     if (i === this.activeHeading) return
     this.activeHeading = i
@@ -188,6 +213,7 @@ export class Sidebar {
     this.tabs.files.classList.toggle('active', this.mode === 'files')
     this.tabs.outline.classList.toggle('active', this.mode === 'outline')
     this.foot.hidden = this.mode !== 'files' || !this.folder
+    if (this.mode !== 'outline') this.kinds.hidden = true
     // Whatever is still being read for an earlier drawing must not replace this one.
     const id = ++this.drawId
     if (this.mode !== 'outline' || this.linksOf !== this.host.current()) this.links.hidden = true
@@ -224,7 +250,7 @@ export class Sidebar {
     const { body, shown } = this
     const same = shown.view === view
     if (same && nodes.length === shown.nodes.length && nodes.every((x, i) => x === shown.nodes[i])) return
-    if (!same && ['tree', 'list', 'outline', 'search'].includes(shown.view)) this.left.set(shown.view, { nodes: shown.nodes, top: body.scrollTop })
+    if (!same && !['', 'none', 'reading'].includes(shown.view)) this.left.set(shown.view, { nodes: shown.nodes, top: body.scrollTop })
     const top = same ? body.scrollTop : this.left.get(view)?.top ?? 0
     this.shown = { view, nodes }
     body.classList.toggle('many', nodes.length > 400)
@@ -314,7 +340,12 @@ export class Sidebar {
     return out
   }
 
-  private drawOutline(): void {
+  /** `same`: the headings are those that are shown. */
+  private drawOutline(same = false): void {
+    this.things = this.host.things()
+    this.drawKinds()
+    if (this.listed !== 'heading') { this.drawThings(this.listed); return }
+    if (same && this.shown.view === 'outline') return
     if (!this.headings.length) {
       this.fill('outline', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('文档中没有标题', 'No headings')))])
       return
@@ -340,6 +371,63 @@ export class Sidebar {
     const back = this.shown.view !== 'outline'
     this.fill('outline', rows)
     if (back) this.body.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  /** The small tabs, one for each kind of which there is something. */
+  private drawKinds(): void {
+    this.kinds.hidden = !this.things.length
+    const { listed } = this
+    const show = (kind: Kind) => { this.kind = kind; this.drawOutline(); this.kinds.querySelector<HTMLElement>('.active')?.focus() }
+    const key = KINDS.map(([kind]) => this.things.filter((x) => x.kind === kind).length + (kind === listed ? '*' : '')).join()
+    if (this.kinds.dataset.key === key) return
+    this.kinds.dataset.key = key
+    this.kinds.replaceChildren(...KINDS.flatMap(([kind, label, title]) => {
+      const many = this.things.filter((x) => x.kind === kind).length
+      return many || kind === 'heading' ? [h('button', { className: kind === listed ? 'active' : '', title, ariaPressed: String(kind === listed), onclick: () => show(kind) }, label, many > 0 && h('small', null, String(many)))] : []
+    }))
+  }
+
+  private drawThings(kind: ThingKind): void {
+    // Tasks say little without the chapter they are from.
+    let chapter = -1
+    const rows: HTMLElement[] = []
+    const key = (x: Thing, i: number) => `${kind} ${i} ${x.number} ${x.text} ${x.src ?? ''}`
+    const before = new Map(this.shown.view === kind ? this.shown.nodes.map((x) => [x.dataset.key, x]) : [])
+    const row = (id: string, make: () => HTMLElement) => { const el = before.get(id) ?? make(); el.dataset.key = id; rows.push(el) }
+    this.things.forEach((x, i) => {
+      if (x.kind !== kind) return
+      if (kind === 'task') {
+        const c = this.headings.findLastIndex((y) => y.pos < x.pos)
+        if (c >= 0 && c !== chapter) row(`chapter ${c} ${this.headings[c].text}`, () => h('div', { className: 'article-group' }, this.headings[c].text))
+        chapter = c
+      }
+      row(key(x, i), () => this.thingRow(x, i))
+    })
+    this.fill(kind, rows)
+  }
+  private thingRow(x: Thing, i: number): HTMLElement {
+    const text = h('span', { className: 'file-name' }, x.text || tr('（空）', '(empty)'))
+    const number = x.number && h('span', { className: 'thing-number' }, x.number)
+    const row = (...parts: Parameters<typeof h>[2][]) => h('div', { className: `outline-item thing thing-${x.kind}`, title: [x.number, x.text].filter(Boolean).join('　'), data: { i: String(i) }, onclick: () => this.host.showThing(i) }, ...parts)
+    if (x.kind === 'figure') {
+      const small = x.src !== undefined && h('img', { loading: 'lazy', src: this.host.src(x.src), alt: '', ondragstart: (e: Event) => e.preventDefault(), onerror: () => small && small.replaceWith(icon('image')) })
+      return row(h('span', { className: 'thing-picture' }, small || icon('diagram')), h('span', { className: 'thing-text' }, number, text))
+    }
+    if (x.kind === 'task') return row(h('span', { className: 'thing-box' }), text)
+    if (x.kind === 'table') return row(icon('table'), text)
+    const el = row(h('span', { className: 'thing-math' }, text), number)
+    el.dataset.tex = x.tex
+    this.drawing.observe(el)
+    return el
+  }
+  private drawFormula(row: HTMLElement): void {
+    const place = row.querySelector<HTMLElement>('.thing-math')!
+    const html = renderMath(row.dataset.tex!, false, true)
+    // One that cannot be drawn is shown as it is written.
+    if (html.includes('md-math-error')) return
+    place.innerHTML = html
+    const { offsetHeight } = place.firstElementChild as HTMLElement
+    if (offsetHeight > 52) place.style.fontSize = `${Math.max(.6, 52 / offsetHeight)}em`
   }
 
   private linksSoon = debounce(() => void this.drawLinks(), 250, 2000)

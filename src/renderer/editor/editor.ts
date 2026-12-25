@@ -18,9 +18,10 @@ import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { equationNumbers, equationsOf } from './equation-numbers'
-import { equationAt, equationId, texOf, withRefs } from './equations'
+import { collectEquations, equationAt, equationId, texOf, withRefs } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
+import { collectThings, type Thing } from './things'
 import { slug } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
@@ -128,6 +129,8 @@ export class Editor implements LiveContext {
   private sourceOptions = new Compartment()
   typewriter = false
   private sourceDoc: PMNode | null = null
+  /** Where the blocks of that stand in the text. */
+  private sourceOrigin: Origin | null = null
   private sourceTimer = 0
   private offscreen: Offscreen
   /** The views of long documents that were left, by `docKey`; the one left last is at the end. */
@@ -699,11 +702,35 @@ export class Editor implements LiveContext {
     const { doc: read, origin } = parseMarkdown(this.source.state.doc.toString())
     // Blocks that read as before stay the same objects, so that what is known about them need not be worked out again.
     const doc = this.sourceDoc = sameBlocks(this.document, read)
+    this.sourceOrigin = origin
     this.headings = this.withOffsets(collectHeadings(doc, this.inlineOptions()), origin)
     this.host.onHeadings(this.headings)
     this.host.onChange(false)
   }
-  private withOffsets(headings: Heading[], origin: Origin): Heading[] {
+  /** Pictures, tables, formulas and open tasks. */
+  things(): Thing[] {
+    const { pictureCaptions, diagrams, numberAllMath } = this.host.settings()
+    const doc = this.source && this.sourceDoc || this.view.state.doc
+    const equations = doc === this.view.state.doc ? equationsOf(this.view.state) : collectEquations(doc, numberAllMath)
+    const things = collectThings(doc, this.inlineOptions(), { captions: pictureCaptions, diagrams, equations })
+    return this.source && this.sourceOrigin ? this.withOffsets(things, this.sourceOrigin) : things
+  }
+  showThing(i: number): void {
+    if (this.source) {
+      if (this.sourceTimer) this.readSource()
+      this.toLine(this.things()[i]?.offset ?? 0)
+      return
+    }
+    const to = this.things()[i]
+    if (!to) return
+    // Somebody who goes to a task wants to write something about it; in other blocks the caret would open the source.
+    if (to.kind === 'task' && !this.peeking) {
+      this.view.dispatch(this.view.state.tr.setSelection(Selection.near(this.view.state.doc.resolve(to.pos + 1 + (this.view.state.doc.nodeAt(to.pos)!.firstChild?.nodeSize ?? 1) - 1), -1)))
+      this.view.focus()
+    }
+    this.showBlock(to.pos)
+  }
+  private withOffsets<T extends { pos: number }>(headings: T[], origin: Origin): (T & { offset?: number })[] {
     let at = 0
     let pos = 0
     let i = 0
@@ -725,9 +752,12 @@ export class Editor implements LiveContext {
     if (!this.source) { this.jumpToPos(h.pos + 1); return }
     // The text may have changed since its headings were read.
     if (this.sourceTimer) { this.readSource(); h = this.headings.find((x) => x.id === h.id) ?? h }
-    const at = Math.min(h.offset ?? 0, this.source.state.doc.length)
-    this.source.dispatch({ selection: { anchor: at }, effects: CM.scrollIntoView(at, { y: 'start', yMargin: 20 }) })
-    this.source.focus()
+    this.toLine(h.offset ?? 0)
+  }
+  private toLine(offset: number): void {
+    const at = Math.min(offset, this.source!.state.doc.length)
+    this.source!.dispatch({ selection: { anchor: at }, effects: CM.scrollIntoView(at, { y: 'start', yMargin: 20 }) })
+    this.source!.focus()
   }
 
   /** Index of the heading the caret is under, or -1. */
@@ -953,7 +983,9 @@ export class Editor implements LiveContext {
       ]
     }))
     this.source!.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
+    this.sourceOrigin = origin
     this.headings = this.withOffsets(this.headings, origin)
+    this.host.onHeadings(this.headings)
   }
 
   private openSource(state: CMState): void {
@@ -965,7 +997,7 @@ export class Editor implements LiveContext {
   private closeSource(cm: CM): void {
     for (const p of this.places) p.lost = true
     this.source = null
-    this.sourceDoc = null
+    this.sourceDoc = this.sourceOrigin = null
     clearTimeout(this.sourceTimer)
     this.sourceTimer = 0
     cm.destroy()

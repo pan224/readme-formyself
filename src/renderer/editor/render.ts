@@ -28,7 +28,6 @@ export function renderMath(tex: string, display: boolean, page = false): string 
   return html
 }
 
-export const DIAGRAMS = new Set(['mermaid', 'flow', 'flowchart', 'sequence'])
 const diagramCache = new Map<string, string>()
 let serial = 0
 /** Mermaid keeps global state, so renders run one at a time. */

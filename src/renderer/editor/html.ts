@@ -10,7 +10,8 @@ import { captionOf, captionText, placeImage } from './picture'
 import { collectEquations, equationId, finder, NO_EQUATIONS, texOf, withRefs, type Equations } from './equations'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
-import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
+import { DIAGRAMS } from './diagrams'
+import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 
 export interface HtmlOptions {
