@@ -284,6 +284,12 @@ ${line}
       assert.match(await t.text(), /第一章: 开始/)
       assert.match(readFileSync(await exportTo(t, 'latex', 'out.tex'), 'utf8'), /\\includegraphics[^\n]*pic 1\.png/)
     },
+    'a title in the front matter and in the first heading is there once': async (t) => {
+      const heads = async (md) => { await t.load(md); return execFileSync('pandoc', ['-s', '-f', 'docx', '-t', 'markdown', await exportTo(t, 'docx', 'titled.docx')], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /^(#|title:)/.test(l)).map((l) => l.replace(/ \{.*/, '')) }
+      assert.deepEqual(await heads('---\ntitle: "论纸"\n---\n\n[toc]\n\n# 论**纸**\n\n文\n\n## 二\n'), ['title: 论纸', '# 目录', '## 二'])
+      assert.deepEqual(await heads('---\ntitle: 论纸\n---\n\n# 第一章\n'), ['title: 论纸', '# 第一章'])
+      assert.deepEqual(await heads('# 论纸\n\n## 二\n'), ['# 论纸', '## 二'])
+    },
     'Word gets pictures in the size the editor shows': async (t) => {
       const sizes = { '<img src="pic 1.png" width="300" style="zoom:50%" />': 150, '<img src="pic 1.png" style="width:120px" />': 120, '<img src="pic 1.png" width="80%" />': 448, '<img src="pic 1.png" style="width:25%" />': 140 }
       await t.load(Object.keys(sizes).join('\n\n') + '\n')

@@ -80,6 +80,9 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
   const pictures = { captions: settings.pictureCaptions, numbers: format !== 'latex' }
   const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
   const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true, latex: format === 'latex', pictures }), 'text/html')
+  // Pandoc puts the title of the front matter above the text there, and most texts begin with the same as a heading.
+  const [title, first] = [editor.frontMatter('title')?.trim(), page.body.firstElementChild]
+  if (title && first?.localName === 'h1' && first.textContent.trim() === title && ['docx', 'odt', 'rtf', 'latex'].includes(format)) first.remove()
   // As pictures into files that hold pictures; in a text the source says more.
   if (settings.diagrams && ['docx', 'odt', 'rtf', 'epub'].includes(format)) {
     await Promise.all([...page.querySelectorAll('pre')].filter((pre) => DIAGRAMS.has(pre.className)).map(async (pre) => {
