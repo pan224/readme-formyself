@@ -9,8 +9,11 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { eachBlock } from './block-decorations'
 import { columnStyles } from './columns'
+import { fillMath, fillRef } from './equation-numbers'
+import { mentionsRef, NO_EQUATIONS, withRefs } from './equations'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { later } from './later'
+import { liveKey, type LiveState } from './live-key'
 import { groundOf, knownGround, printOn, saysHow } from './paper'
 import { perBlock } from './per-block'
 import { captionOf, figureWord, placeImage, type Caption } from './picture'
@@ -27,18 +30,6 @@ export interface LiveContext {
   /** What is done with pictures beyond showing them. */
   pictures(): { onPaper: boolean; captions: boolean }
 }
-
-interface LiveState {
-  deco: DecorationSet
-  refs: ReadonlyMap<string, LinkRef>
-  notes: ReadonlySet<string>
-  /** Tells whether links and notes are still the same ones. */
-  refsKey: string
-  /** Position of the textblock whose spans may be revealed, or -1. */
-  active: number
-}
-
-export const liveKey = new PluginKey<LiveState>('live-preview')
 
 const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
 
@@ -192,7 +183,24 @@ function inlineMath(tex: string, display: boolean) {
     // For screen readers, which find nothing to read in the formula itself.
     el.role = 'math'
     el.ariaLabel = tex
-    later(el, () => { el.innerHTML = renderMath(tex, display, true) })
+    later(el, () => { if (mentionsRef(tex) || tex.includes('\\label')) fillMath(el, view, tex, display); else el.innerHTML = renderMath(tex, display, true) })
+    return el
+  }
+}
+
+/** The number of a formula, in the place of its label. */
+function refWidget(label: string, brackets: boolean, source: string) {
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const el = document.createElement('span')
+    el.contentEditable = 'false'
+    fillRef(el, view, label, brackets, source)
+    el.addEventListener('mousedown', (e) => {
+      const pos = getPos()
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || pos === undefined) return
+      e.preventDefault()
+      view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+    })
     return el
   }
 }
@@ -251,7 +259,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
           const tex = text.slice(x.openEnd, x.closeStart)
           if (open) {
             markers(); body('span', { class: 'md-math-src', spellcheck: 'false' })
-            out.push(Decoration.widget(start + x.from, mathPopup(renderMath(tex, !!x.display, true)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
+            out.push(Decoration.widget(start + x.from, mathPopup(renderMath(withRefs(tex, NO_EQUATIONS.labels), !!x.display, true)), { side: 1, key: `mp:${tex}`, ignoreSelection: true, marks: [] }))
           } else {
             inline(x.from, x.to, { class: 'md-hide' })
             wid(x.to, `m:${x.display}:${tex}`, inlineMath(tex, !!x.display))
@@ -277,6 +285,12 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'footnote':
           markers(); body('sup', { class: 'md-footnote', 'data-ref': x.value! })
           break
+        case 'ref': {
+          const written = text.slice(x.from, x.to)
+          inline(x.from, x.to, { class: open ? 'md-meta' : 'md-hide', spellcheck: 'false' })
+          if (!open) wid(x.to, `r:${written}`, refWidget(x.value!, !!x.display, written))
+          break
+        }
         case 'emoji': case 'entity':
           inline(x.from, x.to, { class: open ? 'md-meta' : 'md-hide' })
           if (!open) wid(x.to, `e:${x.value}`, widget('md-emoji', x.value!, true))

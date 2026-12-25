@@ -49,7 +49,7 @@ async function pandoc(args: string[], filter: string | null, input: string | nul
   } finally { await rm(lua, { force: true }) }
 }
 
-/** Turns the marks that `editor/html.ts` leaves for notes into notes of the target format. */
+/** Turns the marks that `editor/html.ts` leaves for notes into notes of the target format, and references to formulas into LaTeX. */
 const EXPORT_FILTER = `
 local notes = {}
 return {
@@ -61,6 +61,7 @@ return {
   { Span = function(s)
       local n = s.identifier:match '^md%-note%-(%d+)$'
       if n then return pandoc.Note(notes[n] or {}) end
+      if s.classes:includes 'md-tex' then return pandoc.RawInline('latex', pandoc.utils.stringify(s)) end
     end },
 }
 `

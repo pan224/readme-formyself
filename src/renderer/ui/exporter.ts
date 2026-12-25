@@ -74,7 +74,7 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
   // LaTeX counts them itself.
   const pictures = { captions: settings.pictureCaptions, numbers: format !== 'latex' }
   const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
-  const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true, pictures }), 'text/html')
+  const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true, latex: format === 'latex', pictures }), 'text/html')
   await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
     const load = async () => {
       const real = new Image()

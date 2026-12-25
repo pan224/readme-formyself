@@ -2,6 +2,7 @@
 import { closeHistory } from 'prosemirror-history'
 import { Plugin } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import type { Equations } from '../editor/equations'
 import { emojiMap } from '../editor/inline'
 import { basename, dirname, stem } from '../editor/paths'
 import { hasInline } from '../editor/schema'
@@ -100,6 +101,22 @@ export const emojiSuggest = (enabled: () => boolean, inCode: (view: EditorView) 
   },
   choices: (q) => [...names.filter((x) => x.startsWith(q)), ...names.filter((x) => !x.startsWith(q) && x.includes(q))].slice(0, 8).map((x) => ({ sign: emojiMap[x], label: `:${x}:`, text: `:${x}: ` }))
 })
+
+/** The labels of formulas after `\eqref{`. */
+export const formulaSuggest = (equations: (view: EditorView) => Equations): Plugin => {
+  let found: Choice[] = []
+  return suggest({
+    find(before, view) {
+      const m = /\\(?:eq)?ref\{([^{}]{0,60})$/.exec(before)
+      if (!m) return null
+      found = [...equations(view).labels].map(([label, to]) => ({ label, sign: to.shown, detail: to.node.textContent.replace(/\\label\s*\{[^{}]*\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 40), text: label + '}' }))
+      return { length: m[1].length, query: m[1].trim().toLowerCase() }
+    },
+    choices: (q) => found.filter((x) => x.label.toLowerCase().includes(q)).slice(0, 50),
+    // The bracket that was added by itself.
+    rest: (after) => (after.startsWith('}') ? 1 : 0)
+  })
+}
 
 export interface DocsHost {
   /** All documents that can be linked to. */

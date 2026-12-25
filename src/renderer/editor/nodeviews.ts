@@ -14,6 +14,8 @@ import { tocHtml } from './html'
 import { later } from './later'
 import { n, schema } from './schema'
 import { isReadOnly } from './read-only'
+import { equationsOf } from './equation-numbers'
+import { equationAt, texOf, withRefs } from './equations'
 import { DIAGRAMS, mathPlaceholder, renderDiagram, renderHtmlBlock, renderMath } from './render'
 import type { PathContext } from './paths'
 import { tr } from '../../shared/i18n'
@@ -40,6 +42,8 @@ const searchMarks = StateField.define<CMDecoSet>({
 })
 
 const live = new Set<SourceBlockView>()
+/** Draws the formulas of a view again whose numbers are others now. */
+export const renumber = (view: EditorView): void => { for (const v of live) if (v.shows(view)) v.renumber() }
 /** Applies changed settings or theme to every mounted block. */
 export const refreshSourceBlocks = (): void => { for (const v of live) v.refresh() }
 
@@ -71,6 +75,7 @@ export class SourceBlockView implements NodeView {
   private loadedLang: string | null = null
   private marksKey = ''
   private renderId = 0
+  private drawnTex: string | null = null
   private timer = 0
   private fixed: boolean
 
@@ -302,6 +307,17 @@ export class SourceBlockView implements NodeView {
     if (this.marks.length || this.cm.state.field(searchMarks).size) this.cm.dispatch({ effects: setMarks.of(this.marks.filter((m) => m.to <= max)) })
   }
 
+  shows(view: EditorView): boolean { return this.view === view }
+  /** What the formula is drawn from, with its numbers. */
+  private tex(): string {
+    const eqs = equationsOf(this.view.state)
+    return texOf(eqs, equationAt(eqs, this.getPos()), this.node.textContent)
+  }
+  renumber(): void {
+    // One that has not been drawn yet will have the right number then.
+    if (this.node.type === n.math_block && this.drawnTex !== null && this.tex() !== this.drawnTex) this.draw(0)
+  }
+
   private get hasPreview(): boolean {
     return this.node.type === n.math_block || this.node.type === n.html_block ||
       (this.node.type === n.fence && this.ctx.settings().diagrams && DIAGRAMS.has(langOf(this.node.attrs.lang)))
@@ -329,7 +345,8 @@ export class SourceBlockView implements NodeView {
       if (this.node.type === n.math_block) {
         el.role = 'math'
         el.ariaLabel = text
-        if (text.trim()) el.innerHTML = renderMath(text, true, true)
+        this.drawnTex = this.tex()
+        if (text.trim()) el.innerHTML = renderMath(withRefs(this.drawnTex, equationsOf(this.view.state).labels), true, true)
         else el.textContent = mathPlaceholder()
       } else if (this.node.type === n.html_block) {
         el.replaceChildren(renderHtmlBlock(text, this.ctx.paths()))

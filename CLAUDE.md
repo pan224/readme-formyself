@@ -51,6 +51,10 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 - Alignment is the block node `aligned`, read from `<div align>`, `<p align>`, `text-align` and `<center>`, but only if the tag does nothing else; everything more stays an `html_block`. One paragraph that reads the same as HTML (`readsAsHtml`) is written on one line, anything else between blank lines, where Markdown is read.
 - Images take `width="N%"` of the text, in table cells pixels, because a percentage there depends on itself. In the editor the image sits in a frame (`.md-image`), so `placeImage` in `live.ts` moves what places it onto the frame; `tests/e2e/pictures.mjs` compares every spelling with the exported page.
 
+### Formula numbers
+
+`editor/equations.ts` (pure) finds the lines of a formula that have a number, and `texOf` writes them as `\tag{…}` into what KaTeX gets, because KaTeX counts with CSS counters, which blocks with `content-visibility` do not pass on. `\eqref{…}` and `\ref{…}` in the text are inline nodes of the type `ref`. Which number stands where is the state of a plugin of its own (`equation-numbers.ts`) and in no decoration: when numbers change it writes them into the elements that show one, so nothing else is drawn again. `renderDoc` numbers what it renders unless it is given the `equations` of the whole document; for LaTeX the source stays, for Word the number is written beside the formula.
+
 ### Saving without reformatting
 
 `editor/origin.ts` remembers the source text and preceding separator of every top-level block. ProseMirror nodes are immutable, so a block that is still the same object is written back verbatim; only edited blocks go through `Serializer`. The exception is `needsRewrite` in `serialize.ts`: a kept block is rewritten when its new neighbours would change its meaning (an unclosed fence that something now follows, indented code below a list). Consequences:

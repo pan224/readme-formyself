@@ -17,17 +17,20 @@ import type { Settings } from '../../shared/types'
 import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
+import { equationNumbers, equationsOf } from './equation-numbers'
+import { equationAt, equationId, texOf, withRefs } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { slug } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
-import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
+import { refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
 import { isSourceBlock, n, schema } from './schema'
 import { readOnly } from './read-only'
+import { renderMath } from './render'
 import { search } from './search'
 import { serializeMarkdown, type SerializeOptions } from './serialize'
 import { offsetInBlock, posInBlock } from './source-map'
@@ -398,6 +401,7 @@ export class Editor implements LiveContext {
         livePreview(this),
         tableColumns(this),
         figureNumbers(this),
+        equationNumbers(() => settings().numberAllMath, renumber),
         focusMarks(),
         markdownInputRules(),
         autoPair(settings),
@@ -428,7 +432,7 @@ export class Editor implements LiveContext {
       doc,
       selection: Selection.atStart(doc),
       plugins: [
-        readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), figureNumbers(this), clickHandling((href) => this.host.openLink(href)),
+        readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), figureNumbers(this), equationNumbers(() => settings().numberAllMath, renumber), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
           toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? []
@@ -444,7 +448,7 @@ export class Editor implements LiveContext {
   }
 
   htmlOptions(standalone: boolean, src: (s: string) => string = (s) => s, dark = this.host.dark()): HtmlOptions {
-    return { inline: this.inlineOptions(), diagrams: this.host.settings().diagrams, dark, src, standalone }
+    return { inline: this.inlineOptions(), diagrams: this.host.settings().diagrams, dark, src, standalone, equations: equationsOf(this.view.state) }
   }
 
   private showState(state: EditorState): void {
@@ -740,8 +744,31 @@ export class Editor implements LiveContext {
     if (this.sourceTimer) this.readSource()
     const { headings } = this
     const h = headings.find((x) => x.id === want) ?? headings.find((x) => x.text.toLowerCase() === want) ?? headings.find((x) => slug(want) && slug(x.text) === slug(want))
-    if (h) this.jumpToHeading(headings.indexOf(h))
-    return !!h
+    if (h) { this.jumpToHeading(headings.indexOf(h)); return true }
+    if (this.source) return false
+    const to = [...equationsOf(this.view.state).labels].find(([label]) => equationId(label).toLowerCase() === want)
+    if (to) this.showBlock(to[1].pos)
+    return !!to
+  }
+  /** The formula with a label, drawn. */
+  formula(label: string): string {
+    const eqs = equationsOf(this.view.state)
+    const to = eqs.labels.get(label)
+    return to ? renderMath(withRefs(texOf(eqs, equationAt(eqs, to.pos), to.node.textContent), eqs.labels), true, true) : ''
+  }
+  /** Brings a block into view and points at it. The caret stays where it is: in the block it would open its source. */
+  showBlock(pos: number): void {
+    const { view, content } = this
+    this.offscreen.drawAround(view.state.doc.resolve(pos).index(0))
+    const el = view.nodeDOM(pos)
+    if (!(el instanceof HTMLElement)) return
+    const [box, room] = [el.getBoundingClientRect(), content.getBoundingClientRect()]
+    const free = room.height - this.cover - box.height
+    content.scrollTo({ top: content.scrollTop + box.top - room.top - this.cover - Math.max(30, Math.min(free / 2, room.height / 3)) })
+    this.offscreen.aimAt(el)
+    this.offscreen.arrived()
+    // No class, which would be a change to the document for ProseMirror.
+    el.animate([{ backgroundColor: 'color-mix(in srgb, var(--primary-color) 22%, transparent)' }, { backgroundColor: 'color-mix(in srgb, var(--primary-color) 0%, transparent)' }], { duration: 1600, easing: 'ease-in' })
   }
   jumpToPos(pos: number): void {
     const { state } = this.view

@@ -7,6 +7,7 @@ import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { printOn, saysHow, type Ground } from './paper'
 import { captionOf, captionText, placeImage } from './picture'
+import { collectEquations, equationId, finder, NO_EQUATIONS, texOf, withRefs, type Equations } from './equations'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
@@ -24,6 +25,10 @@ export interface HtmlOptions {
   convert?: boolean
   /** For pages with this app's styles: tables carry the widths of their columns. */
   columns?: boolean
+  /** The numbers of the formulas in the document. Without them they are those of what is rendered. */
+  equations?: Equations
+  /** The target is LaTeX, which counts formulas itself. */
+  latex?: boolean
   /** Pictures get captions, with `numbers` or as the program that reads them numbers them, and `ground` says which ones are printed on the paper. */
   pictures?: { captions: boolean; numbers: boolean; ground?(src: string): Ground | null }
 }
@@ -78,6 +83,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
     const ground = saysHow(style) ? null : o.pictures?.ground?.(src) ?? null
     return caption || ground ? framed(html, ground, caption) : html
   }
+  const { labels } = o.equations ?? NO_EQUATIONS
   // A link cannot contain another one: browsers would split them.
   let insideLink = false
   const inner = (x: InlineNode) => run(x.children, x.openEnd, x.closeStart)
@@ -86,7 +92,17 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
       case 'strong': case 'em': case 'del': case 'mark': case 'sub': case 'sup':
         return `<${x.type}>${inner(x)}</${x.type}>`
       case 'code': return `<code>${flat(text.slice(x.openEnd, x.closeStart))}</code>`
-      case 'math': return ctx.keep(mathHtml(text.slice(x.openEnd, x.closeStart), !!x.display, o))
+      case 'math': {
+        const tex = text.slice(x.openEnd, x.closeStart)
+        return ctx.keep(mathHtml(o.latex ? tex : withRefs(tex, labels), !!x.display, o))
+      }
+      case 'ref': {
+        const to = labels.get(x.value!)
+        if (!to) return plain(x.from, x.to)
+        if (o.latex) return `<span class="md-tex">${escapeHtml(`\\${x.display ? 'eq' : ''}ref{${x.value}}`)}</span>`
+        const shown = escapeHtml(x.display ? to.shown : to.bare)
+        return insideLink || !o.standalone ? shown : `<a href="#${o.convert ? equationId(x.value!) : encodeURIComponent(equationId(x.value!))}" class="md-ref">${shown}</a>`
+      }
       case 'link': {
         insideLink = true
         const label = inner(x)
@@ -185,7 +201,22 @@ export async function docToHtml(doc: PMNode, o: HtmlOptions): Promise<string> {
 const fenceHtml = (lang: string, body: string) =>
   `<pre class="md-fences"${lang ? ` lang="${escapeHtml(lang)}"` : ''}><code class="cm-s-inner${lang ? ` language-${escapeHtml(lang)}` : ''}">${body}</code></pre>\n`
 
-export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode, string> = new Map()): string {
+export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<PMNode, string> = new Map()): string {
+  const equations = options.equations ?? collectEquations(doc, false)
+  const o: HtmlOptions = { ...options, equations }
+  const equationOf = finder(equations)
+  const formula = (tex: string): string => {
+    const at = equationOf(tex)
+    const ids = o.standalone ? at?.plan.rows.flatMap((r) => r.labels).filter((l) => equations.labels.get(l)?.node === at.node).map(equationId) ?? [] : []
+    if (o.convert) {
+      // Word has no numbers for formulas, so they are written beside them. LaTeX counts by itself, but only in an environment for that.
+      const counts = !!at?.plan.plain && texOf(equations, at, tex) !== tex
+      const body = !o.latex ? withRefs(texOf(equations, at, tex, (x) => ` \\qquad \\text{(${x})}`), equations.labels) : counts ? `\\begin{equation}\n${tex}\n\\end{equation}` : tex
+      return (o.latex ? [] : ids).reduce((html, id) => `<div id="${id}">${html}</div>`, `<p>${mathHtml(body, true, o)}</p>`) + '\n'
+    }
+    const [first, ...more] = ids
+    return `<div class="md-math-block"${first ? ` id="${first}"` : ''}>${more.map((id) => `<span id="${id}"></span>`).join('')}${renderMath(withRefs(texOf(equations, at, tex), equations.labels), true)}</div>\n`
+  }
   // HTML blocks may open an element that a later block closes, as with <details> around ordinary paragraphs.
   // The document is then cleaned as a whole, with everything made here set aside: cleaning would damage it.
   let split = false
@@ -249,7 +280,7 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
       case n.fence:
         if (o.convert) return `<pre class="${escapeHtml(langOf(node.attrs.lang))}"><code>${escapeHtml(text)}</code></pre>\n`
         return keep(ready.get(node) ?? fenceHtml(langOf(node.attrs.lang), escapeHtml(text)))
-      case n.math_block: return keep(o.convert ? `<p>${mathHtml(text, true, o)}</p>\n` : `<div class="md-math-block">${renderMath(text, true)}</div>\n`)
+      case n.math_block: return keep(formula(text))
       case n.html_block: return split ? withSources(text, o) + '\n' : sanitizeHtml(withSources(text, o)) + '\n'
       case n.table: {
         const columns = o.columns ? columnStyles(node, (c) => parseInline(c.textContent, o.inline)) : null

@@ -16,6 +16,8 @@ export interface Settings {
   picturesOnPaper: boolean
   /** The description of a picture that stands alone is shown below it, with a number. */
   pictureCaptions: boolean
+  /** All formulas in blocks have a number, not only those with a `\label` or in an environment that gives one. */
+  numberAllMath: boolean
   /** What happens to links when the document they lead to is renamed or moved. */
   linksOnMove: 'ask' | 'always' | 'never'
   // Appearance

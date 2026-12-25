@@ -118,6 +118,8 @@ const pages: [string, () => HTMLElement[]][] = [
     title(tr('语法扩展', 'Syntax Extensions')),
     check('inlineMath', tr('内联公式', 'Inline math'), '$x^2$'), check('subscript', tr('下标', 'Subscript'), 'H~2~O'), check('superscript', tr('上标', 'Superscript'), 'X^2^'), check('highlight', tr('高亮', 'Highlight'), '==key=='),
     check('diagrams', tr('图表', 'Diagrams'), 'mermaid, flow, sequence'), check('alerts', tr('警告框', 'Alerts'), '> [!NOTE]'),
+    title(tr('公式', 'Formulas')),
+    check('numberAllMath', tr('给所有公式块编号', 'Number all formula blocks'), tr('关闭时只给写了 \\label{…} 的公式和 align、equation 等环境编号。正文里用 \\eqref{…} 引用。', 'Otherwise only formulas with \\label{…} and environments like align and equation have a number. Refer to one with \\eqref{…}.')),
     title(tr('写入风格', 'Written Style')),
     select('headingStyle', tr('标题', 'Headings'), [['atx', '# ATX'], ['setext', 'Setext ===']]), select('bulletMarker', tr('无序列表', 'Unordered list'), [['-', '-'], ['*', '*'], ['+', '+']]), select('orderedDelimiter', tr('有序列表', 'Ordered list'), [['.', '1.'], [')', '1)']],
       tr('仅影响新建或修改过的内容，其余原样保存', 'Only affects new or edited blocks; the rest is saved as it was')),

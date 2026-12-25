@@ -1,0 +1,159 @@
+/** Numbers of formulas: which lines of a formula get one, what it is, and where a `\label` leads. Pure, without a browser. */
+import type { Node as PMNode } from 'prosemirror-model'
+import { n } from './schema'
+
+/** A line of a formula that has a number, or could have one. */
+interface Row {
+  /** Where the number goes. */
+  end: number
+  labels: string[]
+  /** The author's own number, with its brackets. */
+  own?: string
+  /** `\notag` */
+  silent: boolean
+  /** Numbered without being asked for: a line of `align` and the like. */
+  counts: boolean
+}
+export interface Plan {
+  tex: string
+  rows: Row[]
+  /** Formulas without an environment of LaTeX that numbers. */
+  plain: boolean
+  /** The `\label`s, which KaTeX does not know. */
+  cut: [number, number][]
+}
+
+const NUMBERED = /^(equation|align|gather|alignat)(\*?)$/
+const TOKEN = /\\(?:(label|tag\*?|begin|end)\s*\{((?:[^{}]|\{[^{}]*\})*)\}|(notag|nonumber)(?![a-zA-Z])|[a-zA-Z]+|[^])|%[^\n]*|[{}]/g
+
+export function planOf(tex: string): Plan {
+  const plan: Plan = { tex, rows: [], plain: true, cut: [] }
+  const row = (counts: boolean): Row => ({ end: tex.length, labels: [], silent: false, counts })
+  const whole = row(false)
+  /** The line that is being read, if it is one of an environment that numbers. */
+  let line: Row | null = null
+  let [from, depth, inner] = [0, 0, 0]
+  let kind = ''
+  const close = (end: number, last: boolean) => {
+    // The `\\` at the end of the last line begins no other.
+    if (line && !(last && !tex.slice(from, end).trim())) { line.end = end; plan.rows.push(line) }
+    line = null
+  }
+  for (const m of tex.matchAll(TOKEN)) {
+    const [all, name, arg, quiet] = m
+    const at = line ?? whole
+    if (all === '{') depth++
+    else if (all === '}') depth--
+    else if (name === 'label') { at.labels.push(arg.trim()); plan.cut.push([m.index, m.index + all.length]) } else if (name === 'tag') at.own = `(${arg.trim()})`
+    else if (name === 'tag*') at.own = arg.trim()
+    else if (quiet) at.silent = true
+    else if (name === 'begin') {
+      const env = NUMBERED.exec(arg)
+      if (env && !line && !depth) { plan.plain = false; kind = env[1]; line = row(!env[2]); from = m.index + all.length; inner = 0 } else if (line) inner++
+    } else if (name === 'end' && line) {
+      if (inner) inner--
+      else if (NUMBERED.test(arg)) close(m.index, kind !== 'equation')
+    } else if (all === '\\\\' && line && !inner && !depth && kind !== 'equation') {
+      const { counts } = line as Row
+      close(m.index, false)
+      line = row(counts)
+      from = m.index + 2
+    }
+  }
+  if (plan.plain) plan.rows.push(whole)
+  return plan
+}
+
+const numbered = (r: Row, plan: Plan, all: boolean): boolean => r.own === undefined && !r.silent && (r.counts || r.labels.length > 0 || all && plan.plain)
+/** How many numbers a formula takes. With `all`, every formula in a block of its own has one. */
+export const countOf = (plan: Plan, all: boolean): number => plan.rows.filter((r) => numbered(r, plan, all)).length
+
+/** The formula with its numbers, the first of which is `start`, in the way `write` puts one. Without `start` it has none. */
+export function withNumbers(plan: Plan, start: number | null, all: boolean, write = (number: string) => `\n\\tag{${number}}`): string {
+  const edits: [number, number, string][] = plan.cut.map(([a, b]) => [a, b, ''])
+  if (start !== null) for (const r of plan.rows) if (numbered(r, plan, all)) edits.push([r.end, r.end, write(String(start++))])
+  let out = plan.tex
+  for (const [a, b, s] of edits.sort((x, y) => y[0] - x[0])) out = out.slice(0, a) + s + out.slice(b)
+  return out
+}
+
+/** Where a label leads. `shown` has brackets, as `\eqref` writes it, `bare` has none. */
+export interface Target { shown: string; bare: string; pos: number; node: PMNode }
+export interface Equation { pos: number; node: PMNode; plan: Plan; start: number }
+export interface Equations {
+  /** Every formula has a number, not only those that a label or their environment gives one. */
+  all: boolean
+  /** With the first number of each, in the order of the document. */
+  list: Equation[]
+  labels: Map<string, Target>
+  /** All that is seen of them. */
+  key: string
+}
+export const NO_EQUATIONS: Equations = { all: false, list: [], labels: new Map(), key: '' }
+
+const known = new WeakMap<PMNode, { at: number; node: PMNode; plan: Plan }[]>()
+/** The formulas in a top-level block. */
+function within(block: PMNode): { at: number; node: PMNode; plan: Plan }[] {
+  let found = known.get(block)
+  if (!found) {
+    found = []
+    const look = (node: PMNode, at: number) => { if (node.type === n.math_block) found!.push({ at, node, plan: planOf(node.textContent) }) }
+    look(block, 0)
+    block.descendants((node, pos) => { look(node, pos + 1); return !node.isTextblock })
+    known.set(block, found)
+  }
+  return found
+}
+
+export function collectEquations(doc: PMNode, all: boolean): Equations {
+  const out: Equations = { all, list: [], labels: new Map(), key: '' }
+  let next = 1
+  doc.forEach((block, offset) => {
+    if (block.isTextblock && block.type !== n.math_block) return
+    for (const { at, node, plan } of within(block)) {
+      const pos = offset + at
+      const start = next
+      for (const r of plan.rows) {
+        const shown = r.own ?? (numbered(r, plan, all) ? `(${next++})` : null)
+        if (shown === null) continue
+        const bare = /^\((.*)\)$/s.exec(shown)?.[1] ?? shown
+        for (const label of r.labels) if (!out.labels.has(label)) { out.labels.set(label, { shown, bare, pos, node }); out.key += `${label}=${shown};` }
+      }
+      out.list.push({ pos, node, plan, start })
+      out.key += `${start},`
+    }
+  })
+  return out.list.length ? out : NO_EQUATIONS
+}
+
+/** A formula as KaTeX draws it, or with its numbers put another way. Also what is written now, before the document has it. */
+export const texOf = (eqs: Equations, at: Equation | undefined, tex: string, write?: (number: string) => string): string =>
+  withNumbers(at?.node.textContent === tex ? at.plan : planOf(tex), at?.start ?? null, eqs.all, write)
+/** The formula at a place in the document. */
+export function equationAt({ list }: Equations, pos: number | undefined): Equation | undefined {
+  if (pos === undefined) return undefined
+  let [a, b] = [0, list.length]
+  while (a < b) { const mid = (a + b) >> 1; if (list[mid].pos < pos) a = mid + 1; else b = mid }
+  return list[a]?.pos === pos ? list[a] : undefined
+}
+
+const REFS = /\\(eq)?ref\s*\{([^{}]*)\}/g
+/** For the formulas of a text rendered elsewhere, one after the other: which of the document each of them is. */
+export function finder({ list }: Equations): (tex: string) => Equation | undefined {
+  const all = new Map<string, Equation[]>()
+  for (const x of list) { const t = x.node.textContent; const same = all.get(t); if (same) same.push(x); else all.set(t, [x]) }
+  return (tex) => { const same = all.get(tex); return same && same.length > 1 ? same.shift() : same?.[0] }
+}
+
+/** What is no number of its own in a formula within the text: labels go, and references become numbers. */
+export function withRefs(tex: string, labels: ReadonlyMap<string, Target>): string {
+  if (!tex.includes('\\')) return tex
+  return withNumbers(planOf(tex), null, false).replace(REFS, (_m, eq, label) => {
+    const to = labels.get(label.trim())
+    return `\\text{${(to ? eq ? to.shown : to.bare : '??').replace(/[\\{}$&#^_%~]/g, ' ')}}`
+  })
+}
+export const mentionsRef = (tex: string): boolean => tex.search(REFS) >= 0
+
+/** The id of a formula in an exported page, by its label. */
+export const equationId = (label: string): string => 'eq-' + label.replace(/[^\p{L}\p{N}_]+/gu, '-')

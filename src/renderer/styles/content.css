@@ -88,6 +88,12 @@
 }
 :where(#write) [align] :is(.md-fences, .md-meta-block) { text-align: start; }
 :where(#write) .md-math-block { text-align: center; margin: 1em 0; overflow-x: auto; overflow-y: hidden; }
+/* A number stands at the edge, and a wide formula does not run into it. */
+.katex-display > .katex > .katex-html:has(> .katex-tag) { min-width: max-content; box-sizing: border-box; padding-inline: 3.5em; }
+/* What KaTeX makes of several lines is two pixels wider than it seems, which would be a scroll bar. */
+.katex-display > .katex > .katex-html > .katex-tag.katex-tag { right: 2px; }
+.md-ref { color: var(--primary-color); text-decoration: none; cursor: pointer; }
+.md-ref-missing { color: inherit; font: .9em var(--monospace); text-decoration: underline dotted light-dark(#b52e24, #f3837d); text-underline-offset: .25em; }
 :where(#write) .md-math-error { color: light-dark(#b52e24, #f3837d); font: .85em var(--monospace); white-space: pre-wrap; }
 /* A colour the author gave holds for bold words and links in it too, whatever colour the theme has for those. */
 #write :is(span, font):is([style^="color:"], [style*="; color:"]) :is(strong, em, b, i, a) { color: inherit; }

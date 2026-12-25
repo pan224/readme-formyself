@@ -8,6 +8,7 @@ export const defaultSettings: Settings = {
   autoSave: false,
   keepHistory: true,
   linksOnMove: 'ask',
+  numberAllMath: false,
   picturesOnPaper: true,
   pictureCaptions: true,
   colorMode: 'system',

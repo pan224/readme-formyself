@@ -12,6 +12,7 @@ import * as cmd from './editor/commands'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor, type InView, type Place, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
+import { equationsOf } from './editor/equation-numbers'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
@@ -33,7 +34,7 @@ import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
-import { docSuggest, emojiSuggest } from './ui/suggest'
+import { docSuggest, emojiSuggest, formulaSuggest } from './ui/suggest'
 import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
@@ -144,7 +145,7 @@ export class App {
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
-      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), docSuggest({
+      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest({
         files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
         current: () => this.file.path,
         link: (path) => this.linkTo(path),
@@ -1040,10 +1041,11 @@ export class App {
     const tip = h('div', { className: 'md-tip', hidden: true })
     document.body.append(tip)
     $('content').addEventListener('mouseover', (e) => {
-      const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref]')
+      const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref], .md-ref[data-href]')
       if (!ref) { tip.hidden = true; return }
       let html = ''
-      this.editor.view.state.doc.descendants((x) => {
+      if (ref.matches('.md-ref')) html = this.editor.formula(ref.dataset.ref!)
+      else this.editor.view.state.doc.descendants((x) => {
         if (x.type === n.footnote_def && x.attrs.label === ref.dataset.ref) {
           x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)))}</p>`; return !c.isTextblock })
         }

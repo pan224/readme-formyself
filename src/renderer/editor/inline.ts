@@ -11,7 +11,7 @@ import { decodeEntities, decodeEntity } from './entities'
 export type InlineType =
   | 'strong' | 'em' | 'del' | 'mark' | 'sub' | 'sup'
   | 'code' | 'math' | 'link' | 'image' | 'autolink' | 'url' | 'footnote' | 'emoji'
-  | 'escape' | 'entity' | 'html' | 'htmltag' | 'comment' | 'break'
+  | 'ref' | 'escape' | 'entity' | 'html' | 'htmltag' | 'comment' | 'break'
 
 export interface InlineNode {
   type: InlineType
@@ -25,11 +25,12 @@ export interface InlineNode {
   title?: string
   /** Where the address of an inline link or image stands, with its angle brackets. */
   hrefAt?: [number, number]
-  /** Emoji character, decoded entity, footnote id, or HTML tag name, depending on `type`. */
+  /** Emoji character, decoded entity, footnote id, label of a formula, or HTML tag name, depending on `type`. */
   value?: string
   /** Raw attribute text of an HTML tag. */
   attrs?: string
   closing?: boolean
+  /** A formula on a line of its own, or a reference in brackets. */
   display?: boolean
 }
 
@@ -72,6 +73,9 @@ const BARE_URL = /^(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>[\]\u2018-\u201d\u2026\u3
 const BARE_EMAIL = /^[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])/
 const ENTITY = /^&(?:#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z][a-z0-9]{1,31});/i
 const EMOJI = /^:([a-z0-9_+-]+):/i
+/** To the number of a formula. Many write it as a formula, because other programs want it so. */
+const REF = /^\\(eq)?ref\{([^{}\n]+)\}/
+const REF_IN_MATH = /^\s*\\(eq)?ref\s*\{([^{}\n]+)\}\s*$/
 const FOOTNOTE = /^\[\^([^\]\s]+)\]/
 /** Tags that only change how their text looks. They are shown at work instead of as source. */
 export const STYLE_TAGS = new Set(['u', 'b', 'i', 'em', 'strong', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'big', 'span', 'font', 'kbd', 'q', 'cite', 'abbr', 'code', 'samp', 'var', 'center', 'a', 'label', 'bdo', 'ruby', 'rt', 'rp', 'strike', 'tt', 'dfn', 'time', 'acronym', 'nobr'])
@@ -225,6 +229,8 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
       case '\\': {
         const next = text[i + 1]
         if (next === '\n') { parts.push(node('break', i, i + 1, i + 1, i + 1)); i += 2; continue }
+        const ref = next === 'e' || next === 'r' ? REF.exec(text.slice(i, i + 200)) : null
+        if (ref) { const to = i + ref[0].length; parts.push(node('ref', i, to, to, to, { value: ref[2].trim(), display: !!ref[1] })); i = to; continue }
         if (next && ASCII_PUNCT.test(next)) { parts.push(node('escape', i, i + 2, i + 1, i + 2)); i += 2; continue }
         break
       }
@@ -262,7 +268,8 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
         }
         // A dollar sign behind a blank opens another formula. This one was a price.
         if (j < len && !/\s/.test(text[j - 1]) && !/[0-9]/.test(text[j + 1] ?? '')) {
-          parts.push(node('math', i, j + 1, i + 1, j))
+          const ref = REF_IN_MATH.exec(text.slice(i + 1, j))
+          parts.push(ref ? node('ref', i, j + 1, j + 1, j + 1, { value: ref[2].trim(), display: !!ref[1] }) : node('math', i, j + 1, i + 1, j))
           i = j + 1
           continue
         }
@@ -385,7 +392,7 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
 }
 
 /** Things that are content rather than formatting, or that would turn into formatting without their marker. */
-const isObject = (n: InlineNode) => n.type === 'footnote' || n.type === 'comment' || n.type === 'image' || n.type === 'escape' || n.type === 'entity' || n.type === 'math' || (n.type === 'htmltag' && (n.value === 'img' || n.value === 'br'))
+const isObject = (n: InlineNode) => n.type === 'footnote' || n.type === 'ref' || n.type === 'comment' || n.type === 'image' || n.type === 'escape' || n.type === 'entity' || n.type === 'math' || (n.type === 'htmltag' && (n.value === 'img' || n.value === 'br'))
 const EVERYTHING: InlineOptions = { math: true, sub: true, sup: true, highlight: true, refs: new Map() }
 /** Code that would turn into markup, such as `<div>`. */
 const needsCode = (text: string, n: InlineNode) => n.type === 'code' && parseInline(text.slice(n.openEnd, n.closeStart), EVERYTHING).length > 0
@@ -400,7 +407,7 @@ export function inlineText(text: string, nodes: InlineNode[], from = 0, to = tex
     if (keepObjects && (isObject(n) || needsCode(text, n))) { out += text.slice(n.from, n.to); continue }
     switch (n.type) {
       case 'emoji': case 'entity': out += n.value; break
-      case 'comment': case 'htmltag': case 'footnote': case 'break': break
+      case 'comment': case 'htmltag': case 'footnote': case 'ref': case 'break': break
       default: out += inlineText(text, n.children, n.openEnd, n.closeStart, keepObjects)
     }
   }
@@ -416,7 +423,7 @@ export function nodesAt(nodes: InlineNode[], from: number, to = from): InlineNod
 }
 
 /** Their content is no Markdown, so nothing can be put around a part of it. */
-const SOLID = new Set<InlineType>(['code', 'math', 'image', 'autolink', 'url', 'footnote', 'emoji', 'escape', 'entity', 'comment', 'break', 'htmltag'])
+const SOLID = new Set<InlineType>(['code', 'math', 'ref', 'image', 'autolink', 'url', 'footnote', 'emoji', 'escape', 'entity', 'comment', 'break', 'htmltag'])
 /** Widens a range so that putting something around it cuts no markup in two. */
 export function wholeRange(nodes: InlineNode[], from: number, to: number): { from: number; to: number } {
   for (const x of nodes) {
