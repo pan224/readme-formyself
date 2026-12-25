@@ -143,7 +143,7 @@ await step('switching at once after saving or inserting a picture keeps both whe
   assert.equal(await t.text(), '# 乙\n\n乙文存\n')
   await t.press('Control+Tab')
   await shows('a.md')
-  assert.equal(await t.text(), '# 甲\n\n甲文![pic](image_md/甲-1-pic.png)\n')
+  assert.equal(await t.text(), '# 甲\n\n甲文![pic](asset/a/image/甲-1-pic.png)\n')
   // Its name goes on following the heading.
   await t.caret('甲', 1)
   await t.type('子')
@@ -151,8 +151,8 @@ await step('switching at once after saving or inserting a picture keeps both whe
   await shows('a.md')
   await t.press('Control+s')
   await until(() => !window.__app.dirty)
-  assert.equal(read('a.md'), '# 甲子\n\n甲文![pic](image_md/甲子-1-pic.png)\n')
-  assert.deepEqual(readdirSync(at('image_md')), ['甲子-1-pic.png'])
+  assert.equal(read('a.md'), '# 甲子\n\n甲文![pic](asset/a/image/甲子-1-pic.png)\n')
+  assert.deepEqual(readdirSync(at('asset/a/image')), ['甲子-1-pic.png'])
 })
 await step('what happens to the file of a tab that is not in view shows when it is', {}, async () => {
   await open('b.md')

@@ -57,7 +57,7 @@ export interface Address { address: string; around: Around }
 interface Known { mtime: number; size: number; links: (Link & { chapters: string[] })[]; outline: DocOutline; addresses: Address[] }
 /** All addresses in a text, each once. */
 export function addressesIn(text: string): Address[] {
-  if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=/i.test(text)) return []
+  if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=|[`~]\s*wavedrom/i.test(text)) return []
   const out = new Map<string, Address>()
   mapAddresses(text, (address, around) => { out.set(`${around} ${address}`, { address, around }); return null })
   return [...out.values()]

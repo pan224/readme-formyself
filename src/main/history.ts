@@ -2,18 +2,18 @@
  * Earlier versions of documents, kept in a folder of the app: nothing appears beside the documents. Every document has
  * a folder named after its path, with that path in `path.txt` and each version as a file whose name says when the text
  * was written, when it was replaced, and how many characters it has. Pictures are not kept, but the app renames them as
- * chapters change: `names.json` says when and how, so that a version shows them under the names they have now. Knows
- * nothing of Electron.
+ * chapters change, and their folder with the document: `names.json` says when and how, so that a version shows them where
+ * they are now. Knows nothing of Electron.
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
 import { bytesOf, textOf } from '../shared/bytes'
 import { countChars } from '../shared/count'
-import type { DocVersion } from '../shared/types'
+import type { DocVersion, ImageMove } from '../shared/types'
 
 interface Kept extends DocVersion {
   /** When it was replaced by the next text. How long it is kept counts from here: a text from years ago that is changed today was still in use yesterday. */
@@ -30,7 +30,12 @@ const LONGEST = 20_000_000
 const NAME = /^(\d+)-(\d+)-(\d+)\.gz$/
 
 /** File names of pictures as they stand in the text, before and after, and when they changed. */
-interface Renaming { time: number; names: Record<string, string> }
+interface Renaming {
+  time: number
+  names: Record<string, string>
+  /** Or files that went to another folder: their paths, as seen from the document. */
+  files?: Record<string, string>
+}
 /** Two pictures may have changed names with each other, so all of one time are replaced at once. */
 const rewrite = (text: string, { names }: Renaming): string => {
   const old = Object.keys(names).sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
@@ -66,7 +71,8 @@ export function outdated<T extends { replaced: number }>(versions: T[], now: num
 
 export class History {
   private turn: Promise<unknown> = Promise.resolve()
-  constructor(private root: string) {}
+  /** `withFiles` changes the addresses in the text of a document whose files have moved. */
+  constructor(private root: string, private withFiles: (text: string, doc: string, moves: ImageMove[]) => string = (text) => text) {}
 
   /** One after the other: a rename must not come between two steps of something else. */
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -87,24 +93,33 @@ export class History {
     if (!time) return null
     try {
       const text = textOf(await promisify(gunzip)(await readFile(join(folder, id))))
-      return (await this.names(folder)).filter((x) => x.time > +time).reduce(rewrite, text)
+      // The document may have moved as well since then, and its files with it: only the way from one to the other counts.
+      const at = (path: string) => join('C:\\_', path)
+      return (await this.names(folder)).filter((x) => x.time > +time).reduce((t, x) =>
+        (x.files ? this.withFiles(t, at('_.md'), Object.entries(x.files).map(([from, to]) => ({ from: at(from), to: at(to) }))) : rewrite(t, x)), text)
     } catch { return null }
   }
   private async names(folder: string): Promise<Renaming[]> {
     try {
       const list: Renaming[] = JSON.parse(await readFile(join(folder, 'names.json'), 'utf8'))
-      return list.filter((x) => Number.isFinite(x.time) && Object.values(x.names).every((to) => typeof to === 'string'))
+      return list.filter((x) => Number.isFinite(x.time) && [x.names, x.files ?? {}].every((all) => Object.values(all).every((to) => typeof to === 'string')))
     } catch { return [] }
   }
   /** Pictures of a document have other file names now. */
-  renamed(path: string, names: Record<string, string>, now = Date.now()): Promise<void> {
+  renamed(path: string, names: Record<string, string>, now = Date.now()): Promise<void> { return this.note(path, { time: now, names }) }
+  /** Files of a document, given by their paths, lie elsewhere now. */
+  relocated(path: string, moves: ImageMove[], now = Date.now()): Promise<void> {
+    const seen = (file: string) => relative(dirname(path), file)
+    return this.note(path, { time: now, names: {}, files: Object.fromEntries(moves.map((m) => [seen(m.from), seen(m.to)])) })
+  }
+  private note(path: string, what: Renaming): Promise<void> {
     return this.inTurn(async () => {
-      if (!Object.keys(names).length) return
+      if (!Object.keys(what.files ?? what.names).length) return
       const folder = this.folder(path)
       await mkdir(folder, { recursive: true })
       await writeFile(join(folder, 'path.txt'), path)
-      const list = (await this.names(folder)).filter((x) => now - x.time < 366 * DAY)
-      await writeFile(join(folder, 'names.json'), JSON.stringify([...list, { time: now, names }]))
+      const list = (await this.names(folder)).filter((x) => what.time - x.time < 366 * DAY)
+      await writeFile(join(folder, 'names.json'), JSON.stringify([...list, what]))
     })
   }
 

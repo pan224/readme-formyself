@@ -74,12 +74,12 @@ try {
       }
     }
     assert.equal(await t.text(), text.replace(/\r\n/g, '\n'))
-    const folder = join(t.work, 'image_md')
+    const folder = join(t.work, 'asset/文/image')
     assert.equal(existsSync(folder) ? readdirSync(folder).filter((f) => f.startsWith('~')).length : 0, 0)
   }
   assert.deepEqual(t.errors, [])
   console.log(`  ok    images-monkey › ${log.length} steps, ${pasted} images cut and pasted`)
 } catch (e) {
-  console.log(`  FAIL  images-monkey › ${log.slice(-12).join(' ')}\n        ${String(e.message).split('\n').slice(0, 14).join('\n        ')}\n${(await t.text().catch(() => '')).slice(0, 1500)}\n${existsSync(join(t.work, 'image_md')) ? readdirSync(join(t.work, 'image_md')).join(' | ') : ''}`)
+  console.log(`  FAIL  images-monkey › ${log.slice(-12).join(' ')}\n        ${String(e.message).split('\n').slice(0, 14).join('\n        ')}\n${(await t.text().catch(() => '')).slice(0, 1500)}\n${existsSync(join(t.work, 'asset/文/image')) ? readdirSync(join(t.work, 'asset/文/image')).join(' | ') : ''}`)
   process.exitCode = 1
 } finally { await t.close() }

@@ -9,7 +9,8 @@ import { hasInline, n } from '../editor/schema'
 import { knownGround, saysHow } from '../editor/paper'
 import { isName } from '../editor/picture'
 import { altOf as wordsOf, asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAlt, withAttrs, withStyle, type Img } from '../editor/tags'
-import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
+import { addressKey, mapAddresses } from '../../shared/addresses'
+import { mentionCounter, ownFolders, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
 import { toast } from './dom'
@@ -40,24 +41,23 @@ export class ImageActions {
   private file(src: string): string | null { return localFile(src, this.editor.paths()) }
   private get docStem(): string { const p = this.docPath(); return p ? stem(p) : '' }
 
-  /** The image folder of a document, in lower case. */
-  private folder(docPath = this.docPath()): string | null {
-    const f = docPath && imageFolder(this.settings(), this.copyTo, stem(docPath))
-    return f ? resolvePath(dirname(docPath), f).toLowerCase() : null
+  /** The folders for images and other files of a document, in lower case. */
+  private folders(docPath = this.docPath()): string[] {
+    return docPath ? ownFolders(this.settings(), this.copyTo, stem(docPath)).map((f) => resolvePath(dirname(docPath), f).toLowerCase()) : []
   }
 
   /** For a newly loaded document: finds the images whose names fit where they stand in `doc`. Any other name is the user's own. */
   adopt(fresh = true, doc = this.editor.view.state.doc): void {
     if (fresh) { this.managed = new Map(); this.waiting = new Set(); this.editor.addresses.clear() }
-    const folder = this.folder()
-    if (!folder || this.editor.source) return
+    const folders = this.folders()
+    if (!folders.length || this.editor.source) return
     const opts = this.editor.inlineOptions()
     const refs = imageRefs(doc, opts)
     if (!refs.length) return
     const styles = (['chapter', 'number'] as const).map((by) => chapterFinder(doc, opts, by, this.docStem))
     for (const r of refs) {
       const path = isPicture(r) ? this.file(r.src) : null
-      if (!path || dirname(path).toLowerCase() !== folder || this.managed.has(path.toLowerCase())) continue
+      if (!path || !folders.includes(dirname(path).toLowerCase()) || this.managed.has(path.toLowerCase())) continue
       const name = parseImageName(stem(path))
       if (name && styles.some((chapter) => chapter(r.from) === name.chapter)) this.managed.set(path.toLowerCase(), { original: name.original, src: r.src })
     }
@@ -69,9 +69,8 @@ export class ImageActions {
   /** The document moved to another folder and took its images along. */
   moved(from: string, to: string): void {
     if (dirname(from).toLowerCase() === dirname(to).toLowerCase()) return
-    const [a, b] = [this.folder(from), this.folder(to)]
-    if (!a || !b || a === b) return
-    this.managed = new Map([...this.managed].map(([p, name]) => [dirname(p) === a ? b + p.slice(a.length) : p, name]))
+    const [a, b] = [this.folders(from), this.folders(to)]
+    this.managed = new Map([...this.managed].map(([p, name]) => { const i = a.indexOf(dirname(p)); return [i < 0 ? p : b[i] + p.slice(a[i].length), name] }))
   }
 
   /** Chapter and next number at a position of the document. */
@@ -166,7 +165,7 @@ export class ImageActions {
   /** After the first save, or a save under another folder: brings the images there. Resolves with whether the text changed. */
   async carry(from: string | null): Promise<boolean> {
     const to = this.docPath()
-    if (!to || from && dirname(from).toLowerCase() === dirname(to).toLowerCase()) return false
+    if (!to || from && dirname(from).toLowerCase() === dirname(to).toLowerCase() && this.folders(from)[0] === this.folders(to)[0]) return false
     const old = (src: string) => localFile(src, { ...this.editor.paths(), docPath: from })
     const doc = this.editor.written()
     const chapter = chapterFinder(doc, this.editor.inlineOptions(), this.settings().imageNaming === 'number' ? 'number' : 'chapter', this.docStem)
@@ -192,6 +191,41 @@ export class ImageActions {
     return changed
   }
 
+  /** Files of the document lie elsewhere now, given by their paths: the text leads there, and what undoing brings back does too. */
+  async relocate(moves: ImageMove[]): Promise<void> {
+    const docPath = this.docPath()
+    if (!docPath || !moves.length) return
+    const refs = this.editor.imageRefs()
+    const found: { address: string; around: 'brackets' | 'bare' | 'attribute' }[] = refs.map((r) => ({ address: r.src, around: 'attribute' }))
+    mapAddresses(this.editor.getText(), (address, around) => { found.push({ address, around }); return null })
+    const { addresses, files } = await window.cinnabar.addressesAfter(docPath, found, moves)
+    // As the author wrote them, where they stand in the text.
+    const written = new Map(refs.map((r) => [this.file(r.src)?.toLowerCase(), addresses[addressKey(r.src, 'attribute')]]))
+    await this.follow(files.map((m) => ({ from: m.from, to: written.get(this.file(m.from)?.toLowerCase()) ?? m.to })))
+    // Those that stand elsewhere, as in `[name]: …`.
+    const text = this.editor.getText()
+    const rest = mapAddresses(text, (address, around) => addresses[addressKey(address, around)])
+    if (rest !== text) this.editor.replaceText(rest, true)
+  }
+
+  /** Before a save: brings files from the folder of older versions into that of the document. Resolves as `arrange` does. */
+  async gather(): Promise<(() => Promise<void>) | null> {
+    const docPath = this.docPath()
+    if (!docPath || this.editor.composing) return null
+    const refs = this.editor.imageRefs().filter((r) => this.file(r.src))
+    const mentions = mentionCounter(this.editor.getText())
+    // One that is also named in code or in words is still looked for where it was.
+    const items = refs.map((r) => ({ src: r.src, fixed: mentions(basename(this.file(r.src)!)) !== refs.filter((x) => this.file(x.src)!.toLowerCase() === this.file(r.src)!.toLowerCase()).length }))
+    const { moves, message } = await window.cinnabar.gatherImages({ docPath, copyTo: this.copyTo, items })
+    if (message || moves.length) toast(message ?? tr(`已移动 ${moves.length} 个文件`, `${moves.length} files moved`))
+    if (!moves.length) return null
+    await this.relocate(moves)
+    return async () => {
+      await window.cinnabar.ungatherImages(docPath)
+      await this.relocate(moves.map((m) => ({ from: m.to, to: m.from })))
+    }
+  }
+
   /** Points the text to the new names of renamed files. */
   private async follow(moves: ImageMove[]): Promise<void> {
     const versions = this.editor.imageVersions
@@ -199,13 +233,13 @@ export class ImageActions {
     // The user is waiting for the save, and until it is done the file on disk names pictures that are gone: no longer than needed.
     const inView = this.inView()
     const seen = new Set(moves.filter((m) => inView.has(this.editor.src(m.from))).map((m) => this.file(m.from)!.toLowerCase()))
-    const originals = list.map((m) => this.managed.get(m.key)?.original ?? '')
+    const own = list.map((m) => this.managed.get(m.key))
     for (const m of list) this.managed.delete(m.key)
-    list.forEach((m, i) => this.managed.set(m.path.toLowerCase(), { original: originals[i], src: m.to.replace(/^<(.*)>$/, '$1') }))
+    list.forEach((m, i) => { if (own[i]) this.managed.set(m.path.toLowerCase(), { original: own[i].original, src: m.to.replace(/^<(.*)>$/, '$1') }) })
     for (const k of new Set(list.flatMap((m) => [m.key, m.path.toLowerCase()]))) versions.set(k, (versions.get(k) ?? 0) + 1)
     // Loaded in advance, the pictures change over without the page jumping. Only those in view have to be ready for painting, which takes far longer.
     const held: HTMLImageElement[] = []
-    const ready = Promise.all([...list].sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
+    const ready = Promise.all(list.filter((m) => !/\.(?:vcd|ila)$/i.test(m.path)).sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
       const img = new Image()
       held.push(img)
       const loaded = new Promise((r) => { img.onload = img.onerror = r })

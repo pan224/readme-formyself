@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chapterFinder, imageRefs, sectionNumbers } from '../../src/renderer/editor/image-refs'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { localFile, resolveSrc } from '../../src/renderer/editor/paths'
-import { chapterName, imageFolder, imageName, leadsTo, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
+import { chapterName, imageFolder, ownFolders, imageName, leadsTo, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
 import { defaultSettings, migrateSettings, sanitizeSettings } from '../../src/shared/settings'
 
 const opts = { refs: new Map() } as unknown as Parameters<typeof imageRefs>[1]
@@ -35,7 +35,13 @@ describe('image names', () => {
     expect(leadsTo('![](//server/share/a.png)', 'D:\\x')('\\\\server\\share\\a.png')).toBe(true)
   })
   it('go to the folder of the settings or of the document', () => {
-    expect(imageFolder(defaultSettings, null, 'a')).toBe('./image_md')
+    expect(imageFolder(defaultSettings, null, 'a')).toBe('./asset/a/image')
+    // Windows takes no such name for a folder, and a name is not a pattern.
+    expect(imageFolder(defaultSettings, null, 'v1. . ')).toBe('./asset/v1/image')
+    expect(imageFolder(defaultSettings, null, "$&$'")).toBe("./asset/$&$'/image")
+    expect(ownFolders(defaultSettings, null, 'a')).toEqual(['./asset/a/image', './asset/a/other', './image_md'])
+    expect(ownFolders({ ...defaultSettings, imageFolder: './pics' }, null, 'a')).toEqual(['./pics', './pics'])
+    expect(ownFolders(defaultSettings, './x/image/', 'a')).toEqual(['./x/image/', './x/other/'])
     expect(imageFolder({ ...defaultSettings, imageInsertAction: 'none' }, null, 'a')).toBeNull()
     expect(imageFolder({ ...defaultSettings, imageInsertAction: 'none' }, './${filename}-img', 'a')).toBe('./a-img')
   })
@@ -75,7 +81,11 @@ describe('settings of older versions', () => {
   const old = { theme: 'minimal', darkTheme: 'night', separateDarkTheme: false, imageInsertAction: 'copyToAssets', imageFolder: './assets', imageDotSlash: true, fontSize: 18 }
   const now = (raw: unknown) => sanitizeSettings(migrateSettings(raw))
   it('get the new image folder unless another was chosen', () => {
-    expect(now(old)).toMatchObject({ imageInsertAction: 'copyToFolder', imageFolder: './image_md', imageDotSlash: true, fontSize: 18 })
+    expect(now(old)).toMatchObject({ imageInsertAction: 'copyToFolder', imageFolder: defaultSettings.imageFolder, imageDotSlash: true, fontSize: 18 })
+    expect(now({ version: 4, imageInsertAction: 'copyToFolder', imageFolder: './image_md' }).imageFolder).toBe('./asset/${filename}/image')
+    // Somebody who goes back to it means it.
+    expect(now({ version: 5, imageInsertAction: 'copyToFolder', imageFolder: './image_md' }).imageFolder).toBe('./image_md')
+    expect(now({ version: 4, imageFolder: './图' }).imageFolder).toBe('./图')
     expect(now({ ...old, imageInsertAction: 'copyToFolder', imageFolder: './pics' })).toMatchObject({ imageInsertAction: 'copyToFolder', imageFolder: './pics' })
     expect(now({ ...old, imageInsertAction: 'upload' }).imageInsertAction).toBe('upload')
   })

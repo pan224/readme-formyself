@@ -3,6 +3,7 @@ import './styles/content.css'
 import './styles/swatches.css'
 import './styles/prefs.css'
 import type { Settings, ThemeInfo } from '../shared/types'
+import { IMAGE_FOLDER } from '../shared/image-names'
 import { setLocale, tr } from '../shared/i18n'
 import { fade, h } from './ui/dom'
 import { reportFrame } from './ui/menubar'
@@ -128,7 +129,7 @@ const pages: [string, () => HTMLElement[]][] = [
     check('pictureCaptions', tr('在图片下方显示说明', 'Show captions below pictures'), tr('单独成行的图片，把方括号里写的说明显示为“图 1　……”，按顺序编号。说明只是文件名时不显示。', 'For a picture on a line of its own, what is written in its brackets is shown as “Figure 1 …”, numbered in order. The name of a file is not shown.')),
     title(tr('插入图片时', 'When Inserting Images')),
     select('imageInsertAction', tr('操作', 'Action'), [['copyToFolder', tr('复制到下面的文件夹', 'Copy to the folder below')], ['copyToAssets', tr('复制到 ./assets', 'Copy to ./assets')], ['copyToNamedAssets', tr('复制到 ./${filename}.assets', 'Copy to ./${filename}.assets')], ['none', tr('不复制，引用原位置', 'Leave them where they are')], ['upload', tr('上传图片', 'Upload image')]]),
-    text('imageFolder', tr('图片文件夹', 'Image folder'), './image_md', tr('从文档所在位置算起，可使用 ${filename}', 'Counted from the document; ${filename} is available')),
+    text('imageFolder', tr('图片文件夹', 'Image folder'), IMAGE_FOLDER, tr('从文档所在位置算起，${filename} 是文档的名字。最后一级叫 image 时，导入的波形文件放进旁边的 other', 'Counted from the document; ${filename} is its name. If the last part is image, imported waveforms go to other beside it')),
     select('imageNaming', tr('文件名', 'File names'), [['chapter', tr('章节标题-序号-原名', 'Chapter title-number-name')], ['number', tr('章节编号-序号-原名', 'Chapter number-number-name')], ['original', tr('保留原名', 'Keep the name')]],
       tr('例如“案头清单-1-照片.png”。标题或图片顺序变了，保存文档时文件名会一起改；同一文件夹里其他文档也用到的图片不改名。', 'For example “Desk-1-photo.png”. When titles or the order of images change, saving the document renames the files too. Images that other documents in the same folder use keep their names.')),
     check('imageActionForLocal', tr('对本地图片应用上述规则', 'Apply to local images')), check('imageActionForRemote', tr('对网络图片应用上述规则', 'Apply to online images')),

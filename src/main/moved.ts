@@ -2,10 +2,10 @@
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { addressKey, type Around } from '../shared/addresses'
-import type { MovedLinks } from '../shared/types'
+import { addressKey, mapAddresses, type Around } from '../shared/addresses'
+import type { ImageMove, MovedLinks } from '../shared/types'
 import { isMarkdown } from './files'
-import { addressesBelow, type Address } from './links'
+import { addressesBelow, addressesIn, type Address } from './links'
 
 export interface Move { from: string; to: string }
 
@@ -54,6 +54,23 @@ function asker(): (path: string) => Promise<boolean> {
     if (!yes) known.set(key, yes = info(path).then((x) => !!x))
     return yes
   }
+}
+
+/** What addresses in the document `doc` have to be now that these files, given by their paths, are elsewhere. */
+export function addressesAfter(doc: string, addresses: Address[], moves: ImageMove[]): Record<string, string> {
+  const next = new Map(moves.map((m) => [m.from.toLowerCase(), m.to]))
+  const out: Record<string, string> = {}
+  for (const { address, around } of addresses) {
+    const named = read(address)
+    const to = named?.path.trim() && next.get(resolve(dirname(doc), normalize(named.path)).toLowerCase())
+    if (to) out[addressKey(address, around)] = write(address, around, to, dirname(doc), false)
+  }
+  return out
+}
+/** The text of a document whose files are elsewhere now. */
+export function withFiles(text: string, doc: string, moves: ImageMove[]): string {
+  const addresses = addressesAfter(doc, addressesIn(text), moves)
+  return mapAddresses(text, (address, around) => addresses[addressKey(address, around)])
 }
 
 /** Which addresses of the document `doc`, given by where it is now, have to be others after the move. */

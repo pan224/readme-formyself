@@ -1,0 +1,181 @@
+/** The folder that is called after a document, for its images and other files: it goes where the document goes. */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { assert, start } from './harness.mjs'
+
+const svg = (width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"><rect width="100%" height="100%" fill="teal"/></svg>`
+const vcd = '$timescale 1ns $end\n$var reg 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n'
+const wave = (path) => `\`\`\`wavedrom\n// ${path}，从 5 ns 起\n{ signal: [{ name: "a", wave: "01" }] }\n\`\`\`\n`
+let t
+const at = (...p) => join(t.work, ...p)
+const read = (p) => readFileSync(at(p), 'utf8').replace(/\r\n/g, '\n')
+/** All files below a folder of the documents, which may not be there. */
+const tree = (dir = '.') => (existsSync(at(dir)) ? readdirSync(at(dir), { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => join(x.parentPath, x.name).slice(at(dir).length + 1).replaceAll('\\', '/')).sort() : null)
+const until = (f, x) => t.page.waitForFunction(f, x, { timeout: 5000 })
+const show = async (name) => { await t.page.evaluate((p) => window.__app.openPath(p), at(name)); await until((n) => window.__app.name === n && !window.__app.tab.left, name) }
+const rename = (from, to) => t.page.evaluate(([p, n]) => window.__app.sidebar.op('rename', p, n), [at(from), to])
+const add = (...names) => t.page.evaluate((paths) => window.__app.images.insertPaths(paths), names.map((n) => at(n)))
+const settled = () => t.page.evaluate(() => window.__app.inTurn(async () => {}))
+const dirty = () => t.page.evaluate(() => window.__app.dirty)
+const widths = () => t.page.evaluate(async () => {
+  const all = [...document.querySelectorAll('#write .md-image img')]
+  await Promise.all(all.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r }))))
+  return all.map((i) => i.naturalWidth)
+})
+const step = async (label, options, work) => {
+  t = await start({ ...options, settings: { sidebarVisible: true, ...options.settings } })
+  try {
+    await work()
+    if (t.errors.length) throw new Error(t.errors.splice(0).join('\n'))
+    console.log(`  ok    folders › ${label}`)
+  } catch (e) { console.log(`  FAIL  folders › ${label}\n        ${String(e.stack ?? e).split('\n').slice(0, 24).join('\n        ')}`); process.exitCode = 1 } finally { await t.close() }
+}
+const pics = { 'p/猫.svg': svg(11), 'p/狗.svg': svg(12), 'p/鸟.svg': svg(13) }
+
+const steps = [
+  () => step('an image goes there, and so does the folder when the document gets another name', {
+    files: { ...pics, '甲.md': '# 甲\n\n一\n', '乙.md': '# 乙\n\n![](asset/%E7%94%B2/image/甲-1-猫.svg)\n' }, open: '甲.md'
+  }, async () => {
+    await t.caret('一', 1)
+    await add('p/猫.svg', 'p/狗.svg')
+    assert.ok(await t.page.evaluate(() => window.__app.save()))
+    assert.deepEqual(tree('asset'), ['甲/image/甲-1-猫.svg', '甲/image/甲-2-狗.svg'])
+    // Text that is not saved, and a picture that is not in the file yet.
+    await add('p/鸟.svg')
+    const before = read('甲.md')
+    assert.ok(await dirty())
+    await rename('甲.md', '新 (1).md'); await settled()
+    assert.deepEqual(tree('asset'), ['新 (1)/image/甲-1-猫.svg', '新 (1)/image/甲-2-狗.svg', '新 (1)/image/甲-3-鸟.svg', '甲/image/甲-1-猫.svg'].sort())
+    // Somebody who throws the unsaved text away finds a document that shows its pictures.
+    assert.equal(read('新 (1).md'), before.replaceAll('asset/甲/', 'asset/新%20%281%29/'))
+    assert.equal(read('乙.md'), '# 乙\n\n![](asset/%E7%94%B2/image/甲-1-猫.svg)\n')
+    assert.ok(await dirty())
+    assert.deepEqual(await widths(), [11, 12, 13])
+    // Undoing leads to where the pictures are now.
+    await t.press('Control+z')
+    assert.deepEqual(await widths(), [11, 12])
+    await t.press('Control+z')
+    assert.deepEqual(await widths(), [])
+    await t.press('Control+y', 'Control+y')
+    assert.deepEqual(await widths(), [11, 12, 13])
+    assert.doesNotMatch(await t.text(), /甲\/image/)
+    // Names go on following the chapter. One that another document shows is a copy here, so it does too.
+    await t.caret('甲', 1); await t.type('子'); await t.cmd('save')
+    await until(() => !window.__app.dirty)
+    assert.deepEqual(tree('asset/新 (1)'), ['image/甲子-1-猫.svg', 'image/甲子-2-狗.svg', 'image/甲子-3-鸟.svg'])
+    assert.deepEqual(tree('asset/甲'), ['image/甲-1-猫.svg'])
+    assert.deepEqual(await widths(), [11, 12, 13])
+  }),
+  () => step('it does so for documents in other tabs and for those not open, with waveforms and every way to write an address', {
+    files: {
+      '看.md': '# 看\n',
+      '关.md': `![a](asset/关/image/1.svg) [b](<asset/关/image/1.svg>) ![r][r]\n\n<img src='./asset/关/image/2.svg' width="50%">\n\n${wave('asset/关/other/t b.vcd')}\n\`asset/关/image/1.svg\`\n\n[r]: asset/%E5%85%B3/image/3.svg "t"\n`,
+      '净.md': '# 净\n\n![](asset/净/image/净-1.svg)\n', '脏.md': '# 脏\n\n![](asset/脏/image/脏-1.svg)\n\n尾\n',
+      ...Object.fromEntries([1, 2, 3].map((n) => [`asset/关/image/${n}.svg`, svg(20 + n)])), 'asset/关/other/t b.vcd': vcd, 'asset/净/image/净-1.svg': svg(31), 'asset/脏/image/脏-1.svg': svg(32)
+    },
+    open: '净.md'
+  }, async () => {
+    await show('脏.md'); await t.caret('尾', 1); await t.type('巴')
+    await show('看.md')
+    for (const [a, b] of [['关.md', '开.md'], ['净.md', '净净.md'], ['脏.md', '脏脏.md']]) await rename(a, b)
+    await settled()
+    assert.equal(read('开.md'), `![a](asset/开/image/1.svg) [b](<asset/开/image/1.svg>) ![r][r]\n\n<img src="./asset/开/image/2.svg" width="50%">\n\n${wave('asset/开/other/t b.vcd')}\n\`asset/关/image/1.svg\`\n\n[r]: asset/%E5%BC%80/image/3.svg "t"\n`)
+    assert.deepEqual(tree('asset'), ['净净/image/净-1.svg', '开/image/1.svg', '开/image/2.svg', '开/image/3.svg', '开/other/t b.vcd', '脏脏/image/脏-1.svg'].sort())
+    // A dialog would be reported: nobody else has changed these files.
+    await show('净净.md')
+    assert.deepEqual([await widths(), await dirty(), await t.text()], [[31], false, '# 净\n\n![](asset/净净/image/净-1.svg)\n'])
+    await t.press('Control+End'); await t.type('了'); await t.cmd('save'); await until(() => !window.__app.dirty)
+    await show('脏脏.md')
+    assert.deepEqual([await widths(), await dirty(), await t.text()], [[32], true, '# 脏\n\n![](asset/脏脏/image/脏-1.svg)\n\n尾巴\n'])
+    await t.cmd('save'); await until(() => !window.__app.dirty)
+    assert.equal(read('脏脏.md'), '# 脏\n\n![](asset/脏脏/image/脏-1.svg)\n\n尾巴\n')
+  }),
+  () => step('nothing is lost where the name is taken, or another document has the same one', {
+    files: {
+      '甲.md': '![](asset/甲/image/1.svg)\n', 'asset/甲/image/1.svg': svg(11), 'asset/乙/image/1.svg': svg(12),
+      '丙.md': '![](asset/丙/image/1.svg)\n', '丙.txt': '![](asset/丙/image/2.svg)\n', 'asset/丙/image/1.svg': svg(13), 'asset/丙/image/2.svg': svg(14), 'asset/丙/image/3.svg': svg(15)
+    }, open: '甲.md'
+  }, async () => {
+    await rename('甲.md', '乙.md'); await settled()
+    assert.deepEqual([read('乙.md'), await widths(), tree('asset/甲'), tree('asset/乙')], ['![](asset/甲/image/1.svg)\n', [11], ['image/1.svg'], ['image/1.svg']])
+    await rename('丙.txt', '丁.txt'); await settled()
+    assert.deepEqual([read('丁.txt'), tree('asset/丁'), tree('asset/丙')], ['![](asset/丁/image/2.svg)\n', ['image/2.svg'], ['image/1.svg', 'image/3.svg']])
+  }),
+  () => step('it is copied by a save under another name, and moved with all that is in it to another folder', {
+    files: {
+      '甲.md': `# 甲\n\n![](asset/甲/image/甲-1.svg)\n\n![](image_md/旧.svg)\n\n${wave('asset/甲/other/t.vcd')}`,
+      'asset/甲/image/甲-1.svg': svg(11), 'asset/甲/image/多余.svg': svg(19), 'asset/甲/other/t.vcd': vcd, 'image_md/旧.svg': svg(12), 'sub/x.md': 'x\n'
+    }, open: '甲.md'
+  }, async () => {
+    await t.saveTo(at('乙.md')); await t.cmd('saveAs')
+    await until(() => window.__app.name === '乙.md' && !window.__app.dirty && !window.__app.saving)
+    assert.equal(read('乙.md'), read('甲.md').replaceAll('asset/甲', 'asset/乙'))
+    assert.deepEqual([tree('asset/甲'), tree('asset/乙'), await widths()], [['image/多余.svg', 'image/甲-1.svg', 'other/t.vcd'].sort(), ['image/甲-1.svg', 'other/t.vcd'], [11, 12]])
+    await t.saveTo(at('sub/丙.md')); await t.cmd('saveAs')
+    await until(() => window.__app.name === '丙.md' && !window.__app.dirty && !window.__app.saving)
+    assert.deepEqual([tree('sub/asset/丙'), tree('sub/image_md'), await widths()], [['image/旧.svg', 'image/甲-1.svg', 'other/t.vcd'].sort(), null, [11, 12]])
+    await show('甲.md')
+    await t.page.evaluate(([a, b]) => window.__app.sidebar.op('move', a, b), [at('甲.md'), at('sub')])
+    await until(() => /sub/.test(window.__app.file.path))
+    assert.deepEqual([tree('sub/asset/甲'), tree('asset'), tree('sub/image_md'), tree('image_md')], [['image/多余.svg', 'image/甲-1.svg', 'other/t.vcd'].sort(), ['乙/image/甲-1.svg', '乙/other/t.vcd'], ['旧.svg'], ['旧.svg']])
+    assert.equal(existsSync(at('asset/甲')), false)
+    assert.deepEqual(await widths(), [11, 12])
+  }),
+  () => step('images of the same name in the folders of other documents do not hold a name', {
+    files: { '甲.md': '# 概述\n\n![](asset/甲/image/概述-1.svg)\n', '乙.md': '# 概述\n\n![](asset/乙/image/概述-1.svg)\n', 'asset/甲/image/概述-1.svg': svg(11), 'asset/乙/image/概述-1.svg': svg(12) }, open: '甲.md'
+  }, async () => {
+    await t.caret('概述', 2); await t.type('表'); await t.cmd('save'); await until(() => !window.__app.dirty)
+    assert.deepEqual([read('甲.md'), tree('asset')], ['# 概述表\n\n![](asset/甲/image/概述表-1.svg)\n', ['乙/image/概述-1.svg', '甲/image/概述表-1.svg'].sort()])
+    // Up to now they were in a folder for all; there names follow as well.
+    writeFileSync(at('丙.md'), '# 早\n\n![](image_md/早-1.svg)\n'); mkdirSync(at('image_md')); writeFileSync(at('image_md/早-1.svg'), svg(13))
+    await show('丙.md'); await t.caret('早', 1); await t.type('晨'); await t.cmd('save'); await until(() => !window.__app.dirty)
+    assert.deepEqual([read('丙.md'), tree('image_md')], ['# 早晨\n\n![](image_md/早晨-1.svg)\n', ['早晨-1.svg']])
+  }),
+  () => step('those of an older version are brought there when somebody asks for it, and back if the save fails', {
+    files: {
+      '甲.md': `# 甲\n\n![](image_md/甲-1-x.svg)\n\n![](image_md/共.svg)\n\n![](image_md/码.svg)\n\n![](p/猫.svg)\n\n![](asset/旧名/image/旧.svg)\n\n![r][r]\n\n${wave('image_md/t.vcd')}\n\`image_md/码.svg\`\n\n[r]: image_md/%E7%94%B2-1-x.svg\n`,
+      '乙.md': '![](image_md/共.svg)\n', ...pics, 'image_md/甲-1-x.svg': svg(21), 'image_md/共.svg': svg(22), 'image_md/码.svg': svg(23), 'image_md/t.vcd': vcd, 'asset/旧名/image/旧.svg': svg(24), 'asset/甲/image/共.svg': svg(29)
+    }, open: '甲.md', settings: { sidebarMode: 'files' }
+  }, async () => {
+    const [text, files] = [read('甲.md'), tree()]
+    assert.deepEqual(await t.asks(1, () => t.cmd('imagesGather')), { message: '把 5 个图片和波形文件移到 asset/甲？', detail: '文中的地址会一起改好，文档随后保存。\n其中 3 个别处也在用，会复制一份，原来的留着。\n另有 1 个在别的文件夹里，不动。' })
+    assert.deepEqual([read('甲.md'), tree(), await dirty()], [text, files, false])
+    // Somebody else changes the file just then, and the user keeps out.
+    await t.page.evaluate(() => { window.__app.file.mtime -= 5000 })
+    await t.app.evaluate(({ dialog }) => { const say = [0, 2]; dialog.showMessageBox = async () => ({ response: say.shift(), checkboxChecked: false }) })
+    assert.equal(await t.page.evaluate(() => window.__app.save({ gather: true })), false)
+    assert.deepEqual([read('甲.md'), tree(), await t.text(), await widths()], [text, files, text, [21, 22, 23, 11, 24, 21]])
+    await t.page.evaluate(() => { window.__app.file.mtime += 5000 })
+    await t.answer(0)
+    assert.equal(await t.page.evaluate(() => window.__app.save({ gather: true })), true)
+    const now = `# 甲\n\n![](asset/甲/image/甲-1-x.svg)\n\n![](asset/甲/image/共-1.svg)\n\n![](asset/甲/image/码.svg)\n\n![](p/猫.svg)\n\n![](asset/甲/image/旧.svg)\n\n![r][r]\n\n${wave('asset/甲/other/t.vcd')}\n\`image_md/码.svg\`\n\n[r]: asset/%E7%94%B2/image/%E7%94%B2-1-x.svg\n`
+    assert.equal(read('甲.md'), now)
+    assert.deepEqual([tree('asset'), tree('image_md')], [['甲/image/共-1.svg', '甲/image/共.svg', '甲/image/旧.svg', '甲/image/甲-1-x.svg', '甲/image/码.svg', '甲/other/t.vcd'].sort(), ['共.svg', '甲-1-x.svg', '码.svg'].sort()])
+    assert.deepEqual([await widths(), await dirty()], [[21, 22, 23, 11, 24, 21], false])
+    // Asked again, there is nothing to do.
+    await t.cmd('imagesGather')
+    await until(() => /有 1 个文件在别的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+  }),
+  () => step('earlier versions show the images where they are today', {
+    files: { '甲.md': '# 甲\n\n![](image_md/甲-1.svg)\n', 'image_md/甲-1.svg': svg(21) }, open: '甲.md'
+  }, async () => {
+    const first = (name) => t.page.evaluate(async (p) => { const all = await window.cinnabar.versions(p); return window.cinnabar.versionText(p, (all.versions ?? all).at(-1).id) }, at(name))
+    await t.press('Control+End'); await t.type('一大段后来写的文字'); await t.cmd('save'); await until(() => !window.__app.dirty)
+    await t.answer(0); await t.cmd('imagesGather'); await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
+    assert.equal(await first('甲.md'), '# 甲\n\n![](asset/甲/image/甲-1.svg)\n')
+    await rename('甲.md', '乙.md'); await settled()
+    await t.page.evaluate(([a, b]) => window.__app.sidebar.op('move', a, b), [at('乙.md'), (mkdirSync(at('sub')), at('sub'))])
+    await until(() => /sub/.test(window.__app.file.path))
+    assert.equal(await first('sub/乙.md'), '# 甲\n\n![](asset/乙/image/甲-1.svg)\n')
+    assert.deepEqual([tree('sub/asset'), tree('asset'), existsSync(at('asset')), await widths()], [['乙/image/甲-1.svg'], null, false, [21]])
+  }),
+  () => step('cleaning up looks into all of them', {
+    files: { '甲.md': `![](asset/甲/image/1.svg)\n\n${wave('asset/甲/other/a.vcd')}`, ...Object.fromEntries(['asset/甲/image/1.svg', 'asset/甲/image/2.svg', 'asset/甲/other/我的.svg', 'image_md/3.svg', 'asset/别/image/4.svg'].map((x) => [x, svg(9)])), 'asset/甲/other/a.vcd': vcd, 'asset/甲/other/b.vcd': vcd }, open: '甲.md'
+  }, async () => {
+    const { message, detail } = await t.asks(1, () => t.cmd('imagesClean'))
+    assert.match(message, /3 张/)
+    assert.deepEqual(detail.split('\n').slice(3), ['asset/甲/image/2.svg', 'asset/甲/other/b.vcd', 'image_md/3.svg'])
+  })
+]
+const [part, of] = (process.argv[2] ?? '1/1').split('/').map(Number)
+for (const [i, run] of steps.entries()) if (i % of === part - 1) await run()

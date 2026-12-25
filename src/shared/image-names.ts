@@ -15,11 +15,26 @@ export function parseImageName(stem: string): { chapter: string; n: number; orig
   return m && { chapter: m[1], n: Number(m[2]), original: m[3] ?? '' }
 }
 
+/** Pictures of a document have a folder that is called after it. */
+export const IMAGE_FOLDER = './asset/${filename}/image'
+/** Where they went up to version 0.9.1. Those of older documents still are there, and are looked after as before. */
+export const OLD_FOLDER = './image_md'
+
 /** Folder that inserted images are copied to, as written in the settings or the document; null to leave them where they are. */
 export function imageFolder(s: Settings, copyTo: string | null, docStem: string): string | null {
   const action = s.imageInsertAction
   const folder = copyTo ?? (action === 'copyToFolder' ? s.imageFolder : action === 'copyToAssets' ? './assets' : action === 'copyToNamedAssets' ? './${filename}.assets' : null)
-  return folder?.trim() ? folder.trim().replaceAll('${filename}', docStem) : null
+  // Windows takes no folder with a dot or a blank at its end.
+  return folder?.trim() ? folder.trim().replace(/\$\{filename\}(?=[\\/]|$)/g, () => docStem.replace(/[. ]+$/, '') || docStem).replaceAll('${filename}', () => docStem) : null
+}
+/** Where files go that a document needs and that are no pictures: into `other` beside a folder called `image`, else to the pictures. */
+export const folderBeside = (folder: string): string => folder.replace(/(^|[\\/])image(?=[\\/]*$)/i, '$1other')
+/** The folder for pictures, the one for other files, and with the settings as they come the one of older versions. */
+export function ownFolders(s: Settings, copyTo: string | null, docStem: string): string[] {
+  const folder = imageFolder(s, copyTo, docStem)
+  if (!folder) return []
+  const usual = !copyTo && s.imageInsertAction === 'copyToFolder' && s.imageFolder === IMAGE_FOLDER
+  return [folder, folderBeside(folder), ...(usual ? [OLD_FOLDER] : [])]
 }
 
 /** Whether a text may name a file in any way: as it is, in a URL, escaped, or in HTML. Says yes when in doubt. */

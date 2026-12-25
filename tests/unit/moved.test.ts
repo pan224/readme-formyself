@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addressKey, mapAddresses } from '../../src/shared/addresses'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getLocale: () => 'zh', on: () => {} }, nativeTheme: {}, shell: {} }))
-const { movedLinks } = await import('../../src/main/moved')
+const { movedLinks, withFiles } = await import('../../src/main/moved')
 const { linksIn } = await import('../../src/main/links')
 
 const all = (text: string) => { const out: string[] = []; mapAddresses(text, (a, how) => { out.push(`${how} ${a}`); return null }); return out }
@@ -17,6 +17,17 @@ describe('addresses in a text', () => {
   })
   it('are not in code, in notes, or after a backslash', () => {
     expect(all('```\n[a](a.md)\n```\n`[a](a.md)` a\\](a.md) [^1]: a.md\n\n[^1]: a.md\n\n~~~\n<img src="a.png">\n~~~\n')).toEqual([])
+  })
+  it('are found in the first line of a timing diagram', () => {
+    const text = '```wavedrom\n// asset/a/other/t b%.vcd，从 5 ns 起\n{}\n```\n> - ~~~ wavedrom\n>   // t.ila, from 3 ns\n>   // t.ila, from 3 ns\n\n```js\n// x.vcd，从 5 ns 起\n```\n'
+    expect(all(text)).toEqual(['bare asset/a/other/t b%25.vcd', 'bare t.ila'])
+    expect(mapAddresses(text, (a) => a.replace('asset/a', 'asset/b%20c').replace('t.ila', 'u.ila'))).toBe(text.replace('asset/a', 'asset/b c').replace('t.ila', 'u.ila'))
+  })
+  it('lead to files that are elsewhere now', () => {
+    const at = (name: string) => join('D:\\n', name)
+    const moves = [['asset/甲', 'asset/乙 1'], ['asset/甲/image/a (1).png', 'asset/乙 1/image/a (1).png'], ['asset/甲/other/t.vcd', 'asset/乙 1/other/t.vcd'], ['image_md/x.png', 'asset/乙 1/image/x-1.png']].map(([from, to]) => ({ from: at(from), to: at(to) }))
+    expect(withFiles('![](./asset/%E7%94%B2/image/a%20%281%29.png "t") <img src="ASSET/甲/image/a (1).png"> [夹](asset/甲) ![](asset/甲/image/没有.png) ![](https://a.b/asset/甲/image/a%20%281%29.png) ![](<image_md/x.png>)\n\n```wavedrom\n// asset/甲/other/t.vcd，从 5 ns 起\n```\n', at('甲.md'), moves))
+      .toBe('![](./asset/%E4%B9%99%201/image/a%20%281%29.png "t") <img src="asset/乙%201/image/a (1).png"> [夹](asset/乙%201) ![](asset/甲/image/没有.png) ![](https://a.b/asset/甲/image/a%20%281%29.png) ![](<asset/乙 1/image/x-1.png>)\n\n```wavedrom\n// asset/乙 1/other/t.vcd，从 5 ns 起\n```\n')
   })
   it('change without anything else', () => {
     const text = '\uFEFF[a](a.md  "题 a.md")\r\na.md `a.md`\n<img  src=a.png data-x=\'a.png\' >\r\n[r]:   a.md\n'

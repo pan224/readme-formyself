@@ -1,3 +1,4 @@
+import { IMAGE_FOLDER, OLD_FOLDER } from './image-names'
 import type { Settings } from './types'
 
 export const defaultSettings: Settings = {
@@ -40,7 +41,7 @@ export const defaultSettings: Settings = {
   defaultLineEnding: 'crlf',
   typewriterAlwaysCenter: true,
   imageInsertAction: 'copyToFolder',
-  imageFolder: './image_md',
+  imageFolder: IMAGE_FOLDER,
   imageNaming: 'chapter',
   imageActionForLocal: true,
   imageActionForRemote: false,
@@ -94,7 +95,7 @@ export function sanitizeSettings(raw: unknown): Settings {
 }
 
 /** Written into the settings file, so that files of older versions can be told apart. */
-export const SETTINGS_VERSION = 4
+export const SETTINGS_VERSION = 5
 
 /**
  * Brings the settings file of an older version up to date. The file holds every setting, chosen or not,
@@ -107,6 +108,7 @@ export function migrateSettings(raw: unknown): unknown {
   if (version < 3 && out.onLaunch === 'new') delete out.onLaunch
   // Up to 0.9.1 there was one switch for all diagrams.
   if (version < 4 && out.diagrams === false) Object.assign(out, { mermaid: false, wavedrom: false, flowcharts: false })
+  if (version < 5 && out.imageFolder === OLD_FOLDER) delete out.imageFolder
   if (version >= 2) return out
   if ('separateDarkTheme' in out) {
     const dark = ['night', 'dengxia', 'ciqing', 'beita'].includes(String(out.theme))

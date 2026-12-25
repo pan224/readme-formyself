@@ -1,5 +1,6 @@
 /** Addresses of links and pictures in Markdown that is still text, to be changed without touching anything else. */
 import { mapSrcset } from './sources'
+import { vcdIn } from './vcd-name'
 
 /** The same text, as long as before, with blanks in place of code: that shows how a link is written, and is none. */
 export function withoutCode(text: string): string {
@@ -17,6 +18,9 @@ const LINK = /(?<!\\)\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<>]|\([^\s()]*\)){1,2000})
 const NAMED = /^(?: {0,3}>)* {0,3}\[(?!\^)[^\]\n]{1,999}\]:\s*(?:<([^<>\n]*)>|(\S+))/dgm
 const TAG = /<(?:a|img|video|audio|source)\b(?:"[^"]{0,2000}"|'[^']{0,2000}'|[^'">]){0,1000}>/gi
 const ATTRIBUTE = /(\s)([\w:-]+)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g
+
+/** The first line of a diagram, which names the file it was made from. */
+const WAVE = /^[^\S\n]*(?:(?:>|[*+-]|\d+[.)])[^\S\n]*)*(?:`{3,}|~{3,})[^\S\n]*wavedrom\b[^\n]*\n[ \t>]*([^\n]*)/gim
 
 /** How an address is written, which decides what has to be escaped in it: in angle brackets, bare, or in an attribute. */
 export type Around = 'brackets' | 'bare' | 'attribute'
@@ -39,6 +43,16 @@ export function mapAddresses(text: string, next: (address: string, around: Aroun
       /^(?:href|src|poster|srcset)$/i.test(name) ? `${space}${name}${is}"${/t$/i.test(name) ? mapSrcset(a ?? b ?? c, inTag) : inTag(a ?? b ?? c)}"` : all)
     // Quotes alone are no reason to write it anew.
     if (tag.replace(/["']/g, '') !== m[0].replace(/["']/g, '')) edits.push({ from: m.index, to: m.index + m[0].length, text: tag })
+  }
+  for (const m of text.matchAll(WAVE)) {
+    const file = vcdIn(m[1])
+    // It is written as it is there; elsewhere addresses have signs with a meaning.
+    const put = file && next(file.path.replace(/[%#?]/g, encodeURIComponent), 'bare')
+    if (!put) continue
+    const from = m.index + m[0].length - m[1].length + file.at
+    let to = put
+    try { to = decodeURIComponent(put) } catch { /* it has a percent sign of its own */ }
+    if (to !== file.path) edits.push({ from, to: from + file.path.length, text: to })
   }
   let out = text
   for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.text + out.slice(e.to)

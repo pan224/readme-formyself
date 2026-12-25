@@ -212,22 +212,22 @@ await suite('waves', {}, {
     writeFileSync(kept('sub', 'tb.vcd'), readFileSync(kept('tb.vcd'), 'utf8').replace('#1995', '#1996'))
     await insert('sub/tb.vcd'); await insert('sub/tb.vcd')
     await insert('tb.vcd', 'part'); await insert('tb.vcd', '')
-    assert.deepEqual(await named(), ['image_md/tb.vcd，从 5 ns 起', 'image_md/tb.vcd，从 5 ns 起', 'image_md/tb-1.vcd，从 5 ns 起', 'image_md/tb-1.vcd，从 5 ns 起', 'image_md/tb-5ns.vcd，从 5 ns 起', 'tb.vcd，从 5 ns 起'])
-    assert.deepEqual(readdirSync(kept('image_md')).filter((x) => /vcd/.test(x)).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    assert.deepEqual(await named(), ['asset/留底/other/tb.vcd，从 5 ns 起', 'asset/留底/other/tb.vcd，从 5 ns 起', 'asset/留底/other/tb-1.vcd，从 5 ns 起', 'asset/留底/other/tb-1.vcd，从 5 ns 起', 'asset/留底/other/tb-5ns.vcd，从 5 ns 起', 'tb.vcd，从 5 ns 起'])
+    assert.deepEqual(readdirSync(kept('asset/留底/other')).filter((x) => /vcd/.test(x)).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
     // One that was kept can be read again, and lies there already.
-    await insert('image_md/tb-5ns.vcd', 'whole')
-    assert.equal((await named()).at(-1), 'image_md/tb-5ns.vcd，从 5 ns 起')
-    assert.equal(readdirSync(kept('image_md')).filter((x) => /vcd/.test(x)).length, 3)
+    await insert('asset/留底/other/tb-5ns.vcd', 'whole')
+    assert.equal((await named()).at(-1), 'asset/留底/other/tb-5ns.vcd，从 5 ns 起')
+    assert.equal(readdirSync(kept('asset/留底/other')).filter((x) => /vcd/.test(x)).length, 3)
     // Saved elsewhere the document takes them along.
     await t.saveTo(kept('sub', 'copy.md'))
     await t.cmd('saveAs')
-    for (let i = 0; i < 60 && !existsSync(kept('sub', 'image_md', 'tb.vcd')); i++) await t.page.waitForTimeout(50)
-    assert.deepEqual(readdirSync(kept('sub', 'image_md')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    for (let i = 0; i < 60 && !existsSync(kept('sub', 'asset/copy/other', 'tb.vcd')); i++) await t.page.waitForTimeout(50)
+    assert.deepEqual(readdirSync(kept('sub', 'asset/copy/other')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
     // As when it is moved in the side bar.
     mkdirSync(kept('sub', 'deep'))
     await t.page.evaluate(([from, to]) => window.__app.sidebar.op('move', from, to), [kept('sub', 'copy.md'), kept('sub', 'deep')])
     await wait(t, () => /deep/.test(window.__app.file.path))
-    assert.deepEqual(readdirSync(kept('sub', 'deep', 'image_md')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
+    assert.deepEqual(readdirSync(kept('sub', 'deep', 'asset/copy/other')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
     // What no diagram names any more can be cleaned up, not even one in a document nearby.
     writeFileSync(kept('留底.md'), '# 留底\n')
     await t.caret('留底'); await t.press('Control+a', 'Delete')
@@ -278,22 +278,22 @@ await suite('waves', {}, {
     assert.equal(await t.text(), `# 板子
 
 \`\`\`wavedrom
-// image_md/cap.ila，从 5.08 us 起，采样时钟 100MHz
+// asset/board/other/cap.ila，从 5.08 us 起，采样时钟 100MHz
 { signal: [
   { name: "valid",     wave: "0...1..0" },
   { name: "data[7:0]", wave: "=...=...", data: ["00", "A5"] }
 ], highlight: [{ from: "40ns", text: "触发" }], config: { cycle: "10ns" }, head: { time: true } }
 \`\`\`
 `)
-    assert.deepEqual(readFileSync(join(t.work, 'image_md', 'cap.ila')), readFileSync(join(t.work, 'cap.ila')))
+    assert.deepEqual(readFileSync(join(t.work, 'asset/board/other', 'cap.ila')), readFileSync(join(t.work, 'cap.ila')))
     // The same probes again: the clock is known. What is cut out is a capture as well.
     await t.press('Control+End'); void t.cmd('importVcd')
     await said('一格 10 ns')
     await t.page.getByLabel('波形留底').selectOption('part')
     await t.page.locator('.vcd .primary').click()
     await wait(t, () => !document.querySelector('.vcd'))
-    assert.match(await t.text(), /\/\/ image_md\/cap-5\.08us\.vcd，从 5\.08 us 起，采样时钟 100MHz/)
-    await choose('image_md/cap-5.08us.vcd'); void t.cmd('importVcd')
+    assert.match(await t.text(), /\/\/ asset\/board\/other\/cap-5\.08us\.vcd，从 5\.08 us 起，采样时钟 100MHz/)
+    await choose('asset/board/other/cap-5.08us.vcd'); void t.cmd('importVcd')
     await said('一格 10 ns')
     assert.equal(await t.page.locator('.vcd-start').inputValue(), '5.08 us')
     await t.press('Escape')

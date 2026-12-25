@@ -140,8 +140,8 @@ await suite('meanwhile', { files: { 'a.md': '# 甲\n\n正文\n', 'b.md': '# 乙\
       await t.saveTo(join(t.work, to, 's2.md'))
       await t.cmd('saveAs')
       await until(t, () => window.__app.name === 's2.md' && !window.__app.dirty && !window.__app.saving)
-      assert.equal(text(t, `${to}/s2.md`), `# 甲\n\n![图](../${from}/img/p.svg)\n\n![图](image_md/甲-1-q.svg)\n\nend\n`)
-      assert.deepEqual(readdirSync(join(t.work, to, 'image_md')), ['甲-1-q.svg'])
+      assert.equal(text(t, `${to}/s2.md`), `# 甲\n\n![图](../${from}/img/p.svg)\n\n![图](asset/s2/image/甲-1-q.svg)\n\nend\n`)
+      assert.deepEqual(readdirSync(join(t.work, to, 'asset/s2/image')), ['甲-1-q.svg'])
       if (source) await t.cmd('sourceMode')
       await until(t, () => [...document.querySelectorAll('#write img')].map((x) => x.naturalWidth).filter(Boolean).join() === '50,60')
       await versions(t, 1)
@@ -163,8 +163,8 @@ await suite('meanwhile', { files: { 'a.md': '# 甲\n\n正文\n', 'b.md': '# 乙\
     await t.saveTo(join(t.work, 'fresh/neu.md'))
     await t.cmd('save')
     await until(t, () => window.__app.name === 'neu.md' && !window.__app.dirty && !window.__app.saving)
-    assert.match(text(t, 'fresh/neu.md'), /^# 新\n\n!\[image\]\(image_md\/新-1\.png\)\n?$/)
-    assert.ok(existsSync(join(t.work, 'fresh/image_md/新-1.png')))
+    assert.match(text(t, 'fresh/neu.md'), /^# 新\n\n!\[image\]\(asset\/neu\/image\/新-1\.png\)\n?$/)
+    assert.ok(existsSync(join(t.work, 'fresh/asset/neu/image/新-1.png')))
     await t.cmd('sourceMode')
   },
   'after a save in source mode, undoing on the page is unsaved': async (t) => {

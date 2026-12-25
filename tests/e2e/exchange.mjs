@@ -466,8 +466,8 @@ Ende
       mkdirSync(join(t.work, '导入'))
       await t.saveTo(join(t.work, '导入/文.md'))
       assert.ok(await t.page.evaluate(() => window.__app.save()))
-      assert.match(readdirSync(join(t.work, '导入/image_md'))[0], /^第一节-1-.+\.png$/)
-      assert.match(readFileSync(join(t.work, '导入/文.md'), 'utf8'), /!\[图注\]\((\.\/)?image_md\/第一节-1-/)
+      assert.match(readdirSync(join(t.work, '导入/asset/文/image'))[0], /^第一节-1-.+\.png$/)
+      assert.match(readFileSync(join(t.work, '导入/文.md'), 'utf8'), /!\[图注\]\(asset\/文\/image\/第一节-1-/)
     },
     'web pages and tables in the old encoding come in readable': async (t) => {
       writeFileSync(join(t.work, 'page.html'), gbk('<html><head><meta charset="gbk"><title>页</title></head><body><h1>网页</h1><p>正文<img src="pic 1.png"></p><iframe src="a.md"></iframe></body></html>'))

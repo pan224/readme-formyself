@@ -3,7 +3,7 @@ import { redo as cmRedo, undo as cmUndo } from '@codemirror/commands'
 import { redo, undo } from 'prosemirror-history'
 import { TextSelection, type Command } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
-import type { DocFile, DocVersion, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
+import type { DocFile, DocVersion, Draft, ExportFormat, ImageMove, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { countChars } from '../shared/count'
@@ -49,7 +49,7 @@ import { chooseSkills } from './ui/skills'
 import { importVcd } from './ui/vcd'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
-interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean }
+interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean; /** Brings its images into the folder of the document. */ gather?: boolean }
 type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
 type OpenFile = Omit<DocFile, 'content' | 'path'> & { path: string | null }
 /** A document that has not been shown yet. `text` is for one that has no file. */
@@ -79,6 +79,8 @@ interface Tab {
   news?: DocFile | null
   /** Addresses in its unsaved text that have to be changed, because something was moved while it was out of view. */
   addresses?: Record<string, string>
+  /** Files of it that got other places meanwhile. */
+  moves?: { moves: ImageMove[]; saved: DocFile | null }[]
   /** The folder in the side bar when it was left. */
   folder: string | null
   /** Where its file was before it was moved, also while it was out of view. */
@@ -648,6 +650,9 @@ export class App {
     if (!$('history').contains(document.activeElement)) this.editor.focus()
     if (this.historyOpen) void this.listVersions()
     if (news !== undefined) await this.externalChange(news)
+    const { moves } = tab
+    tab.moves = undefined
+    for (const m of moves ?? []) await this.followFiles(m.moves, m.saved)
     if (tab.addresses) { await this.mendLinks(tab.addresses); tab.addresses = undefined }
   }
 
@@ -921,7 +926,7 @@ export class App {
     if (o.quiet && this.tab.gone || this.tab.left) return false
     while (this.saving) {
       await this.saving.catch(() => false)
-      if (!this.dirty && !o.as) return true
+      if (!this.dirty && !o.as && !o.gather) return true
     }
     this.saving = this.write(o)
     const { tab } = this
@@ -944,7 +949,8 @@ export class App {
 
   private async write(o: SaveOptions): Promise<boolean> {
     const before = this.file.path
-    const undoNames = before && !o.as ? await this.images.arrange() : null
+    const undoNames = before && !o.as ? await (o.gather ? this.images.gather() : this.images.arrange()) : null
+    if (o.gather && !undoNames) return false
     const content = this.editor.getText()
     const hadPath = !!before
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
@@ -1057,6 +1063,17 @@ export class App {
       done ? tr(`已更新 ${done} 篇文档里的链接`, `Links updated in ${done} document${done > 1 ? 's' : ''}`) : '',
       failed.length ? tr(`${failed.length} 篇没能更新：${basename(failed[0].path)}，${failed[0].message}`, `${failed.length} could not be updated: ${basename(failed[0].path)}, ${failed[0].message}`) : ''
     ].filter(Boolean).join(tr('；', '; ')))
+  }
+  /** Files of the document in view are elsewhere, and `saved` is what stands in its own file since then. */
+  private async followFiles(moves: ImageMove[], saved: DocFile | null): Promise<void> {
+    await this.finish()
+    const clean = !this.dirty
+    await this.images.relocate(moves)
+    if (!clean) { this.onChange(true); return }
+    const text = this.editor.getText()
+    if (saved && saved.content.replace(/\r\n?/g, '\n') === text.replace(/\r\n?/g, '\n')) this.editor.markSaved(text)
+    else await this.save({ quiet: true })
+    this.syncState()
   }
   /** The same in text that is not in its file yet. */
   private async mendLinks(addresses: Record<string, string>): Promise<void> {
@@ -1186,6 +1203,14 @@ export class App {
     mendLinks: (x) => {
       const { id, addresses } = x as { id: string; addresses: Record<string, string> }
       void this.withTab(id, async (tab) => { if (tab === this.tab && !tab.left) await this.mendLinks(addresses); else tab.addresses = { ...tab.addresses, ...addresses } })
+    },
+    filesMoved: (x) => {
+      const { id, moves, saved } = x as { id: string; moves: ImageMove[]; saved: DocFile | null }
+      const tab = this.tabs.find((t) => t.id === id)
+      if (!tab) return
+      // At once: a save that comes before it is the turn of this would take the change for one by somebody else.
+      if (saved) { tab.file.mtime = saved.mtime; if (tab.fresh?.file) tab.fresh.file.mtime = saved.mtime }
+      void this.withTab(id, async (tab) => { if (tab === this.tab && !tab.left) await this.followFiles(moves, saved); else (tab.moves ??= []).push({ moves, saved }) })
     },
     saveTabs: () => void this.inTurn(async () => {
       const { tab } = this
@@ -1344,6 +1369,7 @@ export class App {
     imagesCopyAll: this.visual(() => this.hold(this.images.copyAll())),
     imagesUploadAll: this.visual(() => this.hold(this.images.uploadAll())),
     imagesClean: () => this.images.clean(),
+    imagesGather: () => (this.file.path ? this.save({ gather: true }) : toast(tr('请先保存文档', 'Save the document first'))),
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {
@@ -1604,7 +1630,7 @@ const ROOM_WITH_STRIP = 340
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
   'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
-const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
+const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
   'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'toggleToolStrip',
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])

@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { inflateRaw } from 'node:zlib'
@@ -17,8 +17,8 @@ import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, 
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo, outlines, previewOf, targetsOf } from './links'
-import { movedLinks } from './moved'
-import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, unarrangeImages, unusedImages } from './images'
+import { addressesAfter, movedLinks, withFiles } from './moved'
+import { arrangeImages, carryImages, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameFolder, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { Skills } from './skill'
@@ -36,7 +36,7 @@ registerScheme()
 // Or Electron makes one of its own, whose shortcuts would count until ours is there.
 Menu.setApplicationMenu(null)
 let prefs: BrowserWindow | null = null
-const history = new History(userDir('history'))
+const history = new History(userDir('history'), withFiles)
 /** Tests have a home of their own, or none: the real one holds what the user's programs work with. */
 const home = process.env.CINNABAR_HOME ?? (process.env.CINNABAR_E2E ? null : homedir())
 const skills = new Skills(home ?? join(app.getPath('userData'), 'home'), app.getVersion(), (path) => shell.trashItem(path), process.env.CINNABAR_HOME ? {} : process.env)
@@ -290,6 +290,22 @@ async function mendLinks({ path, addresses }: MovedLinks): Promise<void> {
   } finally { if (open) open.doc.writing = false }
 }
 
+/** Files of a document are elsewhere now: changes the document, and the page that shows it, unsaved or not. */
+async function followFiles(path: string, moves: ImageMove[]): Promise<void> {
+  // Before it is written: versions from before that time lead to where the files were.
+  void history.relocated(path, moves).catch(console.error)
+  const open = whereOpen(path)
+  let saved: DocFile | null = null
+  if (open) open.doc.writing = true
+  try {
+    const file = await readDoc(path, open?.doc.encoding ?? undefined)
+    const content = withFiles(file.content, path, moves)
+    saved = content === file.content ? file : { ...file, content, ...await writeText(path, content, file.encoding, file.bom) }
+    if (open) open.doc.mtime = saved.mtime
+  } catch (e) { console.error(e) } finally { if (open) open.doc.writing = false }
+  if (open) tell(open.w, 'cmd', 'filesMoved', { id: open.doc.id, moves, saved })
+}
+
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
   return new Promise((done) => {
     const convert = (list: PopupItem[]): MenuItemConstructorOptions[] => list.map((i) => i.separator ? { type: 'separator' } : {
@@ -410,9 +426,11 @@ function registerIpc(): void {
     // A document moved to another folder takes the images of its image folder with it, so its text stays right.
     const images = op === 'move' && isMarkdown(path) ? await imagesOf(path, join(arg ?? '', basename(path)), w.folder) : null
     if (images?.taken) return { ok: false, message: tr(`目标的图片文件夹里已有同名图片：${images.taken}`, `The image folder there already has an image named ${images.taken}`) }
+    // One that gets another name takes the folder that is called after it.
+    const folder = op === 'rename' && arg && isMarkdown(path) ? await namedFolderOf(path, join(dirname(path), arg), w.folder).catch(() => null) : null
     const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
     const r = await fileOp(op, path, arg)
-    if (r.ok && images) await moveAlong(images.moves)
+    if (r.ok && images) await moveAlong(images.moves, path)
     if (r.ok && r.path && (op === 'rename' || op === 'move')) { void history.moved(path, r.path).catch(console.error); void moveDrafts(path, r.path) }
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const { w: x, doc } of held.files) {
@@ -426,6 +444,8 @@ function registerIpc(): void {
       if (!r.ok) watchFolder(x, x.folder)
       else tell(x, 'cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
     }
+    const moves = r.ok && r.path && folder ? await renameFolder(folder, path) : []
+    if (moves.length) await followFiles(r.path!, moves)
     return r
   })
   handle('moved-links', (_w, from: string, to: string, folder: string) => movedLinks({ from, to }, folder))
@@ -506,7 +526,7 @@ function registerIpc(): void {
     if ('message' in found) return { removed: [], message: found.message }
     const { unused, folder } = found
     if (!unused.length) return { removed: [], message: shownDoc(w)?.dirty ? tr('没有多余的图片。刚从文中删掉的，保存文档后才会清理。', 'No unused images. Those just taken out of the text count once the document is saved.') : tr('没有多余的图片', 'No unused images') }
-    const names = unused.slice(0, 12).map((p) => basename(p))
+    const names = unused.slice(0, 12).map((p) => relative(folder, p).split(sep).join('/'))
     const { response } = await dialog.showMessageBox(w.win, {
       type: 'question', message: tr(`把 ${unused.length} 张没有用到的图片移到回收站？`, `Move ${unused.length} unused images to the Recycle Bin?`),
       detail: [folder, tr('附近的文档都没有提到它们：', 'No document around here mentions them:'), '', ...names, ...(unused.length > names.length ? [tr(`……还有 ${unused.length - names.length} 张`, `… and ${unused.length - names.length} more`)] : [])].join('\n'),
@@ -537,6 +557,22 @@ function registerIpc(): void {
     return history.size()
   })
   handle('carry-images', (_w, req) => carryImages(req))
+  handle('gather-images', async (w, req: Parameters<Bridge['gatherImages']>[0]) => {
+    const r = await gatherImages(req, w.folder, async (folder, all, copies, left) => (await dialog.showMessageBox(w.win, {
+      type: 'question', message: tr(`把 ${all} 个图片和波形文件移到 ${folder}？`, `Move ${all} image and waveform files to ${folder}?`),
+      detail: [
+        tr('文中的地址会一起改好，文档随后保存。', 'The addresses in the text are changed as well, and the document is saved.'),
+        copies ? tr(`其中 ${copies} 个别处也在用，会复制一份，原来的留着。`, `${copies} of them are used elsewhere too and are copied.`) : '',
+        left ? tr(`另有 ${left} 个在别的文件夹里，不动。`, `${left} more lie in other folders and stay there.`) : ''
+      ].filter(Boolean).join('\n'),
+      buttons: [tr('移动', 'Move'), tr('取消', 'Cancel')], defaultId: 0, cancelId: 1, noLink: true
+    })).response === 0)
+    if (r.moves.length) await history.relocated(req.docPath, r.moves).catch(console.error)
+    return r
+  })
+  handle('ungather-images', async (_w, docPath: string) => { await history.relocated(docPath, await ungatherImages(docPath)).catch(console.error) })
+  handle('addresses-after', (_w, docPath: string, addresses: Parameters<Bridge['addressesAfter']>[1], moves: ImageMove[]) =>
+    ({ addresses: addressesAfter(docPath, addresses, moves), files: moves.map((m) => ({ from: toSrc(m.from, docPath).replace(/^<(.*)>$/, '$1'), to: toSrc(m.to, docPath) })) }))
   handle('image-file-op', (_w, op: string, src: string, path: string | null, docPath: string | null) => imageFileOp(op, src, path, docPath))
 
   handle('export-doc', async (w, r: ExportRequest) => {

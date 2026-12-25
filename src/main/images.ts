@@ -2,7 +2,7 @@ import { dialog, net, shell } from 'electron'
 import { exec } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants, existsSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -10,14 +10,15 @@ import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
 import { draftsDone, pendingDrafts, reachable } from './windows'
 import { isMarkdown, readDoc, reason, uniquePath, walk } from './files'
-import { imageFolder, imageName, leadsTo, mayMention, mentionCounter } from '../shared/image-names'
+import { folderBeside, IMAGE_FOLDER, imageFolder, imageName, leadsTo, mayMention, mentionCounter, OLD_FOLDER, ownFolders } from '../shared/image-names'
 import { tr } from '../shared/i18n'
 import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
 type Result = Awaited<ReturnType<Bridge['importImage']>>
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'apng', 'tif', 'tiff']
+const isWave = (name: string) => /\.(?:vcd|ila)$/i.test(name)
 /** What lies in the folder of the pictures because a document names it. */
-const belongs = (name: string) => [...IMAGE_EXT, 'vcd', 'ila'].includes(extname(name).slice(1).toLowerCase())
+const belongs = (name: string) => isWave(name) || IMAGE_EXT.includes(extname(name).slice(1).toLowerCase())
 const isRemote = (s: string) => /^https?:/i.test(s)
 const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? reason(e) : String(e) })
 
@@ -65,15 +66,46 @@ async function download(url: string): Promise<{ data: Buffer; ext: string }> {
   return { data: Buffer.from(await r.arrayBuffer()), ext }
 }
 
+const stemOf = (path: string) => basename(path, extname(path))
 /** Target folder for the current insert setting, or null to leave the file where it is. */
 function targetFolder(docPath: string | null, copyTo: string | null): string | null {
-  const folder = imageFolder(settings, copyTo, docPath ? basename(docPath, extname(docPath)) : 'untitled')
+  const folder = imageFolder(settings, copyTo, docPath ? stemOf(docPath) : 'untitled')
   if (!folder) return null
   const path = isAbsolute(folder) ? normalize(folder) : docPath ? resolve(dirname(docPath), folder) : null
   return path && !leadsAway(path, copyTo) ? path : null
 }
 /** A document may not send pictures to another computer. In the settings it is the user who names the folder. */
 const leadsAway = (path: string, copyTo: string | null): boolean => !!copyTo && !reachable(path)
+
+/** All folders in which files of a document are kept, by `ownFolders`. None if that is one for documents from anywhere. */
+function foldersOf(docPath: string, copyTo: string | null): string[] {
+  const all = ownFolders(settings, copyTo, stemOf(docPath))
+  return all.some(isAbsolute) || !targetFolder(docPath, copyTo) ? [] : [...new Set(all.map((f) => resolve(dirname(docPath), f)))]
+}
+/** The one of them that is called after the document, with all that is in it: `asset/a` for the pictures in `asset/a/image`. */
+function namedFolder(docPath: string, copyTo: string | null): string | null {
+  const pattern = imageFolder(settings, copyTo, '\0')
+  if (!pattern || isAbsolute(pattern) || !targetFolder(docPath, copyTo)) return null
+  const parts = pattern.split(/[\\/]/)
+  const at = parts.findIndex((x) => x.includes('\0'))
+  if (at < 0 || parts.slice(at + 1).some((x) => x.includes('\0'))) return null
+  return resolve(dirname(docPath), ...imageFolder(settings, copyTo, stemOf(docPath))!.split(/[\\/]/).slice(0, at + 1))
+}
+/** All files in a folder and below it. */
+async function below(dir: string): Promise<string[]> {
+  const all = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => [])
+  return all.filter((x) => !x.isDirectory()).map((x) => join(x.parentPath, x.name))
+}
+/** Takes away what is left of folders whose files have gone: only empty ones, and those above them up to `stop`. */
+async function dropEmpty(dir: string, stop: string): Promise<void> {
+  const within = async (d: string): Promise<void> => {
+    for (const x of await readdir(d, { withFileTypes: true }).catch(() => [])) if (x.isDirectory()) await within(join(d, x.name))
+    // Refused if there is anything in it.
+    await rmdir(d).catch(() => {})
+  }
+  await within(dir)
+  for (let d = dirname(dir); inside(d, stop) && !same(d, stop) && !existsSync(dir); d = dirname(d)) if (!await rmdir(d).then(() => true, () => false)) break
+}
 
 /** Writes a new file into `dir` through `put`, which must refuse to replace one. Returns its path. */
 async function addImage(dir: string, ext: string, place: ImagePlace | undefined, original: string, put: (path: string) => Promise<void>): Promise<string> {
@@ -113,14 +145,16 @@ export async function sameContent(a: string, b: string): Promise<boolean> {
 }
 
 /**
- * Puts a copy of the file that something in a document was made from into the folder of its pictures, or one called as in the
- * settings if pictures go nowhere, and gives its path as the document names it. What is there already is not put there twice.
+ * Puts a copy of the file that something in a document was made from beside its pictures, or into the folder that the settings
+ * name if pictures go nowhere, and gives its path as the document names it. What is there already is not put there twice.
  */
 export async function keepBeside(docPath: string, copyTo: string | null, source: string, name = basename(source)): Promise<string> {
   const own = settings.imageFolder.trim()
-  const folder = targetFolder(docPath, copyTo) ?? resolve(dirname(docPath), !own || isAbsolute(own) ? 'image_md' : own.replaceAll('${filename}', basename(docPath, extname(docPath))))
+  const pictures = targetFolder(docPath, copyTo)
+    ?? resolve(dirname(docPath), imageFolder({ ...settings, imageInsertAction: 'copyToFolder', imageFolder: !own || isAbsolute(own) ? IMAGE_FOLDER : own }, null, stemOf(docPath))!)
+  const folder = folderBeside(pictures)
   const named = (path: string) => { const rel = relative(dirname(docPath), path); return (isAbsolute(rel) ? path : rel).split(sep).join('/') }
-  if (same(dirname(source), folder)) return named(source)
+  if ([folder, pictures, resolve(dirname(docPath), OLD_FOLDER)].some((d) => same(dirname(source), d))) return named(source)
   await mkdir(folder, { recursive: true })
   const ext = extname(name)
   for (let i = 0; ; i++) {
@@ -247,10 +281,13 @@ const shownBy = new Map<string, string>()
 async function usedElsewhere(docPath: string, images: string[], folder: string | null, quick = false): Promise<Set<string>> {
   const paths = images.map((p) => p.toLowerCase())
   const shown = new Set<string>()
+  const own = namedFolder(docPath, null)?.toLowerCase()
   const leading = (text: string, path: string, asked: string[]) => {
     const [leads, mentions] = [leadsTo(text, dirname(path)), mentionCounter(text)]
-    // Beside the document, the name alone will do.
-    return asked.filter((p) => leads(p) || same(dirname(path), dirname(docPath)) && mentions(basename(p)))
+    // Beside the document, the name alone will do. In the folder of each document there can be a `概述-1.png`, so there that of the folder has to be named too.
+    const near = same(dirname(path), dirname(docPath))
+    const named = near && !!own && ['/', '\\'].some((x) => mentions(basename(own) + x) > 0)
+    return asked.filter((p) => leads(p) || near && (named || !own || !inside(p, own)) && mentions(basename(p)))
   }
   const look = async (path: string): Promise<string[]> => {
     const info = await stat(path).catch(() => null)
@@ -293,9 +330,14 @@ async function usedElsewhere(docPath: string, images: string[], folder: string |
  */
 export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge['cleanImages']>[0], root: string | null): Promise<{ unused: string[]; folder: string } | { message: string }> {
   const folder = targetFolder(docPath, copyTo)
+  const dir = dirname(docPath)
   if (!folder || !inside(folder, dirname(docPath)) || same(folder, dirname(docPath))) return { message: tr('图片不在文档旁边单独的文件夹里，无法判断哪些没有用到。', 'The images are not in a folder of their own beside the document, so it is not clear which are unused.') }
-  const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-  let unused = entries.filter((e) => e.isFile() && belongs(e.name)).map((e) => join(folder, e.name))
+  const folders = foldersOf(docPath, copyTo).filter((d) => inside(d, dir) && !same(d, dir))
+  let unused = (await Promise.all((folders.length ? folders : [folder]).map(async (d) => {
+    // Into the folder for other files the user may have put a picture that is none of the document.
+    const ours = !same(d, folder) && same(d, folderBeside(folder)) ? isWave : belongs
+    return (await readdir(d, { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile() && ours(e.name)).map((e) => join(d, e.name))
+  }))).flat()
   const keep = (t: string) => { const mentions = mayMention(t); unused = unused.filter((p) => !mentions(basename(p))) }
   keep(text)
   for (const d of await drafts()) keep(d.content)
@@ -312,16 +354,17 @@ export async function unusedImages({ docPath, copyTo, text }: Parameters<Bridge[
     }
     if (!unused.length) break
   }
-  return { unused, folder }
+  return { unused, folder: dir }
 }
 
 export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridge['arrangeImages']>[0], root: string | null): Promise<ImageMove[]> {
   const folder = targetFolder(docPath, copyTo)
   // In a folder shared by documents from anywhere, nobody can tell who else uses an image.
   if (!folder || isAbsolute(imageFolder(settings, copyTo, '') ?? '/')) return []
+  const folders = foldersOf(docPath, copyTo)
   const files = items.flatMap((x) => {
     const path = localPath(x.src, docPath)
-    return path && same(dirname(path), folder) && existsSync(path) ? [{ ...x, path }] : []
+    return path && folders.some((d) => same(dirname(path), d)) && existsSync(path) ? [{ ...x, path }] : []
   })
   const place = (fixed: Set<string>) => {
     const own = new Set(files.map((f) => f.path.toLowerCase()).filter((p) => !fixed.has(p)))
@@ -330,7 +373,7 @@ export async function arrangeImages({ docPath, copyTo, items }: Parameters<Bridg
       const key = f.chapter.toLowerCase()
       let n = (last.get(key) ?? 0) + 1
       if (!fixed.has(f.path.toLowerCase())) {
-        const at = () => join(folder, imageName(f.chapter, n, f.original) + extname(f.path))
+        const at = () => join(dirname(f.path), imageName(f.chapter, n, f.original) + extname(f.path))
         // A name taken by a file that is not ours is passed over, never replaced.
         while (!own.has(at().toLowerCase()) && existsSync(at())) n++
         last.set(key, n)
@@ -358,6 +401,15 @@ export async function unarrangeImages(docPath: string, moves: ImageMove[]): Prom
 export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge['carryImages']>[0]): Promise<(ImageMove & { original?: string })[]> {
   const folder = targetFolder(to, copyTo)
   const before = from && targetFolder(from, copyTo)
+  const stays = !!from && same(dirname(from), dirname(to))
+  /** Where a copy goes. Pictures in the folder of older versions, which many documents share, are found from beside it as they are. */
+  const goal = (path: string): string | null => {
+    if (!from || !before || !folder) return null
+    const dir = dirname(path)
+    if (same(dir, before)) return folder
+    if (same(dir, folderBeside(before))) return folderBeside(folder)
+    return !stays && foldersOf(from, copyTo).some((d) => same(d, dir)) ? isWave(path) ? folderBeside(folder) : folder : null
+  }
   const out: (ImageMove & { original?: string })[] = []
   for (const { src, waits, place } of items) {
     try {
@@ -372,16 +424,19 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
         const original = same(dirname(path), store) ? '' : basename(path, ext)
         const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
         out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
-      } else if (folder && before && same(dirname(path), before)) {
-        await mkdir(folder, { recursive: true })
-        let target = join(folder, basename(path))
+        continue
+      }
+      const into = goal(path)
+      if (into) {
+        await mkdir(into, { recursive: true })
+        let target = join(into, basename(path))
         // Saved there once before: the same picture need not lie there twice.
         if (!existsSync(target) || !await sameContent(target, path)) {
           target = await uniquePath(target)
           await copyFile(path, target, constants.COPYFILE_EXCL)
         }
         if (!same(localPath(src, to) ?? '', target)) out.push({ from: src, to: toSrc(target, to) })
-      } else if (!isAbsolute(src) && !/^[a-z][a-z0-9+.-]*:/i.test(src)) {
+      } else if (!stays && !isAbsolute(src) && !/^[a-z][a-z0-9+.-]*:/i.test(src)) {
         out.push({ from: src, to: toSrc(path, to) })
       }
     } catch { /* one image that cannot be copied keeps its address */ }
@@ -389,35 +444,54 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
   return out
 }
 
-/** Folders for pictures of other documents, where they are called after the document: one that has been renamed still leads to the folder of its old name. `pattern` has `\0` for the name. */
-async function foldersOfOtherNames(dir: string, pattern: string): Promise<string[]> {
+/**
+ * Folders for pictures of other documents, where they are called after the document: one that has been renamed still leads to
+ * the folder of its old name. `pattern` has `\0` for the name. Only those of which the document says the name.
+ */
+async function foldersOfOtherNames(dir: string, pattern: string, text: string): Promise<string[]> {
   const parts = pattern.split(/[\\/]/)
   const at = parts.findIndex((x) => x.includes('\0'))
   if (at < 0 || parts.slice(at + 1).some((x) => x.includes('\0'))) return []
   const [before, after] = [parts[at].slice(0, parts[at].indexOf('\0')), parts[at].slice(parts[at].lastIndexOf('\0') + 1)]
   const parent = join('.', ...parts.slice(0, at))
   const found = await readdir(resolve(dir, parent), { withFileTypes: true }).catch(() => [])
-  return found.filter((x) => x.isDirectory() && x.name.length > before.length + after.length && x.name.startsWith(before) && x.name.endsWith(after)).map((x) => join(parent, x.name, ...parts.slice(at + 1)))
+  const mentions = mayMention(text)
+  return found.filter((x) => x.isDirectory() && mentions(x.name) && x.name.length > before.length + after.length && x.name.startsWith(before) && x.name.endsWith(after)).map((x) => join(parent, x.name, ...parts.slice(at + 1)))
 }
 
-/** The files a document needs from its image folder when it moves to `target`, and the first name already taken there. */
-export async function imagesOf(docPath: string, target: string, root: string | null): Promise<{ moves: (ImageMove & { copy: boolean })[]; taken: string | null }> {
+/** What a document says in its file and, not saved yet, elsewhere, and the folder it names for its pictures. */
+async function saidBy(docPath: string): Promise<{ text: string; copyTo: string | null }> {
   const saved = await readDoc(docPath).then((d) => d.content, () => '')
-  // Pictures that came since the last save go along as well, and those that were taken out until that is saved.
+  // Pictures that came since the last save count as well, and those that were taken out until that is saved.
   const texts = [...(await drafts()).filter((d) => d.path && same(d.path, docPath)).map((d) => d.content), saved]
   const copyTo = /^typora-copy-images-to:[ \t]*(.+?)[ \t]*$/m.exec(/^\uFEFF?---\r?\n([^]*?)\r?\n---/.exec(texts[0])?.[1] ?? '')?.[1].replace(/^(["'])(.*)\1$/, '$2') ?? null
-  const setting = imageFolder(settings, copyTo, basename(docPath, extname(docPath)))
+  return { text: texts.join('\n'), copyTo }
+}
+
+export type FileMove = ImageMove & { copy: boolean }
+/** What belongs to a document in the folder with its name: all, unless there is another of that name, as with `a.md` and `a.txt`. */
+async function ofNamed(docPath: string, folder: string, text: string): Promise<{ files: string[]; all: boolean }> {
+  const files = await below(folder)
+  const twin = (await readdir(dirname(docPath)).catch(() => [])).some((x) => isMarkdown(x) && !same(x, basename(docPath)) && same(stemOf(x), stemOf(docPath)))
+  return { files: twin ? files.filter(leadsTo(text, dirname(docPath))) : files, all: !twin }
+}
+/** The files a document needs from its folders when it moves to `target`, and the first name already taken there. */
+export async function imagesOf(docPath: string, target: string, root: string | null): Promise<{ moves: FileMove[]; taken: string | null }> {
+  const { text, copyTo } = await saidBy(docPath)
+  const setting = imageFolder(settings, copyTo, stemOf(docPath))
   const none = { moves: [], taken: null }
   if (!setting || isAbsolute(setting) || same(dirname(docPath), dirname(target))) return none
-  const text = texts.join('\n')
   const [mentions, leads] = [mentionCounter(text), leadsTo(text, dirname(docPath))]
   const files: ImageMove[] = []
-  for (const folder of [setting, ...await foldersOfOtherNames(dirname(docPath), imageFolder(settings, copyTo, '\0')!)]) {
+  // That with its name goes along as it is.
+  const [own, its] = [namedFolder(docPath, copyTo), namedFolder(target, copyTo)]
+  if (own && its) for (const from of (await ofNamed(docPath, own, text)).files) files.push({ from, to: its + from.slice(own.length) })
+  for (const folder of [...ownFolders(settings, copyTo, stemOf(docPath)), ...await otherNames(docPath, copyTo, text)]) {
     const [here, there] = [resolve(dirname(docPath), folder), resolve(dirname(target), folder)]
-    if (same(here, there) || files.some((m) => same(dirname(m.from), here))) continue
+    if (same(here, there) || own && inside(here, own) || files.some((m) => same(dirname(m.from), here))) continue
     for (const f of await readdir(here).catch(() => [] as string[])) {
       const from = join(here, f)
-      if (belongs(f) && (folder === setting ? mentions(f) : leads(from))) files.push({ from, to: join(there, f) })
+      if (belongs(f) && (leads(from) || folder === setting && mentions(f))) files.push({ from, to: join(there, f) })
     }
   }
   if (!files.length) return none
@@ -426,9 +500,82 @@ export async function imagesOf(docPath: string, target: string, root: string | n
   return { moves: files.map((m) => ({ ...m, copy: shared.has(m.from.toLowerCase()) })), taken: taken ? basename(taken.to) : null }
 }
 
-export async function moveAlong(moves: (ImageMove & { copy: boolean })[]): Promise<void> {
+/** Resolves with those that are there now. The folders they leave empty go. */
+export async function moveAlong(moves: FileMove[], docPath: string): Promise<FileMove[]> {
+  const done: FileMove[] = []
   for (const m of moves) {
-    await mkdir(dirname(m.to), { recursive: true })
-    await copyFile(m.from, m.to, constants.COPYFILE_EXCL).then(() => (m.copy ? undefined : unlink(m.from))).catch(() => {})
+    await mkdir(dirname(m.to), { recursive: true }).catch(() => {})
+    await copyFile(m.from, m.to, constants.COPYFILE_EXCL).then(() => { done.push(m); return m.copy ? undefined : unlink(m.from) }).catch(() => {})
   }
+  for (const dir of new Set(done.filter((m) => !m.copy).map((m) => dirname(m.from)))) await dropEmpty(dir, dirname(docPath))
+  return done
+}
+
+const otherNames = async (docPath: string, copyTo: string | null, text: string): Promise<string[]> => {
+  const pattern = imageFolder(settings, copyTo, '\0')
+  return !pattern || isAbsolute(pattern) ? [] : (await Promise.all([...new Set([pattern, folderBeside(pattern)])].map((p) => foldersOfOtherNames(dirname(docPath), p, text)))).flat()
+}
+
+export interface FolderMove { from: string; to: string; files: FileMove[]; whole: boolean }
+/** The folder called after a document that is about to be named `target`, or null if there is none or the new name is taken: then its files stay, and the document leads to them as before. */
+export async function namedFolderOf(docPath: string, target: string, root: string | null): Promise<FolderMove | null> {
+  if (!same(dirname(docPath), dirname(target)) || !isMarkdown(target)) return null
+  const { text, copyTo } = await saidBy(docPath)
+  const [from, to] = [namedFolder(docPath, copyTo), namedFolder(target, copyTo)]
+  if (!from || !to || from === to || !existsSync(from) || existsSync(to) && !same(from, to)) return null
+  const { files, all } = await ofNamed(docPath, from, text)
+  const shared = await usedElsewhere(docPath, files, root)
+  return { from, to, files: files.map((f) => ({ from: f, to: to + f.slice(from.length), copy: shared.has(f.toLowerCase()) })), whole: all && !shared.size }
+}
+/** Gives it the name of the document. What others use stays there for them, too. Resolves with everything that has another path now. */
+export async function renameFolder({ from, to, files, whole }: FolderMove, docPath: string): Promise<ImageMove[]> {
+  if (whole && !await rename(from, to).then(() => true, () => false)) return []
+  const done = whole ? files : await moveAlong(files, docPath)
+  return [...(whole ? [{ from, to }] : []), ...done.map((m) => ({ from: m.from, to: m.to }))]
+}
+
+/** What `gatherImages` did last for a document, to be taken back should the save fail. */
+const gathered = new Map<string, FileMove[]>()
+/**
+ * Brings what a document shows from the folder of older versions, and from one with a name the document had before, into the
+ * folder where its files go today. `ask` is told how many there are, how many of them others use too, and how many lie elsewhere.
+ */
+export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge['gatherImages']>[0], root: string | null, ask: (folder: string, all: number, copies: number, left: number) => Promise<boolean>): ReturnType<Bridge['gatherImages']> {
+  const folder = targetFolder(docPath, copyTo)
+  const [dir, goals] = [dirname(docPath), foldersOf(docPath, copyTo).slice(0, 2)]
+  if (!folder || !goals.length) return { moves: [], message: tr('偏好设置里没有指定文档旁边的图片文件夹。', 'The preferences name no folder for images beside the document.') }
+  const text = items.map((x) => x.src).join('\n')
+  const sources = [OLD_FOLDER, ...await otherNames(docPath, copyTo, text)].map((d) => resolve(dir, d))
+  const found = new Map<string, FileMove>()
+  const taken = new Set<string>()
+  let left = 0
+  for (const { src, fixed } of items) {
+    const path = localPath(src, docPath)
+    if (!path || !reachable(path) || found.has(path.toLowerCase()) || goals.some((d) => inside(path, d)) || !existsSync(path)) continue
+    if (!sources.some((d) => same(d, dirname(path)))) { left++; continue }
+    const into = isWave(path) ? folderBeside(folder) : folder
+    const at = (i: number) => join(into, stemOf(path) + (i ? `-${i}` : '') + extname(path))
+    let i = 0
+    while (taken.has(at(i).toLowerCase()) || existsSync(at(i))) i++
+    taken.add(at(i).toLowerCase())
+    found.set(path.toLowerCase(), { from: path, to: at(i), copy: fixed })
+  }
+  const elsewhere = left ? tr(`有 ${left} 个文件在别的文件夹里，没有动。`, `${left} files lie in other folders and were left there.`) : ''
+  if (!found.size) return { moves: [], message: elsewhere || tr('这篇文档的图片都已经在自己的文件夹里了。', 'The images of this document are in its folder already.') }
+  const shared = await usedElsewhere(docPath, [...found.values()].map((m) => m.from), root)
+  const moves = [...found.values()].map((m) => ({ ...m, copy: m.copy || shared.has(m.from.toLowerCase()) }))
+  const named = relative(dir, namedFolder(docPath, copyTo) ?? folder)
+  if (!await ask(named.split(sep).join('/'), moves.length, moves.filter((m) => m.copy).length, left)) return { moves: [] }
+  const done = await moveAlong(moves, docPath)
+  gathered.set(docPath.toLowerCase(), done)
+  const failed = moves.length - done.length
+  return { moves: done.map((m) => ({ from: m.from, to: m.to })), ...(failed ? { message: tr(`有 ${failed} 个文件没能移动`, `${failed} files could not be moved`) } : {}) }
+}
+/** Resolves with where they are again. */
+export async function ungatherImages(docPath: string): Promise<ImageMove[]> {
+  const moves = gathered.get(docPath.toLowerCase()) ?? []
+  gathered.delete(docPath.toLowerCase())
+  for (const m of moves) if (m.copy) await unlink(m.to).catch(() => {})
+  await moveAlong(moves.filter((m) => !m.copy).map((m) => ({ from: m.to, to: m.from, copy: false })), docPath)
+  return moves.map((m) => ({ from: m.to, to: m.from }))
 }

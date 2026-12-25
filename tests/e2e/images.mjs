@@ -1,5 +1,5 @@
 /** Inserted images: folder, names, renaming on save, documents that change place. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, start, suite } from './harness.mjs'
 
@@ -30,7 +30,7 @@ const pics = { 'pics/猫.svg': svg(11), 'pics/狗.svg': svg(12), 'pics/a (1).svg
 
 await suite('images', {
   files: { ...pics, '笔记.md': '# 案头清单\n\n第一段\n\n*  保留  *原样*\n\n## 二、购物\n\n末段\n' },
-  open: '笔记.md', settings: { imageDotSlash: true }
+  open: '笔记.md', settings: { version: 5, imageDotSlash: true, imageFolder: './image_md' }
 }, {
   'inserted images get chapter, number and name': async (t) => {
     await t.caret('第一段', 3)
@@ -153,7 +153,7 @@ await suite('images', {
     assert.equal(list(t, 'sub/image_md').length, 5)
     assert.equal(list(t).filter((f) => f.startsWith('二、购物车-')).length, 0)
   },
-  'so does one that was renamed, where the folder is called after the document': async (t) => {
+  'so does one that was renamed by another program, where the folder is called after the document': async (t) => {
     await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'copyToNamedAssets' }))
     mkdirSync(join(t.work, 'named/旧名.assets'), { recursive: true })
     mkdirSync(join(t.work, 'named/别的.assets'))
@@ -162,7 +162,7 @@ await suite('images', {
     writeFileSync(join(t.work, 'named/旧名.md'), '![](旧名.assets/image1.svg)\n')
     writeFileSync(join(t.work, 'named/别的.md'), '![](别的.assets/image1.svg)\n')
     const op = (...args) => t.page.evaluate((a) => window.cinnabar.fileOp(...a), args)
-    assert.ok((await op('rename', join(t.work, 'named/旧名.md'), '新名.md')).ok)
+    renameSync(join(t.work, 'named/旧名.md'), join(t.work, 'named/新名.md'))
     const r = await op('move', join(t.work, 'named/新名.md'), join(t.work, 'away'))
     assert.ok(r.ok, r.message)
     assert.deepEqual(list(t, 'away/旧名.assets'), ['image1.svg'])
@@ -185,13 +185,13 @@ try {
   mkdirSync(join(t.work, 'two'))
   await t.saveTo(join(t.work, 'one', '新.md'))
   assert.ok(await save(t))
-  assert.deepEqual(list(t, 'one/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
-  assert.match(disk(t, 'one/新.md'), /!\[猫\]\((?:\.\/)?image_md\/新篇-1-猫\.svg\)!\[image\]\((?:\.\/)?image_md\/新篇-2\.png\)/)
+  assert.deepEqual(list(t, 'one/asset/新/image'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.match(disk(t, 'one/新.md'), /!\[猫\]\(asset\/新\/image\/新篇-1-猫\.svg\)!\[image\]\(asset\/新\/image\/新篇-2\.png\)/)
   assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
   await t.saveTo(join(t.work, 'two', '副本.md'))
   await t.page.evaluate(() => window.__app.save({ as: true }))
-  assert.deepEqual(list(t, 'two/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
-  assert.deepEqual(list(t, 'one/image_md'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.deepEqual(list(t, 'two/asset/副本/image'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
+  assert.deepEqual(list(t, 'one/asset/新/image'), ['新篇-1-猫.svg', '新篇-2.png'].sort())
   assert.deepEqual(await widths(t), [11, 33])
   assert.deepEqual(t.errors, [])
   console.log('  ok    images › first save and save as bring the images')
@@ -221,7 +221,7 @@ await suite('images-clean', {
     const clean = () => t.page.evaluate(() => window.__app.images.clean())
     await clean()
     let r = await seen()
-    assert.deepEqual(r.asked[0].split('\n').slice(3), ['多余1.svg', '多余2.png'])
+    assert.deepEqual(r.asked[0].split('\n').slice(3), ['image_md/多余1.svg', 'image_md/多余2.png'])
     assert.deepEqual(r.binned, [])
     await t.app.evaluate(() => { globalThis.__answer = 0 })
     await clean()
