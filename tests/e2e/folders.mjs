@@ -182,6 +182,24 @@ const steps = [
     await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
     assert.deepEqual([read('丙.md'), tree('asset/丙'), existsSync(at('画/五.svg')), existsSync(at('画')), await widths()], ['![](asset/丙/image/五.svg)\n', ['image/五.svg'], false, true, [35]])
   }),
+  () => step('what is only linked to stays where it is', {
+    files: {
+      '甲.md': '# 甲\n\n![](image/一.svg)，[看大图](image/一.svg)，[另一张](image/二.svg)\n\n[下一篇](乙.md)、[第二节](乙.md#第二节)、[旧的](归档/丙.md)、[脚本](画图.py)、[幻灯](讲解.pptx)、[附件](image_md/表.pdf)\n\n![](乙.md)\n\n[r][r]\n\n[r]: 乙.md\n',
+      '乙.md': '# 乙\n\n## 第二节\n', '归档/丙.md': '# 丙\n', '画图.py': 'print(1)\n', '讲解.pptx': 'x', 'image_md/表.pdf': 'x', 'image/一.svg': svg(41), 'image/二.svg': svg(42)
+    }, open: '甲.md'
+  }, async () => {
+    const [text, files] = [read('甲.md'), tree()]
+    const said = await t.asks(0, () => t.cmd('imagesGather'))
+    assert.equal(said.message, '把 1 个图片和波形文件移到 asset/甲？')
+    await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
+    assert.equal(read('甲.md'), text.replaceAll('image/一.svg', 'asset/甲/image/一.svg'))
+    assert.deepEqual(tree().sort(), files.map((x) => (x === 'image/一.svg' ? 'asset/甲/image/一.svg' : x)).sort())
+    // A document that shows nothing has nothing to bring along, whatever it leads to.
+    writeFileSync(at('首页.md'), '# 首页\n\n[甲](甲.md)、[乙](乙.md)、[脚本](画图.py)\n')
+    await show('首页.md'); await t.cmd('imagesGather')
+    await until(() => /都已经在自己的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    assert.deepEqual([read('首页.md'), existsSync(at('asset/首页'))], ['# 首页\n\n[甲](甲.md)、[乙](乙.md)、[脚本](画图.py)\n', false])
+  }),
   () => step('earlier versions show the images where they are today', {
     files: { '甲.md': '# 甲\n\n![](image_md/甲-1.svg)\n', 'image_md/甲-1.svg': svg(21) }, open: '甲.md'
   }, async () => {

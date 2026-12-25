@@ -553,7 +553,7 @@ export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge
   const far = new Map<string, string>()
   for (const { src, fixed } of items) {
     const path = localPath(src, docPath)
-    if (!path || !reachable(path) || found.has(path.toLowerCase()) || goals.some((d) => inside(path, d)) || !existsSync(path)) continue
+    if (!path || !belongs(path) || !reachable(path) || found.has(path.toLowerCase()) || goals.some((d) => inside(path, d)) || !existsSync(path)) continue
     if (!sources.some((d) => same(d, dirname(path)))) far.set(path.toLowerCase(), dirname(path))
     const into = isWave(path) ? folderBeside(folder) : folder
     const at = (i: number) => join(into, stemOf(path) + (i ? `-${i}` : '') + extname(path))
