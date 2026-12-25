@@ -115,7 +115,10 @@ export function docFrom(path: string, buf: Buffer, mtime: number, encoding?: str
 
 export async function writeDoc(path: string, doc: { content: string; encoding: string; bom: boolean; lineEnding: LineEnding }): Promise<DocFile> {
   const text = doc.content.replace(/\r\n?/g, '\n').replace(/\n/g, doc.lineEnding === 'crlf' ? '\r\n' : '\n')
-  let { encoding, bom } = doc
+  return { path, content: doc.content, lineEnding: doc.lineEnding, ...await writeText(path, text, doc.encoding, doc.bom) }
+}
+/** Writes a text as it is, with whatever ends its lines. */
+export async function writeText(path: string, text: string, encoding: string, bom: boolean): Promise<{ encoding: string; bom: boolean; mtime: number }> {
   let buf = encoding === 'utf-8' && !text.isWellFormed() ? bytesOf(text, bom) : iconv.encode(text, encoding, { addBOM: bom })
   if (!encoding.startsWith('utf') && iconv.decode(buf, encoding) !== text) {
     // The old encoding cannot represent what was typed (emoji in a GBK file, say).
@@ -130,7 +133,7 @@ export async function writeDoc(path: string, doc: { content: string; encoding: s
     const f = await open(path, 'r+')
     try { await f.truncate(0); await f.write(buf, 0, buf.length, 0); await f.sync() } finally { await f.close() }
   })
-  return { path, content: doc.content, encoding, bom, lineEnding: doc.lineEnding, mtime: (await stat(path)).mtimeMs }
+  return { encoding, bom, mtime: (await stat(path)).mtimeMs }
 }
 
 const visible = (e: Dirent) => !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)

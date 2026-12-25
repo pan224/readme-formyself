@@ -2,6 +2,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mapAddresses, type Around } from '../shared/addresses'
 import { outlineOf, outsideFences, words } from '../shared/outline'
 import type { DocOutline, SearchHit } from '../shared/types'
 import { decode, isMarkdown, walk } from './files'
@@ -50,7 +51,15 @@ export function linksIn(text: string, dir: string): Link[] {
 }
 const basenameOf = (path: string) => path.replace(/^.*[\\/]/, '')
 
-interface Known { mtime: number; size: number; links: Link[]; outline: DocOutline }
+export interface Address { address: string; around: Around }
+interface Known { mtime: number; size: number; links: Link[]; outline: DocOutline; addresses: Address[] }
+/** All addresses in a text, each once. */
+export function addressesIn(text: string): Address[] {
+  if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=/i.test(text)) return []
+  const out = new Map<string, Address>()
+  mapAddresses(text, (address, around) => { out.set(`${around} ${address}`, { address, around }); return null })
+  return [...out.values()]
+}
 /** What each document says, as of when it was read. */
 const read = new Map<string, Known>()
 
@@ -62,7 +71,7 @@ async function look(path: string): Promise<Known | null> {
   const buf = await readFile(path).catch(() => null)
   if (!buf) return null
   const { content } = decode(buf)
-  const now = { mtime: info.mtimeMs, size: info.size, links: linksIn(content, dirname(path)), outline: { path, ...outlineOf(content) } }
+  const now = { mtime: info.mtimeMs, size: info.size, links: linksIn(content, dirname(path)), outline: { path, ...outlineOf(content) }, addresses: addressesIn(content) }
   if (read.size > 50_000) read.clear()
   read.set(path, now)
   return now
@@ -89,6 +98,13 @@ export async function linksTo(path: string, root: string, stop: AbortSignal): Pr
     return hits.length <= 500
   })
   return stop.aborted ? [] : hits
+}
+
+/** The addresses in all documents below `root` that have any. */
+export async function addressesBelow(root: string): Promise<{ path: string; addresses: Address[] }[]> {
+  const out: { path: string; addresses: Address[] }[] = []
+  await through(root, new AbortController().signal, (path, { addresses }) => { if (addresses.length) out.push({ path, addresses }) })
+  return out
 }
 
 /** Titles and headings of all documents below `root`. */

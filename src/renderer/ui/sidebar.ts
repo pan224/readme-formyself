@@ -23,6 +23,8 @@ export interface SidebarHost {
   /** Shows the earlier versions of a file. */
   history(path: string): void
   /** The user has deleted this file or folder. */
+  /** Links that lead to what has moved can follow it. */
+  follow(from: string, to: string): void
   trashed(path: string): void
   focusEditor(): void
 }
@@ -392,6 +394,7 @@ export class Sidebar {
     })
     if (!r.ok && r.message) toast(r.message)
     if (r.ok && op === 'trash') this.host.trashed(path)
+    if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.follow(path, r.path)
     await this.refresh()
     return r.ok ? r.path ?? path : null
   }

@@ -7,6 +7,7 @@ export const defaultSettings: Settings = {
   updateSource: 'auto',
   autoSave: false,
   keepHistory: true,
+  linksOnMove: 'ask',
   colorMode: 'system',
   theme: 'sujian',
   darkTheme: 'night',
@@ -66,7 +67,7 @@ export const defaultSettings: Settings = {
 /** Limits of the numbers, and the values of settings that are a choice. */
 const RANGES: Partial<Record<keyof Settings, [number, number]>> = { zoom: [0.5, 3], fontSize: [10, 32], textWidth: [0, 100], indentSize: [1, 8], imageExportWidth: [400, 2000], pdfMargin: [0, 50] }
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
-  colorMode: ['light', 'dark', 'system'], imageNaming: ['chapter', 'number', 'original'], windowStyle: ['unified', 'classic'], updateSource: ['auto', 'official', 'mirror'], language: ['auto', 'zh', 'en'],
+  colorMode: ['light', 'dark', 'system'], imageNaming: ['chapter', 'number', 'original'], windowStyle: ['unified', 'classic'], linksOnMove: ['ask', 'always', 'never'], updateSource: ['auto', 'official', 'mirror'], language: ['auto', 'zh', 'en'],
   imageInsertAction: ['none', 'copyToFolder', 'copyToAssets', 'copyToNamedAssets', 'upload']
 }
 

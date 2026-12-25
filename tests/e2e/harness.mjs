@@ -80,6 +80,20 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     shot: (name) => page.screenshot({ path: join(output, name + '.png') }),
     /** Answers the next native message boxes with these button indexes. */
     answer: (...responses) => app.evaluate(({ dialog }, r) => { dialog.showMessageBox = async () => ({ response: r.length > 1 ? r.shift() : r[0], checkboxChecked: false }) }, responses),
+    /** Answers the message box that `work` brings up, and gives back what it said. */
+    asks: async (response, work) => {
+      await app.evaluate(({ dialog }, r) => {
+        globalThis.asked = null
+        dialog.showMessageBox = async (...args) => { const { message, detail } = args.at(-1); globalThis.asked = { message, detail }; return { response: r, checkboxChecked: false } }
+      }, response)
+      await work()
+      for (let i = 0; i < 60; i++) {
+        const asked = await app.evaluate(() => globalThis.asked)
+        if (asked) return asked
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      throw new Error('nothing was asked')
+    },
     saveTo: (path) => app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }) }, path),
     /** With `keep`, profile and files stay for a later start with `reuse`. */
     close: async ({ keep = false } = {}) => {

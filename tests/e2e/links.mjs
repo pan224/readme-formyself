@@ -1,5 +1,5 @@
 /** Links between documents: written with `[[`, followed, and listed below the outline of the document they lead to. */
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
@@ -150,5 +150,87 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await follow(0)
     await until(t, () => { const s = window.__app.editor.source; return s && s.state.doc.lineAt(s.state.selection.main.head).text === '## 1. 第二节：方法' })
     await t.press('Control+/')
+  },
+  'links follow a document that gets another name': async (t) => {
+    const put = (name, text) => { mkdirSync(join(at(t, name), '..'), { recursive: true }); writeFileSync(at(t, name), text) }
+    const on = (name) => readFileSync(at(t, name), 'utf8')
+    const said = () => until(t, () => document.querySelector('.md-toast')?.textContent.startsWith('已更新'))
+    await t.cmd('fileTree')
+    put('改/目标.md', '# 目标\n\n[自己](目标.md#目标) ![图](图/x.png)\n')
+    put('改/图/x.png', '')
+    // Closed, with line ends that differ; open and saved; open and out of view, unsaved; in view, unsaved.
+    put('改/关着.md', '看[目标](目标.md)。\r\n二\n三 `[目标](目标.md)`\r\n')
+    put('改/开着.md', '开着[目标](./目标.md#目标)\n')
+    put('改/后台.md', '后台[目标](目标.md)\n\n*  原样\n\n尾\n')
+    put('改/前台.md', '前台[目标](目标)\n\n末尾\n')
+    await t.page.evaluate((p) => window.__app.sidebar.setFolder(p), at(t, '改'))
+    await openFile(t, '改/开着.md')
+    await openFile(t, '改/后台.md')
+    await t.caret('尾', 1)
+    await t.type('加')
+    await openFile(t, '改/前台.md')
+    await t.caret('末尾', 2)
+    await t.type('加')
+    const asked = await t.asks(0, async () => {
+      await t.page.evaluate((p) => window.__app.sidebar.op('rename', p, '新的 名字.md'), at(t, '改/目标.md'))
+      await said()
+    })
+    assert.equal(asked.message, '有 4 篇文档链接到“目标.md”，要一起改成“新的 名字.md”吗？')
+    assert.match(asked.detail, /关着\.md/)
+    assert.equal(on('改/新的 名字.md'), '# 目标\n\n[自己](新的%20名字.md#目标) ![图](图/x.png)\n')
+    assert.equal(on('改/关着.md'), '看[目标](新的%20名字.md)。\r\n二\n三 `[目标](目标.md)`\r\n')
+    // What was not saved is not in the file now either.
+    assert.equal(on('改/前台.md'), '前台[目标](目标)\n\n末尾\n')
+    await until(t, () => window.__app.editor.getText() === '前台[目标](新的%20名字)\n\n末尾加\n')
+    assert.equal(await t.page.evaluate(() => window.__app.dirty), true)
+    assert.equal(on('改/后台.md'), '后台[目标](目标.md)\n\n*  原样\n\n尾\n')
+    await openFile(t, '改/后台.md')
+    await until(t, () => window.__app.editor.getText() === '后台[目标](新的%20名字.md)\n\n*  原样\n\n尾加\n')
+    await openFile(t, '改/开着.md')
+    await until(t, () => window.__app.editor.getText() === '开着[目标](./新的%20名字.md#目标)\n')
+    assert.equal(await t.page.evaluate(() => window.__app.dirty), false)
+    assert.equal(on('改/开着.md'), '开着[目标](./新的%20名字.md#目标)\n')
+    // It can be saved without a question, and the old text is among the versions.
+    await t.press('Control+End')
+    await t.type('。')
+    await t.press('Control+s')
+    await until(t, () => !window.__app.dirty)
+    const { versions } = await t.page.evaluate((p) => window.cinnabar.versions(p), at(t, '改/关着.md'))
+    assert.equal(await t.page.evaluate(([p, id]) => window.cinnabar.versionText(p, id), [at(t, '改/关着.md'), versions[0].id]), '看[目标](目标.md)。\n二\n三 `[目标](目标.md)`\n')
+    for (const name of ['后台', '前台']) { await openFile(t, `改/${name}.md`); await t.press('Control+s'); await until(t, () => !window.__app.dirty) }
+  },
+  'links go on leading elsewhere from a document that is moved, and may be left alone': async (t) => {
+    const on = (name) => readFileSync(at(t, name), 'utf8')
+    const op = (...args) => t.page.evaluate((x) => window.__app.sidebar.op(...x), args)
+    mkdirSync(at(t, '改/深'))
+    await openFile(t, '改/前台.md')
+    // In source mode, where the caret stays.
+    await t.press('Control+/')
+    await t.press('Control+End')
+    const { message } = await t.asks(0, async () => {
+      await op('move', at(t, '改/前台.md'), at(t, '改/深'))
+      await until(t, () => window.__app.editor.getText().startsWith('前台[目标](../新的%20名字)'))
+    })
+    assert.equal(message, '“前台.md”里有链接或图片指向原来的位置，要一起更新吗？')
+    assert.equal(await t.page.evaluate(() => { const { state } = window.__app.editor.source; return state.doc.length - state.selection.main.head }), 0)
+    assert.equal(on('改/深/前台.md'), '前台[目标](../新的%20名字)\n\n末尾加\n')
+    await t.press('Control+/')
+    // A folder, and nobody asks.
+    await t.page.evaluate(() => window.cinnabar.setSettings({ linksOnMove: 'always' }))
+    writeFileSync(at(t, '改/关着.md'), '[一](深/前台.md)\n')
+    await op('rename', at(t, '改/深'), '更深')
+    for (let i = 0; i < 40 && !on('改/关着.md').includes('更深'); i++) await t.page.waitForTimeout(50)
+    assert.equal(on('改/关着.md'), '[一](更深/前台.md)\n')
+    // Left alone.
+    await t.page.evaluate(() => window.cinnabar.setSettings({ linksOnMove: 'never' }))
+    await op('rename', at(t, '改/更深'), '深')
+    await t.page.waitForTimeout(300)
+    assert.equal(on('改/关着.md'), '[一](更深/前台.md)\n')
+    await t.page.evaluate(() => window.cinnabar.setSettings({ linksOnMove: 'ask' }))
+    // Another No.
+    writeFileSync(at(t, '改/关着.md'), '[一](深/前台.md)\n')
+    await t.asks(1, async () => { await op('rename', at(t, '改/深/前台.md'), '后来.md') })
+    await t.page.waitForTimeout(200)
+    assert.equal(on('改/关着.md'), '[一](深/前台.md)\n')
   }
 })

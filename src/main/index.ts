@@ -3,14 +3,16 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo, outlines } from './links'
+import { movedLinks } from './moved'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -243,6 +245,24 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
   } finally { doc.writing = false }
 }
 
+/** Changes addresses in a document, after what they lead to was moved. */
+async function mendLinks({ path, addresses }: MovedLinks): Promise<void> {
+  const open = whereOpen(path)
+  // What is not in the file yet, only the page can change.
+  if (open && (open.doc.dirty || open.doc.writing)) { tell(open.w, 'cmd', 'mendLinks', { id: open.doc.id, addresses }); return }
+  const file = await readDoc(path, open?.doc.encoding ?? undefined)
+  const content = mapAddresses(file.content, (address, around) => addresses[addressKey(address, around)])
+  if (content === file.content) return
+  if (settings.keepHistory) await history.keep(path, file.content, file.mtime)
+  if (open) open.doc.writing = true
+  try {
+    const now = { ...file, content, ...await writeText(path, content, file.encoding, file.bom) }
+    if (!open) return
+    open.doc.mtime = now.mtime
+    tell(open.w, 'file-changed', open.doc.id, now)
+  } finally { if (open) open.doc.writing = false }
+}
+
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
   return new Promise((done) => {
     const convert = (list: PopupItem[]): MenuItemConstructorOptions[] => list.map((i) => i.separator ? { type: 'separator' } : {
@@ -378,6 +398,12 @@ function registerIpc(): void {
       else tell(x, 'cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
     }
     return r
+  })
+  handle('moved-links', (_w, from: string, to: string, folder: string) => movedLinks({ from, to }, folder))
+  handle('mend-links', async (_w, list: MovedLinks[]) => {
+    const failed: { path: string; message: string }[] = []
+    for (const x of list) await mendLinks(x).catch((e) => failed.push({ path: x.path, message: reason(e) }))
+    return failed
   })
   on('reveal', (_w, path: string) => shell.showItemInFolder(path))
   handle('open-external', openExternal)

@@ -47,6 +47,8 @@ const bridge: Bridge = {
   historySize: call('history-size'),
   clearHistory: call('clear-history'),
   fileOp: call('file-op'),
+  movedLinks: call('moved-links'),
+  mendLinks: call('mend-links'),
   reveal: send('reveal'),
   openExternal: call('open-external'),
   recent: call('recent'),

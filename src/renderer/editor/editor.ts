@@ -599,7 +599,12 @@ export class Editor implements LiveContext {
   /** Applies new text as one undoable edit, touching only the blocks that differ. With `stay` the reader stays where they are, although all between the first and the last change is new on the page. */
   replaceText(text: string, stay = false): void {
     if (this.source) {
-      this.source.dispatch({ changes: { from: 0, to: this.source.state.doc.length, insert: text } })
+      const old = this.source.state.doc.toString()
+      let a = 0
+      while (a < old.length && old[a] === text[a]) a++
+      let b = 0
+      while (b < Math.min(old.length, text.length) - a && old.at(-1 - b) === text.at(-1 - b)) b++
+      this.source.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) } })
       return
     }
     const { doc, origin } = parseMarkdown(text)

@@ -12,6 +12,8 @@ export interface Settings {
   autoSave: boolean
   /** Keeps earlier versions of documents. */
   keepHistory: boolean
+  /** What happens to links when the document they lead to is renamed or moved. */
+  linksOnMove: 'ask' | 'always' | 'never'
   // Appearance
   colorMode: 'light' | 'dark' | 'system'
   /** Theme by day. */
@@ -170,6 +172,15 @@ export interface DocVersion {
 }
 
 /** A document for a window to show. */
+/** A document with addresses that no longer lead where they did, because something was moved. */
+export interface MovedLinks {
+  path: string
+  /** It was moved itself. */
+  own: boolean
+  /** The new ones, by `addressKey` of the old. */
+  addresses: Record<string, string>
+}
+
 /** What one looks for in a document from outside. */
 export interface DocOutline {
   path: string
@@ -333,6 +344,10 @@ export interface Bridge {
   historySize(): Promise<number>
   /** Asks first. Returns what is left. */
   clearHistory(): Promise<number>
+  /** Documents in `folder` whose links or pictures have to follow a file or folder that was moved. */
+  movedLinks(from: string, to: string, folder: string): Promise<MovedLinks[]>
+  /** Changes these addresses, in the files or in what is open and unsaved. Resolves to what could not be done. */
+  mendLinks(list: MovedLinks[]): Promise<{ path: string; message: string }[]>
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
   reveal(path: string): void
   openExternal(url: string, base: string | null): Promise<void>

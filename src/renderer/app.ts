@@ -5,6 +5,7 @@ import { TextSelection, type Command } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { DocFile, DocVersion, Draft, ExportFormat, InitialState, LineEnding, OpenDoc, PopupItem, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
+import { addressKey, mapAddresses } from '../shared/addresses'
 import { countChars } from '../shared/count'
 import { tr } from '../shared/i18n'
 import * as cmd from './editor/commands'
@@ -66,6 +67,8 @@ interface Tab {
   left: { sheet: Sheet; pictures: Pictures } | null
   /** What happened to its file while it was out of view; null if that is gone. */
   news?: DocFile | null
+  /** Addresses in its unsaved text that have to be changed, because something was moved while it was out of view. */
+  addresses?: Record<string, string>
   /** The folder in the side bar when it was left. */
   folder: string | null
   /** Where its file was before it was moved, also while it was out of view. */
@@ -176,6 +179,7 @@ export class App {
           if (path && (samePath(path, from) || isInside(path, from))) this.setPath(tab, to + path.slice(from.length))
         }
       },
+      follow: (from, to) => void this.follow(from, to).catch((e: Error) => { console.error(e); toast(e.message) }),
       trashed: (path) => void this.inTurn(async () => {
         for (const tab of this.tabs.filter((t) => t.file.path && (samePath(t.file.path, path) || isInside(t.file.path, path)))) {
           // Unsaved text is nowhere else.
@@ -587,6 +591,7 @@ export class App {
     if (!$('history').contains(document.activeElement)) this.editor.focus()
     if (this.historyOpen) void this.listVersions()
     if (news !== undefined) await this.externalChange(news)
+    if (tab.addresses) { await this.mendLinks(tab.addresses); tab.addresses = undefined }
   }
 
   private async showNow(tab: Tab): Promise<void> {
@@ -956,6 +961,51 @@ export class App {
     void window.cinnabar.openExternal(href, this.file.path)
   }
 
+  /** Something in the folder has another name or place: links that lead there follow, and those that lead elsewhere from there as well. */
+  private async follow(from: string, to: string): Promise<void> {
+    const { settings: { linksOnMove, keepHistory }, sidebar: { folder } } = this
+    if (linksOnMove === 'never' || !folder) return
+    const list = await window.cinnabar.movedLinks(from, to, folder)
+    if (!list.length) return
+    if (linksOnMove === 'ask') {
+      const [a, b] = [from, to].map(basename)
+      const others = list.filter((x) => !x.own)
+      const [n, own] = [others.length, list.length - others.length]
+      const isDoc = MARKDOWN_FILE.test(to)
+      const what = !n ? isDoc ? tr(`“${b}”里有链接或图片指向原来的位置，要一起更新吗？`, `"${b}" has links or pictures that lead to where they were before. Update them?`)
+          : tr(`“${b}”里有 ${own} 篇文档的链接或图片指向原来的位置，要一起更新吗？`, `${own} documents in "${b}" have links or pictures that lead to where they were before. Update them?`)
+        : a === b ? tr(`有 ${n} 篇文档链接到“${a}”${isDoc ? '' : '里的文件'}，要一起更新到新的位置吗？`, `${n} document${n > 1 ? 's link' : ' links'} to ${isDoc ? '' : 'files in '}"${a}". Update to the new place?`)
+          : tr(`有 ${n} 篇文档链接到“${a}”${isDoc ? '' : '里的文件'}，要一起改成“${b}”吗？`, `${n} document${n > 1 ? 's link' : ' links'} to ${isDoc ? '' : 'files in '}"${a}". Change to "${b}"?`)
+      const names = others.slice(0, 5).map((x) => basename(x.path)).join(tr('、', ', '))
+      const detail = [
+        n > 5 ? tr(`${names} 等`, `${names} and others`) : names,
+        n && own ? tr(`“${b}”自己的链接和图片也会一起改好。`, `Links and pictures in "${b}" itself are put right as well.`) : '',
+        keepHistory ? tr('改动前的文字会留在历史版本里。', 'The text from before stays in the version history.') : ''
+      ].filter(Boolean).join('\n')
+      if (await window.cinnabar.confirm(what, detail, [tr('更新', 'Update'), tr('不更新', 'Don’t Update')]) !== 0) return
+    }
+    // The main process has to know which documents are unsaved, also since the last key.
+    this.tellState()
+    const failed = await window.cinnabar.mendLinks(list)
+    const done = list.length - failed.length
+    toast([
+      done ? tr(`已更新 ${done} 篇文档里的链接`, `Links updated in ${done} document${done > 1 ? 's' : ''}`) : '',
+      failed.length ? tr(`${failed.length} 篇没能更新：${basename(failed[0].path)}，${failed[0].message}`, `${failed.length} could not be updated: ${basename(failed[0].path)}, ${failed[0].message}`) : ''
+    ].filter(Boolean).join(tr('；', '; ')))
+  }
+  /** The same in text that is not in its file yet. */
+  private async mendLinks(addresses: Record<string, string>): Promise<void> {
+    await this.finish()
+    const clean = !this.dirty
+    const text = this.editor.getText()
+    const next = mapAddresses(text, (address, around) => addresses[addressKey(address, around)])
+    if (next === text) return
+    this.editor.replaceText(next, true)
+    this.images.adopt(false)
+    this.onChange(true)
+    if (clean) await this.save({ quiet: true })
+  }
+
   private dropFiles(files: File[], pos: number): boolean {
     const paths = files.map((f) => window.cinnabar.pathForFile(f)).filter(Boolean)
     const images = paths.filter((p) => IMAGE_FILE.test(p))
@@ -1058,6 +1108,10 @@ export class App {
     nextTab: () => this.stepTab(1),
     prevTab: () => this.stepTab(-1),
     showDoc: (x) => { const { id, heading } = x as { id: string; heading?: string }; void this.withTab(id, async (tab) => { await this.showNow(tab); this.jump({ heading }) }) },
+    mendLinks: (x) => {
+      const { id, addresses } = x as { id: string; addresses: Record<string, string> }
+      void this.withTab(id, async (tab) => { if (tab === this.tab && !tab.left) await this.mendLinks(addresses); else tab.addresses = { ...tab.addresses, ...addresses } })
+    },
     saveTabs: () => void this.inTurn(async () => {
       const { tab } = this
       for (const t of this.tabs.filter((x) => this.isUnsaved(x))) { await this.showNow(t); await this.save() }
@@ -1454,7 +1508,7 @@ const ROOM_WITH_STRIP = 340
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
   'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
-const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
+const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
   'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'toggleToolStrip',
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
