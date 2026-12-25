@@ -166,6 +166,21 @@ await suite('margin', { open: 'a.md', files: { 'a.md': MD } }, {
     const html = readFileSync(join(t.work, 'a.html'), 'utf8')
     assert.ok(!/改成 2 kHz|评审时|量程|md-remark"/.test(html.split('</style>').at(-1)))
   },
+  'a reference is text again as soon as its note is gone': async (t) => {
+    await t.load('甲[^a]\n\n乙\n')
+    const shown = () => t.page.evaluate(() => document.querySelectorAll('#write .md-footnote').length)
+    await t.caret('乙', 1)
+    await t.press('Enter')
+    await t.type('[^a]: 注')
+    await t.press('Enter')
+    // Until the note stands in the margin.
+    await count(t, 1)
+    assert.equal(await shown(), 1)
+    await t.press('Control+z')
+    assert.equal(await shown(), 0)
+    await count(t, 0)
+    await t.load(MD)
+  },
   'stay in place while an earlier version is in view': async (t) => {
     await t.caret('完。', 2)
     await t.type('又写')

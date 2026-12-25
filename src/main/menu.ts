@@ -33,7 +33,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
   ]
   const imageAction = (v: Settings['imageInsertAction'], label: string) => radio('imageInsertAction', label, settings.imageInsertAction === v, v)
   const themes = await listThemes()
-  const themeList = (dark: boolean) => themes.filter((t) => t.dark === dark).map((t) => radio('theme', t.label, t.id === (dark ? settings.darkTheme : settings.theme), t.id))
+  const themeList = (dark: boolean) => themes.filter((t) => t.dark === dark).flatMap((t, i, all) => [...(i && all[i - 1].group !== t.group ? [sep] : []), radio('theme', t.label, t.id === (dark ? settings.darkTheme : settings.theme), t.id)])
   const mode = (v: Settings['colorMode'], label: string) => radio('colorMode', label, settings.colorMode === v, v)
   const width = (v: number, label: string) => radio('textWidth', label, settings.textWidth === v, v)
 

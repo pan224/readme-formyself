@@ -1,11 +1,13 @@
 /* @theme 碑拓 | Stone Rubbing
+   @group 夜里 | After Dark
+   @about 黑底白字的拓片，标题用隶书 | White strokes on black stone, titles in clerical script
    Ink rubbed over a carved stone: white strokes on black, clerical-script titles, and the grain of the rock. */
 :root {
   color-scheme: dark;
   --bg-color: #211f1e; --text-color: #d4d0c8; --side-bar-bg-color: #191817; --control-text-color: #a09b92; --control-text-hover-color: #f6f3ec;
   --active-file-bg-color: #3a3734; --active-file-text-color: #f6f3ec; --active-file-border-color: #d4d0c8; --item-hover-bg-color: rgba(255, 255, 255, .06); --window-border: 1px solid #141312;
   --primary-color: #e4dfd4; --on-primary-color: #211f1e; --select-text-bg-color: #57524c; --md-char-color: #858078; --meta-content-color: #a8a39a;
-  --code-bg-color: #191817; --code-border-color: #393633; --table-border-color: #4a4642; --table-head-bg-color: #2c2a28; --mark-bg-color: #5e5847;
+  --code-bg-color: #191817; --code-border-color: #393633; --table-border-color: #4a4642; --table-head-bg-color: transparent; --table-edges: 0 0 1px; --table-head-rule: 2px solid #858078; --mark-bg-color: #5e5847;
   --syn-keyword: #e6e1d6; --syn-atom: #c9b48c; --syn-def: #b9c4cc; --syn-builtin: #a9bcc0; --syn-type: #d1c29b; --syn-property: #b3c0ae;
   --syn-string: #a8b894; --syn-link: #cda58a; --syn-comment: #858078; --syn-meta: #a8a39a; --syn-tag: #cf9a90; --syn-header: #f6f3ec;
   --heading-font: Constantia, LiSu, STLiti, var(--kai);
@@ -21,7 +23,6 @@ body.typora-export { background-color: var(--bg-color); }
 #write em { font-synthesis-style: none; font-family: Constantia, var(--kai); }
 #write strong { color: #f6f3ec; }
 #write a { text-decoration: underline; text-underline-offset: .25em; }
-#write blockquote { border-left: 1px solid #858078; color: #b8b3a9; }
-#write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
+#write blockquote:not(.md-alert) { border-left: 1px solid #858078; color: #b8b3a9; }
 /* The browser gives the numbers of lists figures of their own. */
 #write li::marker { font-variant-numeric: lining-nums tabular-nums; }

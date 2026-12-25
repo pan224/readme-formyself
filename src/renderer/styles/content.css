@@ -20,6 +20,8 @@
   --table-border-color: #dfe2e5;
   --table-head-bg-color: #f7f8f9;
   --mark-bg-color: #fff2a8;
+  /* The borders of a cell, and the line below the head of a table. */
+  --table-edges: 1px; --table-head-rule: 1px solid var(--table-border-color);
   --on-primary-color: #fff;
   --heading-font: inherit;
   --monospace: "Cascadia Code", Consolas, "Liberation Mono", Menlo, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
@@ -83,7 +85,7 @@
 :where(#write) code { font-size: .9em; padding: 2px 4px; border-radius: 3px; background: var(--code-bg-color); border: 1px solid var(--code-border-color); }
 :where(#write) pre code { padding: 0; border: 0; background: none; font-size: inherit; }
 :where(#write) .md-fences {
-  position: relative; margin: 15px 0; padding: 10px 14px; border: 1px solid var(--code-border-color); border-radius: 4px;
+  position: relative; margin: 1.33em 0; padding: 10px 14px; border: 1px solid var(--code-border-color); border-radius: 4px;
   background: var(--code-bg-color); font-size: .9em; line-height: 1.55; white-space: pre-wrap; tab-size: 4;
 }
 :where(#write) [align] :is(.md-fences, .md-meta-block) { text-align: start; }
@@ -112,14 +114,14 @@ svg[data-paper] {
 }
 :where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; container-type: inline-size; }
 :where(#write) table { width: 100%; border-collapse: collapse; border-spacing: 0; word-break: initial; text-align: left; }
-:where(#write) table th, :where(#write) table td { padding: 6px 13px; border: 1px solid var(--table-border-color); }
+:where(#write) table th, :where(#write) table td { padding: 6px 13px; border: solid var(--table-border-color); border-width: var(--table-edges); }
 /* See editor/columns.ts. A table with very many columns scrolls rather than breaking words into single characters; paper and pictures cannot scroll (export.css). */
 :where(#write) .md-table-fig :is(th, td) { box-sizing: content-box; min-width: min(var(--w, 1em), max(var(--column-floor, 4em), min(var(--word, 4em), var(--words, 4em)), var(--fill, 0px))); }
 /* Numbers meet at the decimal point: behind each stand the places it lacks, unseen. */
 #write [data-tail] { font-variant-numeric: tabular-nums lining-nums; }
 #write [data-tail]::after { content: attr(data-tail); visibility: hidden; }
-:where(#write) table tr:first-child th { background: var(--table-head-bg-color); font-weight: 600; }
-:where(#write) hr { height: 2px; padding: 0; margin: 16px 0; border: 0; background: var(--table-border-color); }
+:where(#write) table tr:first-child th { background: var(--table-head-bg-color); font-weight: 600; border-bottom: var(--table-head-rule); }
+:where(#write) hr { height: 1px; padding: 0; margin: 1.8em 0; border: 0; background: var(--table-border-color); }
 :where(#write) ul, :where(#write) ol { padding-left: 30px; }
 :where(#write) .task-list-item { position: relative; list-style: none; }
 :where(#write) :is(.task-list-item, .task-list-item > p) > input {
@@ -141,7 +143,7 @@ svg[data-paper] {
 :where(#write) .reversefootnote { text-decoration: none; }
 
 /* GitHub-style alerts */
-:where(#write) .md-alert { --alert-color: var(--alert-note); border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }
+:where(#write) .md-alert { --alert-color: var(--alert-note); margin: 1.2em 0; border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }
 :where(#write) .md-alert-tip { --alert-color: var(--alert-tip); }
 :where(#write) .md-alert-important { --alert-color: var(--alert-important); }
 :where(#write) .md-alert-warning { --alert-color: var(--alert-warning); }

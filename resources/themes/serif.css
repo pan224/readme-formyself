@@ -1,12 +1,14 @@
 /* @theme 书页 | Book Page
+   @group 书卷 | Bookish
+   @about 宋体正文，三线表，适合长文章 | Serif text and ruled tables, for long pieces
    Long-form serif text at a comfortable measure, with sans-serif headings. */
-:root { --text-color: #2c2c2c; --bg-color: #fff; --side-bar-bg-color: #f6f6f6; --control-text-color: #6d6d6d; --active-file-border-color: #2c2c2c; --active-file-bg-color: #e7e7e7; --primary-color: #1f62b8; --meta-content-color: #666; }
+:root { --text-color: #2c2c2c; --bg-color: #fff; --side-bar-bg-color: #f6f6f6; --control-text-color: #6d6d6d; --active-file-border-color: #2c2c2c; --active-file-bg-color: #e7e7e7; --primary-color: #1f62b8; --meta-content-color: #666; --table-head-bg-color: transparent; --table-edges: 0 0 1px; --table-head-rule: 1px solid #2c2c2c; }
 #write { max-width: 740px; padding-top: 48px; font-family: Cambria, "Iowan Old Style", Georgia, var(--song); font-size: 1.12em; line-height: 1.95; }
-#write p { margin: 0 0 1.15em; }
+#write p { margin: 0 0 1.15em; } #write blockquote > p:last-child { margin-bottom: 0; }
 #write :is(h1, h2, h3, h4, h5, h6) { font-family: "Segoe UI Semibold", "Helvetica Neue", Arial, var(--cjk-font); font-weight: 700; color: #111; margin-top: 1.7em; }
 #write > :first-child { margin-top: .4em; }
 #write h1 { font-size: 2.2em; } #write h2 { font-size: 1.5em; } #write h3 { font-size: 1.2em; }
 #write em { font-synthesis-style: none; font-family: Cambria, Georgia, var(--kai); }
-#write blockquote { border-left-color: #2c2c2c; font-family: Cambria, Georgia, var(--kai); color: #4d4d4d; }
-#write blockquote.md-alert { font-family: inherit; color: inherit; border-left: 4px solid var(--alert-color); }
-#write table { font-size: .9em; }
+#write blockquote:not(.md-alert) { border-left-color: #2c2c2c; font-family: Cambria, Georgia, var(--kai); color: #4d4d4d; }
+/* As in printed books: a strong line above and below, a thin one under the head. */
+#write table { font-size: .9em; border: solid #2c2c2c; border-width: 2px 0; }

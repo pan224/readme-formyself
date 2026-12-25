@@ -151,6 +151,9 @@ export interface ThemeInfo {
   vars: Record<string, string>
   /** Colour of its main heading, when the theme sets one. */
   heading: string | null
+  /** Those of one temperament stand together, and a sentence says what each is for. Themes of the user have neither. */
+  group: string
+  about: string
 }
 
 /** One entry of the application menu, for the menu bar drawn by the page. */

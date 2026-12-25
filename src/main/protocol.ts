@@ -63,8 +63,8 @@ export function handleScheme(reachable: (path: string) => boolean): void {
   })
 }
 
-/** Listing order of the built-in themes: light papers, then dark ones. */
-const ORDER = ['sujian', 'github', 'serif', 'minimal', 'xinjian', 'xuetao', 'zhuqing', 'newspaper', 'tuzhi', 'night', 'dengxia', 'ciqing', 'beita']
+/** Listing order of the built-in themes: light papers, then dark ones, and those of a group side by side. */
+const ORDER = ['sujian', 'minimal', 'zhuqing', 'github', 'tuzhi', 'serif', 'newspaper', 'xinjian', 'xuetao', 'night', 'dengxia', 'ciqing', 'beita']
 const CHROME_VARS = new Set(['bg-color', 'text-color', 'side-bar-bg-color', 'control-text-color', 'control-text-hover-color', 'item-hover-bg-color', 'active-file-bg-color', 'active-file-text-color',
   'active-file-border-color', 'primary-color', 'on-primary-color', 'meta-content-color', 'md-char-color', 'table-border-color', 'select-text-bg-color', 'heading-font'].map((v) => '--' + v))
 
@@ -76,13 +76,14 @@ const isDarkHex = (color = '') => {
 }
 
 function describe(id: string, css: string, builtin: boolean): ThemeInfo {
-  // Built-in themes name themselves in a leading comment: `@theme 中文 | English`.
-  const names = /@theme\s+([^|*\n]+)\|([^|*\n]+)/.exec(css)
+  // Built-in themes name themselves in a leading comment: `@theme 中文 | English`, and `@group` and `@about` in the same way.
+  const said = (what: string) => { const m = new RegExp(`@${what}\\s+([^|*\\n]+)\\|([^|*\\n]+)`).exec(css); return m && tr(m[1].trim(), m[2].trim()) }
   const vars: Record<string, string> = {}
   for (const [, name, value] of css.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) if (CHROME_VARS.has(name)) vars[name] ??= value.trim()
   return {
     id, builtin, vars, dark: isDarkHex(vars['--bg-color']),
-    label: names ? tr(names[1].trim(), names[2].trim()) : id.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
+    group: said('group') ?? '', about: said('about') ?? '',
+    label: said('theme') ?? id.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
     heading: /\bh1\b[^{}]*\{[^}]*?(?<![\w-])color\s*:\s*([^;}]+)/.exec(css)?.[1].trim() ?? null
   }
 }

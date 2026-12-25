@@ -1,11 +1,13 @@
 /* @theme 薛涛笺 | Xue Tao Pink
+   @group 书卷 | Bookish
+   @about 桃花色的小笺，楷体，版心窄，写短的 | A small pink sheet in Kai script, for short things
    The small hibiscus-dyed sheet Xue Tao cut for short poems: narrow, in Kai script, with air between lines. */
 :root {
   --alert-note: #0863cd; --alert-tip: #187633; --alert-important: #794acf; --alert-warning: #8b5d00; --alert-caution: #c7212c;
   --bg-color: #f8e6e4; --text-color: #47212d; --side-bar-bg-color: #f1d8d6; --control-text-color: #84525f; --control-text-hover-color: #47212d;
   --active-file-bg-color: #e7c3c5; --active-file-text-color: #3a1722; --active-file-border-color: #a8284a; --item-hover-bg-color: rgba(140, 30, 60, .07); --window-border: 1px solid #e6c5c4;
   --primary-color: #a3264a; --select-text-bg-color: #efb9c0; --md-char-color: #b07a86; --meta-content-color: #84525f;
-  --code-bg-color: #f2dad8; --code-border-color: #e5c4c4; --table-border-color: #ddb3b6; --table-head-bg-color: #f2dad8; --mark-bg-color: #fbd49a;
+  --code-bg-color: #f2dad8; --code-border-color: #e5c4c4; --table-border-color: #ddb3b6; --table-head-bg-color: transparent; --table-edges: 0 0 1px; --table-head-rule: 3px double #c98592; --mark-bg-color: #fbd49a;
   --syn-comment: #8d6470; --syn-string: #2f7434; --syn-meta: #7a5a63; --syn-type: #875a00; --syn-atom: #875a00;
   --heading-font: "Palatino Linotype", "Book Antiqua", var(--kai);
 }
@@ -14,8 +16,7 @@
 #write h1 { font-size: 2em; text-align: center; text-wrap: balance; letter-spacing: .12em; margin-bottom: 1.2em; }
 #write h2 { font-size: 1.4em; } #write h3 { font-size: 1.18em; }
 #write em { font-synthesis-style: none; color: #a3264a; }
-#write blockquote { margin: 1.4em 2em; padding: 0; border: 0; text-align: center; color: #7e1a39; }
-#write blockquote.md-alert { margin: 1.2em 0; padding: 2px 16px; border-left: 3px solid var(--alert-color); text-align: left; color: inherit; }
+#write blockquote:not(.md-alert) { margin: 1.4em 2em; padding: 0; border: 0; text-align: center; color: #7e1a39; }
 #write hr { height: 5px; border: solid #ddb3b6; border-width: 1px 0; background: none; margin: 2em 25%; }
 /* The wide lines of the text would tear a table apart. */
 #write table { line-height: 1.65; }

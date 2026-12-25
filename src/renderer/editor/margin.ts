@@ -10,8 +10,8 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { TextSelection, type Command } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { tr } from '../../shared/i18n'
-import { nodesAt, type InlineNode, type InlineOptions } from './inline'
-import { inlineOptions, inlineTree, type LiveContext } from './live'
+import { nodesAt, parseInline, type InlineNode, type InlineOptions } from './inline'
+import { treeAt, type LiveContext } from './live'
 import { perBlock } from './per-block'
 import { REMARK_DRAWN, remarkOf } from './remarks'
 import { hasInline, n } from './schema'
@@ -43,7 +43,7 @@ const notesIn = perBlock((block, opts) => {
   const look = (x: PMNode) => {
     if (x.type === n.footnote_def) notes.push(x)
     if (x.type === n.html_block) beside ||= remarkOf(x.textContent) !== null
-    else if (x.isTextblock && !x.type.spec.code && !beside && /<!--|\[\^/.test(x.textContent)) beside = has(inlineTree(x, opts), x.textContent)
+    else if (x.isTextblock && !x.type.spec.code && !beside && /<!--|\[\^/.test(x.textContent)) beside = has(parseInline(x.textContent, opts), x.textContent)
   }
   look(block)
   if (!block.isTextblock) block.descendants((x) => { look(x); return !x.isTextblock })
@@ -250,7 +250,7 @@ function sourceOf(view: EditorView, anchor: Element, opts: InlineOptions): { fro
   const $pos = view.state.doc.resolve(view.posAtDOM(own ?? anchor, 0))
   if (own) return $pos.parent.type === n.html_block ? { from: $pos.before(), to: $pos.after(), block: true } : null
   const [start, at] = [$pos.start(), $pos.parentOffset]
-  const x = $pos.parent.isTextblock && nodesAt(inlineTree($pos.parent, opts), at).find((x) => x.type === 'comment' && (x.to === at || x.from === at))
+  const x = $pos.parent.isTextblock && nodesAt(parseInline($pos.parent.textContent, opts), at).find((x) => x.type === 'comment' && (x.to === at || x.from === at))
   return x ? { from: start + x.from, to: start + x.to, block: false } : null
 }
 function editRemark(view: EditorView, anchor: Element, opts: InlineOptions): void {
@@ -288,7 +288,7 @@ export const insertRemark = (ctx: LiveContext): Command => (state, dispatch) => 
   const select = (tr: typeof state.tr, at: number) => dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at + 5)).scrollIntoView())
   // At the beginning of a line it would make HTML of the whole paragraph.
   if (!parent.content.size && parent.type === n.paragraph) { select(state.tr.replaceWith($to.before(), $to.after(), n.html_block.create(null, state.schema.text(NEW_REMARK))), $to.before() + 1); return true }
-  const tree = inlineTree(parent, inlineOptions(state, ctx))
+  const tree = treeAt(state, parent, ctx)
   let at = $to.parentOffset
   const inside = nodesAt(tree, at).filter((x) => x.from < at && at < x.to && ['code', 'math', 'link', 'image', 'autolink', 'url', 'footnote', 'ref', 'comment', 'htmltag', 'entity', 'emoji'].includes(x.type)).at(-1)
   if (inside) at = inside.to
@@ -301,7 +301,7 @@ export const leaveRemark = (ctx: LiveContext): Command => (state, dispatch) => {
   const { $from, empty } = state.selection
   if (!empty || !hasInline($from.parent)) return false
   const at = $from.parentOffset
-  const x = nodesAt(inlineTree($from.parent, inlineOptions(state, ctx)), at).find((x) => x.type === 'comment' && x.from < at && at < x.to)
+  const x = nodesAt(treeAt(state, $from.parent, ctx), at).find((x) => x.type === 'comment' && x.from < at && at < x.to)
   if (!x) return false
   dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, $from.start() + x.to)).scrollIntoView())
   return true

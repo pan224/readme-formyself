@@ -22,6 +22,13 @@ describe('built-in themes', () => {
     it(`${file} is named and readable`, () => {
       const css = file.endsWith('.css') ? readFileSync(dir + file, 'utf8') : '/* @theme x | y */' + darkCss.slice(0, darkCss.indexOf('}'))
       expect(css).toMatch(/^\/\* @theme .+ \| .+/)
+      if (file.endsWith('.css')) {
+        expect(css).toMatch(/@group .+ \| .+\n\s+@about .+ \| .+\n/)
+        // The details that all of them have in common: Chinese is not slanted, a table has a line under its head, and alerts are left to content.css.
+        expect(css).toMatch(/#write em \{ font-synthesis-style: none;/)
+        expect(css).toContain('--table-head-rule: ')
+        expect(css).not.toContain('blockquote.md-alert {')
+      }
       const v = { ...base, ...(/color-scheme: dark/.test(css) ? vars(darkCss.slice(0, darkCss.indexOf('}'))) : {}), ...vars(css) }
       const at = (fg: string, bg: string, min: number) => {
         const got = contrast(v[fg], v[bg])

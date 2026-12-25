@@ -47,8 +47,8 @@ export function inlineOptions(state: EditorState, ctx: LiveContext): InlineOptio
   return { ...ctx.inline(), refs: live?.refs ?? new Map(), notes: live?.notes ?? new Set() }
 }
 
-/** Parse tree of one textblock, cached on the (immutable) node. */
-export function inlineTree(node: PMNode, opts: InlineOptions, refsKey = ''): InlineNode[] {
+/** Parse tree of one textblock, cached on the (immutable) node. `refsKey` stands for the references and notes in `opts`: a tree filed under another key would be shown long after its note is gone. */
+function inlineTree(node: PMNode, opts: InlineOptions, refsKey: string): InlineNode[] {
   const hit = cache.get(node)
   const flags = `${+opts.math}${+opts.sub}${+opts.sup}${+opts.highlight}`
   // Without a bracket no reference can be meant, whatever is defined.
@@ -62,7 +62,7 @@ export function inlineTree(node: PMNode, opts: InlineOptions, refsKey = ''): Inl
 }
 
 export function treeAt(state: EditorState, node: PMNode, ctx: LiveContext): InlineNode[] {
-  return inlineTree(node, inlineOptions(state, ctx), liveKey.getState(state)?.refsKey)
+  return inlineTree(node, inlineOptions(state, ctx), liveKey.getState(state)?.refsKey ?? '')
 }
 
 interface Defs { refs: ReturnType<typeof linkDefs>; notes: string[]; key: string }

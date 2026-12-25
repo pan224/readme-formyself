@@ -1,10 +1,12 @@
 /* @theme 图纸 | Drafting Paper
+   @group 做事 | At Work
+   @about 毫米方格纸，适合规格、参数表和代码 | Millimetre paper for specifications, figures and code
    Millimetre paper and engineering lettering for specifications, notes with code, and tables of figures. */
 :root {
   --bg-color: #f5f8fb; --text-color: #1c2d45; --side-bar-bg-color: #e8eef5; --control-text-color: #566a83; --control-text-hover-color: #12233b;
   --active-file-bg-color: #d2dfee; --active-file-text-color: #0f2139; --active-file-border-color: #1d5fb4; --window-border: 1px solid #d3deea;
   --primary-color: #1b5aac; --select-text-bg-color: #bcd6f5; --md-char-color: #8094ad; --meta-content-color: #566a83;
-  --code-bg-color: #eaf0f7; --code-border-color: #cad7e6; --table-border-color: #b3c5da; --table-head-bg-color: #dfe9f4; --mark-bg-color: #ffe98a;
+  --code-bg-color: #eaf0f7; --code-border-color: #cad7e6; --table-border-color: #b3c5da; --table-head-bg-color: #dfe9f4; --table-head-rule: 2px solid #8ea6c2; --mark-bg-color: #ffe98a;
   --heading-font: Bahnschrift, "DIN Alternate", "Segoe UI", var(--cjk-font);
 }
 #content, body.typora-export { background: linear-gradient(rgba(29, 95, 180, .055) 1px, transparent 1px) 0 0 / 24px 24px local, linear-gradient(90deg, rgba(29, 95, 180, .055) 1px, transparent 1px) 0 0 / 24px 24px local; }
@@ -14,7 +16,8 @@ body.typora-export { background-color: var(--bg-color); }
 #write h1 { font-size: 2.1em; padding-bottom: .25em; border-bottom: 3px solid #0f2544; }
 #write h2 { font-size: 1.5em; padding-bottom: .2em; border-bottom: 1px solid #8ea6c2; }
 #write h3 { font-size: 1.22em; }
-#write blockquote { --paper: #f5f8fb; padding: .5em 1em; border: 1px dashed #8ea6c2; background: #f5f8fb; color: #3b4f6a; }
-#write blockquote.md-alert { border: 0; border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }
+#write em { font-synthesis-style: none; font-family: "Segoe UI", var(--kai); }
+#write blockquote:not(.md-alert) { padding: .5em 1em; border: 1px dashed #8ea6c2; background: #f5f8fb; color: #3b4f6a; }
+#write blockquote { --paper: #f5f8fb; background: #f5f8fb; }
 #write table { background: #f5f8fb; font-variant-numeric: tabular-nums; }
 #write .md-fences, #write code { border-radius: 0; }
