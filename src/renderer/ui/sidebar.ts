@@ -591,7 +591,7 @@ export class Sidebar {
       if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.moved(path, r.path)
       return r
     })
-    if (!r.ok && r.message) toast(r.message)
+    if (r.message) toast(r.message)
     if (r.ok && op === 'trash') this.host.trashed(path)
     if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.mendLinks(path, r.path)
     await this.refresh()

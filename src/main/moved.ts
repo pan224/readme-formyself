@@ -100,13 +100,18 @@ export async function newAddresses(doc: string, addresses: Address[], { from, to
   return out
 }
 
-/** The documents below `root` with addresses that have to change after the move. */
-export async function movedLinks(move: Move, root: string): Promise<MovedLinks[]> {
+/** The documents below `root` with addresses that have to change after the move, in their files or in `texts`, which are not saved yet. */
+export async function movedLinks(move: Move, root: string, texts: { path: string; text: string }[] = []): Promise<MovedLinks[]> {
   const out: MovedLinks[] = []
   const there = asker()
   // Most documents have nothing to do with it.
   const hint = basename(move.from, extname(move.from)).toLowerCase()
-  for (const { path, addresses } of await addressesBelow(root)) {
+  const all = new Map((await addressesBelow(root)).map((x) => [x.path.toLowerCase(), x]))
+  for (const { path, text } of texts) if (shift(path, root, root)) {
+    const known = all.get(path.toLowerCase())
+    all.set(path.toLowerCase(), { path: known?.path ?? path, addresses: [...known?.addresses ?? [], ...addressesIn(text)] })
+  }
+  for (const { path, addresses } of all.values()) {
     const own = !!shift(path, move.to, move.from)
     const some = own ? addresses : addresses.filter(({ address }) => address.includes('%') || address.toLowerCase().includes(hint))
     if (!some.length) continue

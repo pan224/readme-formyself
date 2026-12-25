@@ -22,6 +22,7 @@ const row = (t, name) => t.page.locator('.link-doc', { has: t.page.locator('.fil
 /** What the card says, one line for each place. */
 const card = (t) => t.page.evaluate(() => { const x = document.getElementById('link-card'); return x.hidden ? null : [...x.children].map((y) => [...y.children].filter((z) => !z.matches('.icon')).map((z) => z.textContent).join('|') || y.textContent) })
 const where = (t) => t.page.evaluate(() => [window.__app.name, window.__app.editor.view.state.selection.from, document.getElementById('content').scrollTop, window.__app.tabs.length].join())
+const op = (t, what, name, arg) => t.page.evaluate(async ([what, p, arg]) => { await window.__app.sidebar.op(what, p, arg); await window.__app.following }, [what, at(t, name), arg])
 /** What is pointed at just now. */
 const lit = (t) => t.page.evaluate(() => document.getAnimations().map((a) => a.effect.target).filter((x) => x.closest('#content')).map((x) => x.textContent))
 
@@ -433,10 +434,11 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     assert.equal(on('改/新的 名字.md'), '# 目标\n\n[自己](新的%20名字.md#目标) ![图](图/x.png)\n')
     assert.equal(on('改/关着.md'), '看[目标](新的%20名字.md)。\r\n二\n三 `[目标](目标.md)`\r\n')
     // What was not saved is not in the file now either.
-    assert.equal(on('改/前台.md'), '前台[目标](目标)\n\n末尾\n')
+    // Its file as well, in case somebody throws the unsaved text away.
+    assert.equal(on('改/前台.md'), '前台[目标](新的%20名字)\n\n末尾\n')
     await until(t, () => window.__app.editor.getText() === '前台[目标](新的%20名字)\n\n末尾加\n')
     assert.equal(await t.page.evaluate(() => window.__app.dirty), true)
-    assert.equal(on('改/后台.md'), '后台[目标](目标.md)\n\n*  原样\n\n尾\n')
+    assert.equal(on('改/后台.md'), '后台[目标](新的%20名字.md)\n\n*  原样\n\n尾\n')
     await openFile(t, '改/后台.md')
     await until(t, () => window.__app.editor.getText() === '后台[目标](新的%20名字.md)\n\n*  原样\n\n尾加\n')
     await openFile(t, '改/开着.md')
@@ -451,6 +453,66 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     const { versions } = await t.page.evaluate((p) => window.cinnabar.versions(p), at(t, '改/关着.md'))
     assert.equal(await t.page.evaluate(([p, id]) => window.cinnabar.versionText(p, id), [at(t, '改/关着.md'), versions[0].id]), '看[目标](目标.md)。\n二\n三 `[目标](目标.md)`\n')
     for (const name of ['后台', '前台']) { await openFile(t, `改/${name}.md`); await t.press('Control+s'); await until(t, () => !window.__app.dirty) }
+  },
+  'text that is not saved follows as well, undoing takes back only what was typed, and the caret stays': async (t) => {
+    const put = (name, text) => { mkdirSync(join(at(t, name), '..'), { recursive: true }); writeFileSync(at(t, name), text) }
+    const on = (name) => readFileSync(at(t, name), 'utf8')
+    await t.cmd('fileTree')
+    await t.page.evaluate(() => window.cinnabar.setSettings({ linksOnMove: 'always' }))
+    put('随/乙.md', '# 乙\n')
+    put('随/深/别的.md', '别的\n')
+    put('随/甲.md', '# 甲\n\n见[乙](乙.md)，再见[乙](乙.md)。\n\n尾\n')
+    await t.page.evaluate((p) => window.__app.sidebar.setFolder(p), at(t, '随'))
+    await openFile(t, '随/甲.md')
+    await t.caret('尾', 1)
+    await t.page.keyboard.insertText('新[三](乙.md)')
+    await op(t, 'rename', '随/乙.md', '一个长得多的名字.md')
+    const is = async (want) => { for (let i = 0; i < 100 && await t.text() !== want; i++) await t.page.waitForTimeout(20); assert.equal(await t.text(), want) }
+    const now = (n, x, link = '一个长得多的名字.md') => `# 甲\n\n见[乙](${n}${link})，再见[乙](${n}${link})。\n\n${x}\n`
+    await is(now('', '尾新[三](一个长得多的名字.md)'))
+    // What is typed next goes on where the caret was, and undoing never leads back to the old name.
+    await t.type('句')
+    assert.equal(await t.text(), now('', '尾新[三](一个长得多的名字.md)句'))
+    await t.press('Control+z', 'Control+z')
+    assert.equal(await t.text(), now('', '尾'))
+    await t.press('Control+y', 'Control+y')
+    // Twice in a row, and then the document itself.
+    await op(t, 'rename', '随/一个长得多的名字.md', '丙.md')
+    await op(t, 'rename', '随/丙.md', '丁.md')
+    await is(now('', '尾新[三](丁.md)句', '丁.md'))
+    await op(t, 'move', '随/甲.md', at(t, '随/深'))
+    await is(now('../', '尾新[三](../丁.md)句', '丁.md'))
+    assert.equal(on('随/深/甲.md'), now('../', '尾', '丁.md'))
+    await t.press('Control+s')
+    await until(t, () => !window.__app.dirty)
+    // In source mode too, and going back to the page is no step to be undone.
+    await t.cmd('sourceMode')
+    await op(t, 'rename', '随/丁.md', '戊.md')
+    await is(now('../', '尾新[三](../戊.md)句', '戊.md'))
+    await t.cmd('sourceMode')
+    await t.press('Control+z')
+    assert.equal(await t.text(), now('../', '尾新[三](../戊.md)', '戊.md'))
+    await t.press('Control+y')
+    await until(t, () => !window.__app.dirty)
+    // Another program writes something above the caret.
+    await t.caret('尾', 1)
+    writeFileSync(at(t, '随/深/甲.md'), on('随/深/甲.md').replace('见[', '别的程序写的一段。\n\n见['))
+    await until(t, () => window.__app.editor.getText().includes('别的程序'))
+    await t.type('巴')
+    assert.ok((await t.text()).includes('\n\n尾巴新[三]'))
+    await t.press('Control+s')
+    await until(t, () => !window.__app.dirty)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ linksOnMove: 'ask' }))
+  },
+  'a second name waits until the links have the first one': async (t) => {
+    mkdirSync(at(t, '许多'), { recursive: true })
+    const names = Array.from({ length: 60 }, (_, i) => at(t, `许多/看 ${i}.md`))
+    for (const p of names) writeFileSync(p, '[去](零.md)\n')
+    writeFileSync(at(t, '许多/零.md'), '# 零\n')
+    await t.page.evaluate((p) => window.__app.sidebar.setFolder(p), at(t, '许多'))
+    await t.page.evaluate(async ([p, q]) => { const { sidebar } = window.__app; await sidebar.op('rename', p, '一.md'); await sidebar.op('rename', q, '二.md') }, [at(t, '许多/零.md'), at(t, '许多/一.md')])
+    await t.page.evaluate(() => window.__app.following)
+    assert.deepEqual([...new Set(names.map((p) => readFileSync(p, 'utf8')))], ['[去](二.md)\n'])
   },
   'links go on leading elsewhere from a document that is moved, and may be left alone': async (t) => {
     const on = (name) => readFileSync(at(t, name), 'utf8')

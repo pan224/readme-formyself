@@ -1,5 +1,5 @@
 /** The folder that is called after a document, for its images and other files: it goes where the document goes. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, start } from './harness.mjs'
 
@@ -79,7 +79,7 @@ const steps = [
     await show('看.md')
     for (const [a, b] of [['关.md', '开.md'], ['净.md', '净净.md'], ['脏.md', '脏脏.md']]) await rename(a, b)
     await settled()
-    assert.equal(read('开.md'), `![a](asset/开/image/1.svg) [b](<asset/开/image/1.svg>) ![r][r]\n\n<img src="./asset/开/image/2.svg" width="50%">\n\n${wave('asset/开/other/t b.vcd')}\n\`asset/关/image/1.svg\`\n\n[r]: asset/%E5%BC%80/image/3.svg "t"\n`)
+    assert.equal(read('开.md'), `![a](asset/开/image/1.svg) [b](<asset/开/image/1.svg>) ![r][r]\n\n<img src='./asset/开/image/2.svg' width="50%">\n\n${wave('asset/开/other/t b.vcd')}\n\`asset/关/image/1.svg\`\n\n[r]: asset/%E5%BC%80/image/3.svg "t"\n`)
     assert.deepEqual(tree('asset'), ['净净/image/净-1.svg', '开/image/1.svg', '开/image/2.svg', '开/image/3.svg', '开/other/t b.vcd', '脏脏/image/脏-1.svg'].sort())
     // A dialog would be reported: nobody else has changed these files.
     await show('净净.md')
@@ -119,6 +119,67 @@ const steps = [
     await until(() => /sub/.test(window.__app.file.path))
     assert.deepEqual([tree('sub/asset/甲'), tree('asset'), tree('sub/image_md'), tree('image_md')], [['image/多余.svg', 'image/甲-1.svg', 'other/t.vcd'].sort(), ['乙/image/甲-1.svg', '乙/other/t.vcd'], ['旧.svg'], ['旧.svg']])
     assert.equal(existsSync(at('asset/甲')), false)
+    assert.deepEqual(await widths(), [11, 12])
+  }),
+  () => step('no other empty folder goes with a document that moves, and no link to a folder', {
+    files: { '甲.md': '# 甲\n\n![](猫.svg)\n', '猫.svg': svg(11), '乙/乙.md': '# 乙\n\n![](asset/乙/image/狗.svg)\n', '图库/乙/image/狗.svg': svg(12), '图库/别的.svg': svg(13), 'sub/丙.md': '丙\n' }, open: '甲.md',
+    settings: { imageFolder: './' }
+  }, async () => {
+    // As in a repository whose references are packed: git does not know it any more without these.
+    const empty = ['.git/refs/heads', '.git/refs/tags', '.git/objects/info', '第5章（待写）/草图', 'sub/待写']
+    for (const d of empty) mkdirSync(at(d), { recursive: true })
+    symlinkSync(at('图库'), at('乙/asset'), 'junction')
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('甲.md'), at('sub')]); await settled()
+    assert.deepEqual(tree('sub'), ['丙.md', '猫.svg', '甲.md'].sort())
+    assert.ok(!existsSync(at('猫.svg')))
+    for (const d of empty) assert.ok(existsSync(at(d)), d)
+    // The folder of a document that is reached through a link: the document takes its own along, the link stays for the others.
+    await t.page.evaluate(() => window.cinnabar.setSettings({ imageFolder: './asset/${filename}/image' }))
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('乙/乙.md'), at('sub')]); await settled()
+    assert.ok(lstatSync(at('乙/asset')).isSymbolicLink())
+    assert.ok(existsSync(at('乙/asset/别的.svg')))
+  }),
+  () => step('a tab out of view keeps its images when its document gets another name and then another place', {
+    files: { '章/甲.md': '# 甲\n\n![](asset/甲/image/甲-1.svg) ![](<asset/甲/image/my pic (1).svg>)\n', '章/乙.md': '# 乙\n\n![](asset/乙/image/乙-1.svg)\n\n尾\n', '章/asset/甲/image/甲-1.svg': svg(11), '章/asset/甲/image/my pic (1).svg': svg(12), '章/asset/乙/image/乙-1.svg': svg(13), '别的.md': '别的\n', '新/丁.md': '丁\n' }, open: '别的.md'
+  }, async () => {
+    await t.page.evaluate((p) => window.__app.sidebar.setFolder(p), t.work)
+    const open = async (path) => { await t.page.evaluate((p) => window.__app.openPath(p), at(path)); await until((n) => window.__app.name === n && !window.__app.tab.left, path.split('/').at(-1)) }
+    await open('章/甲.md')
+    await open('章/乙.md')
+    await t.caret('尾', 1)
+    await t.type('加')
+    await open('别的.md')
+    await rename('章/甲.md', '丙.md'); await rename('章/乙.md', '戊.md')
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('章/丙.md'), at('新')])
+    await rename('章', '第一章'); await settled()
+    const right = ['# 甲\n\n![](asset/丙/image/甲-1.svg) ![](<asset/丙/image/my pic (1).svg>)\n', '# 乙\n\n![](asset/戊/image/乙-1.svg)\n\n尾\n']
+    assert.deepEqual([read('新/丙.md'), read('第一章/戊.md')], right)
+    await open('新/丙.md'); await settled()
+    assert.deepEqual([await t.text(), await dirty(), await widths()], [right[0], false, [11, 12]])
+    await open('第一章/戊.md'); await settled()
+    assert.deepEqual([await t.text(), await dirty(), await widths()], [right[1].replace('尾', '尾加'), true, [13]])
+    assert.deepEqual([read('新/丙.md'), read('第一章/戊.md')], right)
+  }),
+  () => step('the folder keeps its name if the document cannot be written, and whole paths follow a move', {
+    files: { '甲.md': '# 甲\n\n![](asset/甲/image/甲-1.svg)\n', '乙.md': '乙\n', 'asset/甲/image/甲-1.svg': svg(11), 'asset/乙/image/乙-1.svg': svg(12), '新/丁.md': '丁\n' }, open: '乙.md'
+  }, async () => {
+    writeFileSync(at('乙.md'), `# 乙\n\n![](${at('asset/乙/image/乙-1.svg').replaceAll('\\', '/')})\n`)
+    chmodSync(at('甲.md'), 0o444)
+    await rename('甲.md', '丙.md'); await settled()
+    assert.match(await t.page.locator('.md-toast').innerText(), /“丙\.md”现在写不进去（.*[^。]），它的图片文件夹保留原来的名字。/)
+    assert.deepEqual([read('丙.md'), tree('asset/甲')], ['# 甲\n\n![](asset/甲/image/甲-1.svg)\n', ['image/甲-1.svg']])
+    chmodSync(at('丙.md'), 0o666)
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('乙.md'), at('新')]); await settled()
+    await until(() => window.__app.editor.getText().includes('/新/asset/'))
+    assert.equal(read('新/乙.md'), await t.text())
+    assert.deepEqual([await dirty(), await widths()], [false, [12]])
+  }),
+  () => step('a copy in another folder leads to the same places as the document it was made from', {
+    files: { '甲.md': '# 甲\n\n[乙](乙.md#二) [附件](图/x.pdf) ![][p] ![](asset/甲/image/甲-1.svg) [没有](没有.md)\n\n[p]: 图/猫.svg\n', '乙.md': '# 二\n', '图/x.pdf': 'x', '图/猫.svg': svg(11), 'asset/甲/image/甲-1.svg': svg(12), '新/丁.md': '丁\n' }, open: '甲.md'
+  }, async () => {
+    await t.saveTo(at('新/丙.md'))
+    assert.ok(await t.page.evaluate(() => window.__app.save({ as: true })))
+    assert.equal(read('新/丙.md'), '# 甲\n\n[乙](../乙.md#二) [附件](../图/x.pdf) ![][p] ![](asset/丙/image/甲-1.svg) [没有](没有.md)\n\n[p]: ../图/猫.svg\n')
     assert.deepEqual(await widths(), [11, 12])
   }),
   () => step('images of the same name in the folders of other documents do not hold a name', {

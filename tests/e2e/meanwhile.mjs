@@ -241,7 +241,7 @@ const t = await start({ files: { 'a.md': '# 甲\n\n只在这里的字\n', 'b.md'
 try {
   await open(t, 'b.md')
   rmSync(join(t.work, 'a.md'))
-  await until(t, () => window.__app.tabs[0].news === null)
+  await until(t, () => window.__app.tabs[0].later.at(-1)?.file === null)
   // Before it has its name, a draft is not finished, and an app that is ended then has none.
   const drafts = () => readdirSync(join(t.profile, 'drafts')).filter((f) => f.endsWith('.json')).length
   for (let i = 0; i < 200 && !drafts(); i++) await t.page.waitForTimeout(50)

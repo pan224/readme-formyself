@@ -18,6 +18,14 @@ describe('addresses in a text', () => {
   it('are not in code, in notes, or after a backslash', () => {
     expect(all('```\n[a](a.md)\n```\n`[a](a.md)` a\\](a.md) [^1]: a.md\n\n[^1]: a.md\n\n~~~\n<img src="a.png">\n~~~\n')).toEqual([])
   })
+  it('are not in formulas, nor in code that is only indented', () => {
+    expect(all('设 $x[n](t.md)$ 为 $5 [a](a.md) 和 $6 元\n式 $$\ny[k](t.md)\n$$ 后 [b](b.md)\n\n$$\nz[k](t.md)\n\nz[k](t.md)\n$$\n\n[c](c.md)\n\n    [x](t.md)\n\n    [x](t.md)\n\n1. 项\n\n    [d](d.md)\n\n[^1]: 注\n\n    [e](e.md)\n\n文\n    [f](f.md)\n')).toEqual(['bare a.md', 'bare b.md', 'bare c.md', 'bare d.md', 'bare e.md', 'bare f.md'])
+    // What does not end is no formula, and code in a text or a comment opens no block.
+    expect(all('```js``` 是写法 [a](a.md)\n\n<!--\n```\n-->\n\n$$ 没有结束\n\n[b](b.md) 价 $$ 也没有\n\n[c](c.md)\n')).toEqual(['bare a.md', 'bare b.md', 'bare c.md'])
+  })
+  it('change in a tag without the words beside them', () => {
+    expect(mapAddresses('<img alt="`make` 的输出" src="a.svg" title="见 `README`"> <img src=\'a.svg\' srcset="b.svg  2x,a.svg">', (a) => a.replace('a.', 'c '))).toBe('<img alt="`make` 的输出" src="c svg" title="见 `README`"> <img src=\'c svg\' srcset="b.svg  2x, c svg">')
+  })
   it('are found in the first line of a timing diagram', () => {
     const text = '```wavedrom\n// asset/a/other/t b%.vcd，从 5 ns 起\n{}\n```\n> - ~~~ wavedrom\n>   // t.ila, from 3 ns\n>   // t.ila, from 3 ns\n\n```js\n// x.vcd，从 5 ns 起\n```\n'
     expect(all(text)).toEqual(['bare asset/a/other/t b%25.vcd', 'bare t.ila'])

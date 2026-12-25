@@ -13,6 +13,7 @@ import { Fragment, type Node as PMNode } from 'prosemirror-model'
 import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
+import { addressEdits, addressKey, type AddressEdit, type NextAddress } from '../../shared/addresses'
 import type { Settings } from '../../shared/types'
 import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
@@ -35,7 +36,7 @@ import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, ty
 import { refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
-import { isSourceBlock, n, schema } from './schema'
+import { hasInline, isSourceBlock, n, schema } from './schema'
 import { readOnly } from './read-only'
 import { renderMath } from './render'
 import { search } from './search'
@@ -46,6 +47,7 @@ import { buildLong } from './later'
 import { isLong, Offscreen } from './offscreen'
 import { tableTools } from './table-ui'
 import { sourceMath } from './source-math'
+import { common } from './diff'
 import { changedPlaces, changeMarks, mergeVersions, type Mark } from './versions'
 
 /** Where the reader is in a document. */
@@ -168,7 +170,7 @@ export class Editor implements LiveContext {
     this.savedDoc = doc
     this.view = this.makeView(mount, this.freshState(doc))
     this.offscreen = new Offscreen(content, this.view.dom, (change) => this.unnoticed(change))
-    this.addresses = new AddressHistory(content, (src) => localFile(src, this.paths()))
+    this.addresses = new AddressHistory(content, (src, doc) => localFile(src, doc === undefined ? this.paths() : { ...this.paths(), docPath: doc }))
     this.margin = new Margin(content, {
       view: () => this.view,
       inlineOptions: () => this.inlineOptions(),
@@ -217,16 +219,18 @@ export class Editor implements LiveContext {
         // Something that was still under way when its document was left.
         if (view !== this.view) return
         const changed = !state.doc.eq(before.doc)
-        if (changed) this.movePlaces((at) => tr.mapping.map(at, -1))
+        // In source mode they are places in the source.
+        if (changed && !this.source) this.movePlaces((at) => tr.mapping.map(at, -1))
         if (tr.scrolledIntoView) this.offscreen.arrived()
-        if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
+        if (changed) this.offscreen.edited(state.doc, before.doc)
+        if (changed && !this.source) this.updateHeadings()
         if (changed || !state.selection.eq(before.selection)) {
           this.margin?.placeSoon()
           if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
           host.onChange(changed)
         }
         const old = this.addresses?.track(before, tr, state)
-        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r.src, old.at) : null), true)
+        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r, old.at) : null), true)
       },
       handleScrollToSelection: () => {
         const { head, $head } = view.state.selection
@@ -272,60 +276,97 @@ export class Editor implements LiveContext {
   written(): PMNode { return this.source ? parseMarkdown(this.source.state.doc.toString()).doc : this.view.state.doc }
 
   /**
-   * Gives images (and links) new addresses. With `quiet` it is no undo step, and blocks that were not edited
-   * otherwise keep their exact text.
+   * Gives images (and links) new addresses, and with `others` those that stand elsewhere: behind `[name]:` or in any tag.
+   * With `quiet` it is no undo step, and blocks that were not edited otherwise keep their exact text.
    */
-  setAddresses(next: (ref: ImageRef) => string | null | undefined, quiet: boolean): number {
+  setAddresses(next: (ref: ImageRef) => string | null | undefined, quiet: boolean, others?: NextAddress): number {
     const { source } = this
-    const read = source && parseMarkdown(source.state.doc.toString())
-    const before = read ? read.doc : this.view.state.doc
-    const edits = this.imageRefs(before).flatMap((r) => {
-      let to = next(r)
-      // In HTML the quotes already allow spaces.
-      if (to && !/^(?:image|link)$/.test(r.kind)) to = to.replace(/^<(.*)>$/, '$1')
-      if (to && r.kind === 'wave') try { to = decodeURIComponent(to) } catch { /* it has a percent sign of its own */ }
-      return to && to !== before.textBetween(r.from, r.to) ? [{ ...r, text: to }] : []
-    })
-    if (!edits.length) return 0
-    const tr = read ? EditorState.create({ doc: before }).tr : this.view.state.tr
-    for (const e of [...edits].reverse()) tr.replaceWith(e.from, e.to, schema.text(e.text))
-    if (read) {
-      const { blocks } = this.withAddresses(read.origin, before, tr.doc, edits)
-      let at = 0
-      const changes = read.origin.blocks.flatMap((b, i) => {
-        const from = at + b.sep.length
-        at = from + b.src.length
-        return blocks[i].src === b.src ? [] : [{ from, to: at, insert: blocks[i].src }]
-      })
-      source!.dispatch({ changes, annotations: CMTransaction.addToHistory.of(!quiet) })
-      return changes.length
+    // The page out of view takes part, or going back to it would bring the old addresses as an edit of its own, to be undone.
+    if (!source || quiet) {
+      const { doc } = this.view.state
+      const { edits, by } = this.newAddresses(doc, next, others)
+      if (edits.length) {
+        const { tr } = this.view.state
+        for (const e of [...edits].reverse()) tr.replaceWith(e.from, e.to, schema.text(e.text))
+        // What is typed next must not join an undo step that holds older addresses.
+        if (quiet) closeHistory(tr.setMeta('addToHistory', false))
+        this.view.dispatch(tr)
+        if (quiet) this.origin = this.withAddresses(this.origin, doc, this.view.state.doc, by).origin
+      }
+      if (!source) return edits.length
     }
-    // What is typed next must not join an undo step that holds older addresses.
-    if (quiet) closeHistory(tr.setMeta('addToHistory', false))
-    this.view.dispatch(tr)
-    if (quiet) this.origin = this.withAddresses(this.origin, before, this.view.state.doc, edits)
-    return edits.length
+    const { doc, origin } = parseMarkdown(source.state.doc.toString())
+    const { edits, by } = this.newAddresses(doc, next, others)
+    if (!edits.length) return 0
+    const { tr } = EditorState.create({ doc })
+    for (const e of [...edits].reverse()) tr.replaceWith(e.from, e.to, schema.text(e.text))
+    const { changes } = this.withAddresses(origin, doc, tr.doc, by)
+    source.dispatch({ changes, annotations: CMTransaction.addToHistory.of(!quiet) })
+    return changes.length
   }
 
-  /** After a change of addresses alone, makes the same change in the remembered text of the blocks. */
-  private withAddresses(origin: Origin, before: PMNode, now: PMNode, edits: { from: number; to: number; text: string }[]): Origin {
-    if (now.childCount !== before.childCount) return origin
-    const at = new Map(before.children.map((c, i) => [c, i]))
+  /** Files were moved, by nobody's typing here: what led to them does so again, also in what undoing brings back. Returns whether anything changed. */
+  readdress(addresses: Record<string, string>): boolean {
+    this.addresses.rename({ addresses })
+    const next: NextAddress = (address, around) => addresses[addressKey(address, around)]
+    return this.setAddresses((r) => next(r.written, r.around), true, next) > 0
+  }
+
+  /** The changes in `doc` for new addresses, and the same for its text, where `by` finds them. */
+  private newAddresses(doc: PMNode, next: (ref: ImageRef) => string | null | undefined, others?: NextAddress): { edits: AddressEdit[]; by: NextAddress } {
+    const known = new Map<string, string>()
+    const refs = this.imageRefs(doc)
+    const edits = refs.flatMap((r): AddressEdit[] => {
+      let to = next(r)
+      if (!to) return []
+      const inner = to.replace(/^<(.*)>$/, '$1')
+      // In HTML the quotes already allow spaces. Whoever has put angle brackets around it goes on needing them.
+      if (r.around === 'attribute') to = inner.replace(/&/g, '&amp;')
+      else if (r.around === 'brackets') to = `<${inner}>`
+      else if (r.kind === 'wave') { to = inner; try { to = decodeURIComponent(inner) } catch { /* it has a percent sign of its own */ } }
+      if (to === doc.textBetween(r.from, r.to)) return []
+      known.set(addressKey(r.written, r.around), r.around === 'bare' && r.kind !== 'wave' ? to : inner)
+      return [{ from: r.from, to: r.to, text: to }]
+    })
+    if (others) doc.descendants((node, pos) => {
+      if (!hasInline(node) && node.type !== n.html_block && node.type !== n.link_def) return !node.isTextblock
+      for (const e of addressEdits(node.textContent, others)) {
+        const [from, to] = [pos + 1 + e.from, pos + 1 + e.to]
+        if (!refs.some((r) => r.from <= from && to <= r.to)) edits.push({ from, to, text: e.text })
+      }
+      return false
+    })
+    return { edits: edits.sort((a, b) => a.from - b.from), by: (address, around) => known.get(addressKey(address, around)) ?? others?.(address, around) }
+  }
+
+  /** After a change of addresses alone, makes the same change in the remembered text of the blocks. All at once: one address may be a part of another, or become what another was. */
+  private withAddresses(origin: Origin, before: PMNode, now: PMNode, by: NextAddress): { origin: Origin; changes: { from: number; to: number; insert: string }[] } {
+    const changes: { from: number; to: number; insert: string }[] = []
+    if (now.childCount !== before.childCount) return { origin, changes }
+    const index = new Map(before.children.map((c, i) => [c, i]))
+    let at = 0
     const blocks = origin.blocks.map((b) => {
-      const i = at.get(b.node)
+      const start = at + b.sep.length
+      at = start + b.src.length
+      const i = index.get(b.node)
       if (i === undefined || now.child(i) === b.node) return b
-      const start = before.resolve(0).posAtIndex(i, 0)
-      let src = b.src
-      for (const e of edits) if (e.from >= start && e.to <= start + b.node.nodeSize) src = src.split(before.textBetween(e.from, e.to)).join(e.text)
+      const edits = addressEdits(b.src, by)
+      const src = [...edits].reverse().reduce((s, e) => s.slice(0, e.from) + e.text + s.slice(e.to), b.src)
       const { doc } = parseMarkdown(src)
-      return doc.childCount === 1 && doc.child(0).eq(now.child(i)) ? { ...b, node: now.child(i), src } : b
+      if (doc.childCount !== 1 || !doc.child(0).eq(now.child(i))) return b
+      changes.push(...edits.map((e) => ({ from: start + e.from, to: start + e.to, insert: e.text })))
+      return { ...b, node: now.child(i), src }
     })
     const text = blocks.map((b) => b.sep + b.src).join('')
-    return { ...origin, blocks, text: text ? text + origin.tail : '' }
+    return { origin: { ...origin, blocks, text: text ? text + origin.tail : '' }, changes }
   }
 
   /** An input method is at work; changing the text now would break it off. */
   get composing(): boolean { return this.view.composing }
+  /** Resolves once none is. */
+  async composed(): Promise<void> {
+    while (this.composing) await new Promise((r) => { this.content.addEventListener('compositionend', () => setTimeout(r, 60), { once: true }); setTimeout(r, 1000) })
+  }
 
   /** The block at the upper edge of the window, and how much of it is above the edge. */
   private atTop(): { block: number; above: number } | null {
@@ -405,12 +446,12 @@ export class Editor implements LiveContext {
     return placeAt(doc, head ? head.pos + posInBlock(head.node, head.src, head.inside) : 0, top?.i ?? 0, top ? top.inside / (top.src.length || 1) : 0)
   }
   set place(p: Place) { this.goTo(p, this.view.state.tr) }
-  /** Goes to a place, as part of a change of the document if there is one. */
-  private goTo(p: Place, tr: Transaction): void {
+  /** Goes to a place, as part of a change of the document if there is one. With `selection` the caret does not go by the place. */
+  private goTo(p: Place, tr: Transaction, selection?: Selection): void {
     const { doc } = tr
     const block = blockOf(p, doc)
     const moved = p.from === undefined || block >= doc.childCount ? 0 : doc.resolve(0).posAtIndex(block, 0) - p.from
-    this.view.dispatch(tr.setSelection(Selection.near(doc.resolve(Math.max(0, Math.min(p.caret + moved, doc.content.size))))))
+    this.view.dispatch(tr.setSelection(selection ?? Selection.near(doc.resolve(Math.max(0, Math.min(p.caret + moved, doc.content.size))))))
     this.offscreen.drawAround(block)
     if (block || p.above) this.bringToTop({ block, above: p.above })
   }
@@ -657,11 +698,15 @@ export class Editor implements LiveContext {
     let b = 0
     while (b < old.childCount - a && b < doc.childCount - a && old.child(old.childCount - 1 - b).eq(doc.child(doc.childCount - 1 - b))) b++
     if (a < old.childCount || a < doc.childCount) {
-      const offset = (d: PMNode, i: number) => { let p = 0; for (let k = 0; k < i; k++) p += d.child(k).nodeSize; return p }
-      const tr = this.view.state.tr.replaceWith(offset(old, a), offset(old, old.childCount - b), doc.children.slice(a, doc.childCount - b))
+      const { tr, selection } = this.view.state
+      const [was, now] = [old.children.slice(a, old.childCount - b), doc.children.slice(a, doc.childCount - b)]
+      const start = old.resolve(0).posAtIndex(a, 0)
       const place = stay ? this.place : null
-      if (place) this.goTo(place, tr)
-      else this.view.dispatch(tr)
+      if (place) {
+        const after = replaceBlocks(tr, start, was, now)
+        const [$anchor, $head] = [selection.anchor, selection.head].map((at) => tr.doc.resolve(Math.max(0, Math.min(after(at), tr.doc.content.size))))
+        this.goTo(place, tr, selection instanceof TextSelection && !selection.empty ? TextSelection.between($anchor, $head) : Selection.near($head))
+      } else this.view.dispatch(tr.replaceWith(start, start + was.reduce((s, x) => s + x.nodeSize, 0), now))
     }
     // Same content, but the kept nodes are the old objects: line the origin up with them by index.
     const now = this.view.state.doc
@@ -1147,6 +1192,50 @@ export class Editor implements LiveContext {
     // The text differs from the file although it reads as the same document, so no document counts as saved.
     else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc
     this.jumpToOffset(head)
+  }
+}
+
+/** Puts `now` in the place of the blocks `was`, but leaves those alone that are in both. Returns where a position is afterwards. */
+function replaceBlocks(tr: Transaction, start: number, was: readonly PMNode[], now: readonly PMNode[]): (at: number) => number {
+  const known = new Map<string, PMNode[]>()
+  /** Equal blocks become the same one. */
+  const only = (x: PMNode): PMNode => {
+    const key = x.type.name + x.textContent
+    const list = known.get(key) ?? []
+    if (!list.length) known.set(key, list)
+    return list.find((y) => y.eq(x)) ?? (list.push(x), x)
+  }
+  const kept = [...common(was.map(only), now.map(only)), [was.length, now.length]]
+  /** In the document of before: where a change begins and ends, how much longer all is behind it, and the blocks. */
+  const parts: { from: number; to: number; shift: number; old: readonly PMNode[]; fresh: readonly PMNode[] }[] = []
+  let [i, k, pos, shift] = [0, 0, start, 0]
+  const size = (list: readonly PMNode[]) => list.reduce((s, x) => s + x.nodeSize, 0)
+  for (const [x, y] of kept) {
+    const [old, fresh] = [was.slice(i, x), now.slice(k, y)]
+    if (old.length || fresh.length) { parts.push({ from: pos, to: pos + size(old), shift, old, fresh }); shift += size(fresh) - size(old) }
+    pos += size(old) + (was[x]?.nodeSize ?? 0)
+    ;[i, k] = [x + 1, y + 1]
+  }
+  for (const p of [...parts].reverse()) tr.replaceWith(p.from, p.to, p.fresh)
+  return (at) => {
+    const p = parts.findLast((x) => x.from <= at)
+    if (!p) return at
+    if (at >= p.to) return at + p.shift + size(p.fresh) - size(p.old)
+    // In a block that has changed: at the same words.
+    let from = p.from
+    let index = 0
+    while (from + p.old[index].nodeSize <= at) from += p.old[index++].nodeSize
+    const old = p.old[index]
+    const alike = (x: PMNode) => { const [s, t] = [old.textContent, x.textContent]; let n = 0; while (n < s.length && s[n] === t[n]) n++; let m = 0; while (m < Math.min(s.length, t.length) - n && s.at(-1 - m) === t.at(-1 - m)) m++; return x.type === old.type ? n + m : -1 }
+    const to = p.fresh.length === p.old.length ? index : p.fresh.reduce((best, x, n) => (alike(x) > alike(p.fresh[best]) ? n : best), 0)
+    const next = p.fresh[to]
+    const base = p.from + p.shift + size(p.fresh.slice(0, to))
+    if (!next) return base
+    const inside = at - from - 1
+    const first = old.content.findDiffStart(next.content)
+    const last = old.content.findDiffEnd(next.content)
+    if (first === null || !last || inside <= first) return base + 1 + inside
+    return base + 1 + (inside >= last.a ? inside + last.b - last.a : first)
   }
 }
 

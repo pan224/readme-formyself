@@ -5,22 +5,27 @@
  */
 import { redoDepth, undoDepth } from 'prosemirror-history'
 import type { EditorState, Transaction } from 'prosemirror-state'
+import { addressKey } from '../../shared/addresses'
+import type { ImageRef } from './image-refs'
+
+/** New addresses: by `addressKey` of the old ones, or by the path of a file in lower case, seen from where the document was then. */
+export interface Renamed { addresses?: Readonly<Record<string, string>>; files?: ReadonlyMap<string, string>; doc?: string | null }
 
 /** What belongs to one document, to be put back when it is shown again. */
-export interface Renames { renames: ReadonlyMap<string, string>[]; undoAt: number[]; redoAt: number[] }
+export interface Renames { renames: Renamed[]; undoAt: number[]; redoAt: number[] }
 
 export interface Returned { at: number; ranges: [number, number][] }
 
 export class AddressHistory {
-  /** One entry for each time files were renamed: new addresses by old path, in lower case. */
-  private renames: ReadonlyMap<string, string>[] = []
+  /** One entry for each time files were renamed. */
+  private renames: Renamed[] = []
   /** How many renames there had been when each undo or redo step was recorded, by its depth. */
   private undoAt: number[] = []
   private redoAt: number[] = []
   private copied = { text: '', at: 0 }
   private pastedAt: number | null = null
 
-  constructor(dom: HTMLElement, private file: (src: string) => string | null) {
+  constructor(dom: HTMLElement, private file: (src: string, doc?: string | null) => string | null) {
     const copied = (e: ClipboardEvent) => { this.copied = { text: e.clipboardData?.getData('text/plain') ?? '', at: this.renames.length } }
     dom.addEventListener('copy', copied)
     dom.addEventListener('cut', copied)
@@ -35,7 +40,7 @@ export class AddressHistory {
   take(): Renames { const { renames, undoAt, redoAt } = this; return { renames, undoAt, redoAt } }
   /** What was copied before comes from another document, or from before the text was loaded anew. */
   put(r: Renames): void { Object.assign(this, r); this.copied = { text: '', at: 0 } }
-  rename(batch: ReadonlyMap<string, string>): void { this.renames.push(batch) }
+  rename(batch: Renamed): void { this.renames.push(batch) }
 
   /** Follows the undo history. Resolves with the text a transaction brought back from before the last renames, if any. */
   track(before: EditorState, tr: Transaction, after: EditorState): Returned | null {
@@ -58,12 +63,12 @@ export class AddressHistory {
     return { at, ranges }
   }
 
-  /** Today's address of an image that text from back then calls `src`, or null if it is still the same. */
-  current(src: string, at: number): string | null {
-    let to: string | null = null
-    for (const batch of this.renames.slice(at)) {
-      const next = batch.get(this.file((to ?? src).replace(/^<(.*)>$/, '$1'))?.toLowerCase() ?? '')
-      if (next) to = next
+  /** Today's address of what text from back then calls so, or null if it is still the same. */
+  current({ src, written, around }: Pick<ImageRef, 'src' | 'written' | 'around'>, at: number): string | null {
+    let to = null as string | null
+    for (const { addresses, files, doc } of this.renames.slice(at)) {
+      const now: string | undefined = to?.replace(/^<(.*)>$/, '$1')
+      to = addresses?.[addressKey(now ?? written, around)] ?? files?.get(this.file(now ?? src, doc)?.toLowerCase() ?? '') ?? to
     }
     return to
   }

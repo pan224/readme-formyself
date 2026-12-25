@@ -2,7 +2,7 @@ import { dialog, net, shell } from 'electron'
 import { exec } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants, existsSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -96,15 +96,17 @@ async function below(dir: string): Promise<string[]> {
   const all = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => [])
   return all.filter((x) => !x.isDirectory()).map((x) => join(x.parentPath, x.name))
 }
-/** Takes away what is left of folders whose files have gone: only empty ones, and those above them up to `stop`. */
+/**
+ * Takes away a folder whose files have gone, and those above it up to `stop`, as long as they are empty. Nothing else that is
+ * empty is touched: not what lies below them, which somebody may have made for later or, like git, needs, and no link to a folder
+ * elsewhere, which could be taken away whatever is in there.
+ */
 async function dropEmpty(dir: string, stop: string): Promise<void> {
-  const within = async (d: string): Promise<void> => {
-    for (const x of await readdir(d, { withFileTypes: true }).catch(() => [])) if (x.isDirectory()) await within(join(d, x.name))
+  for (let d = dir; inside(d, stop) && !same(d, stop); d = dirname(d)) {
+    if (!(await lstat(d).catch(() => null))?.isDirectory()) break
     // Refused if there is anything in it.
-    await rmdir(d).catch(() => {})
+    if (!await rmdir(d).then(() => true, () => false)) break
   }
-  await within(dir)
-  for (let d = dirname(dir); inside(d, stop) && !same(d, stop) && !existsSync(dir); d = dirname(d)) if (!await rmdir(d).then(() => true, () => false)) break
 }
 
 /** Writes a new file into `dir` through `put`, which must refuse to replace one. Returns its path. */
@@ -517,6 +519,12 @@ const otherNames = async (docPath: string, copyTo: string | null, text: string):
   return !pattern || isAbsolute(pattern) ? [] : (await Promise.all([...new Set([pattern, folderBeside(pattern)])].map((p) => foldersOfOtherNames(dirname(docPath), p, text)))).flat()
 }
 
+/** Takes back what `renameFolder` did. */
+export async function renameBack({ from, to, files, whole }: FolderMove, docPath: string): Promise<void> {
+  if (whole) { await rename(to, from); return }
+  for (const m of files) if (m.copy) await unlink(m.to).catch(() => {})
+  await moveAlong(files.filter((m) => !m.copy).map((m) => ({ from: m.to, to: m.from, copy: false })), docPath)
+}
 export interface FolderMove { from: string; to: string; files: FileMove[]; whole: boolean }
 /** The folder called after a document that is about to be named `target`, or null if there is none or the new name is taken: then its files stay, and the document leads to them as before. */
 export async function namedFolderOf(docPath: string, target: string, root: string | null): Promise<FolderMove | null> {

@@ -17,8 +17,8 @@ import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, 
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo, outlines, previewOf, targetsOf } from './links'
-import { addressesAfter, movedLinks, withFiles } from './moved'
-import { arrangeImages, carryImages, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameFolder, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
+import { addressesAfter, movedLinks, newAddresses, withFiles } from './moved'
+import { arrangeImages, carryImages, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameBack, renameFolder, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { Skills } from './skill'
@@ -272,39 +272,30 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
   } finally { doc.writing = false }
 }
 
-/** Changes addresses in a document, after what they lead to was moved. */
-async function mendLinks({ path, addresses }: MovedLinks): Promise<void> {
-  const open = whereOpen(path)
-  // What is not in the file yet, only the page can change.
-  if (open && (open.doc.dirty || open.doc.writing)) { tell(open.w, 'cmd', 'mendLinks', { id: open.doc.id, addresses }); return }
-  const file = await readDoc(path, open?.doc.encoding ?? undefined)
-  const content = mapAddresses(file.content, (address, around) => addresses[addressKey(address, around)])
-  if (content === file.content) return
-  if (settings.keepHistory) await history.keep(path, file.content, file.mtime)
-  if (open) open.doc.writing = true
-  try {
-    const now = { ...file, content, ...await writeText(path, content, file.encoding, file.bom) }
-    if (!open) return
-    open.doc.mtime = now.mtime
-    tell(open.w, 'file-changed', open.doc.id, now)
-  } finally { if (open) open.doc.writing = false }
-}
-
-/** Files of a document are elsewhere now: changes the document, and the page that shows it, unsaved or not. */
-async function followFiles(path: string, moves: ImageMove[]): Promise<void> {
-  // Before it is written: versions from before that time lead to where the files were.
-  void history.relocated(path, moves).catch(console.error)
+/**
+ * Something a document leads to was moved: changes the text in its file, and tells the page that shows it, which changes its own,
+ * unsaved or not. Whoever throws unsaved text away then has a document that leads to where things are.
+ */
+async function follow(path: string, moved: { moves?: ImageMove[]; addresses?: Record<string, string> }, change: (text: string) => string, keep: boolean): Promise<void> {
   const open = whereOpen(path)
   let saved: DocFile | null = null
   if (open) open.doc.writing = true
   try {
     const file = await readDoc(path, open?.doc.encoding ?? undefined)
-    const content = withFiles(file.content, path, moves)
+    const content = change(file.content)
+    if (content !== file.content && keep && settings.keepHistory) await history.keep(path, file.content, file.mtime)
     saved = content === file.content ? file : { ...file, content, ...await writeText(path, content, file.encoding, file.bom) }
     if (open) open.doc.mtime = saved.mtime
-  } catch (e) { console.error(e) } finally { if (open) open.doc.writing = false }
-  if (open) tell(open.w, 'cmd', 'filesMoved', { id: open.doc.id, moves, saved })
+  } catch (e) {
+    // Files can be moved back. Links that lead nowhere are of no use to anybody, and the page can try to save them itself.
+    if (!open || moved.moves) throw e
+  } finally { if (open) open.doc.writing = false }
+  if (open) tell(open.w, 'cmd', 'filesMoved', { id: open.doc.id, ...moved, doc: path, saved })
 }
+const mendLinks = ({ path, addresses }: MovedLinks): Promise<void> =>
+  follow(path, { addresses }, (text) => mapAddresses(text, (address, around) => addresses[addressKey(address, around)]), true)
+/** Files of a document are elsewhere now. */
+const followFiles = (path: string, moves: ImageMove[]): Promise<void> => follow(path, { moves }, (text) => withFiles(text, path, moves), false)
 
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
   return new Promise((done) => {
@@ -430,7 +421,7 @@ function registerIpc(): void {
     const folder = op === 'rename' && arg && isMarkdown(path) ? await namedFolderOf(path, join(dirname(path), arg), w.folder).catch(() => null) : null
     const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
     const r = await fileOp(op, path, arg)
-    if (r.ok && images) await moveAlong(images.moves, path)
+    const along = r.ok && images ? await moveAlong(images.moves, path) : []
     if (r.ok && r.path && (op === 'rename' || op === 'move')) { void history.moved(path, r.path).catch(console.error); void moveDrafts(path, r.path) }
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const { w: x, doc } of held.files) {
@@ -445,13 +436,30 @@ function registerIpc(): void {
       else tell(x, 'cmd', 'folderChanged', r.path ? r.path + x.folder!.slice(path.length) : dirname(path))
     }
     const moves = r.ok && r.path && folder ? await renameFolder(folder, path) : []
-    if (moves.length) await followFiles(r.path!, moves)
+    try {
+      if (moves.length) await followFiles(r.path!, moves)
+      // They are where they were, as seen from the document. That is of no help to addresses that begin with a drive.
+      if (along.length) await followFiles(r.path!, along)
+    } catch (e) {
+      console.error(e)
+      if (moves.length) await renameBack(folder!, r.path!).catch(console.error)
+      return { ...r, message: tr(`“${basename(r.path!)}”现在写不进去（${reason(e).replace(/。$/, '')}），${moves.length ? '它的图片文件夹保留原来的名字。' : '里面图片的完整路径没有跟着改。'}`, `"${basename(r.path!)}" cannot be written just now (${reason(e).replace(/\.$/, '')}). ${moves.length ? 'The folder of its images keeps the old name.' : 'Full paths of images in it stay as they were.'}`) }
+    }
+    // Versions from before that time lead to where the files were.
+    if (moves.length) void history.relocated(r.path!, moves).catch(console.error)
     return r
   })
-  handle('moved-links', (_w, from: string, to: string, folder: string) => movedLinks({ from, to }, folder))
+  handle('moved-links', async (w, from: string, to: string, folder: string, texts: { path: string; text: string }[]) => {
+    // Those of other windows, as of two seconds ago.
+    const others = (await draftsDone().then(pendingDrafts)).filter((d) => d.path && !w.docs.has(d.id)).map((d) => ({ path: d.path!, text: d.content }))
+    return movedLinks({ from, to }, folder, [...texts, ...others])
+  })
+  handle('addresses-from', (_w, from: string, to: string, addresses: Parameters<Bridge['addressesFrom']>[2]) => newAddresses(to, addresses, { from, to }))
   handle('mend-links', async (_w, list: MovedLinks[]) => {
     const failed: { path: string; message: string }[] = []
-    for (const x of list) await mendLinks(x).catch((e) => failed.push({ path: x.path, message: reason(e) }))
+    // Each waits for the disk most of the time.
+    const rest = [...list]
+    await Promise.all(Array.from({ length: 8 }, async () => { for (let x = rest.shift(); x; x = rest.shift()) { const { path } = x; await mendLinks(x).catch((e) => failed.push({ path, message: reason(e) })) } }))
     return failed
   })
   on('reveal', (_w, path: string) => shell.showItemInFolder(path))

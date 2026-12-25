@@ -75,12 +75,8 @@ interface Tab {
   fresh: Fresh | null
   /** How it was left. Null for the one in view, unless an earlier version of it is in view, see `App.version`. */
   left: { sheet: Sheet; pictures: Pictures } | null
-  /** What happened to its file while it was out of view; null if that is gone. */
-  news?: DocFile | null
-  /** Addresses in its unsaved text that have to be changed, because something was moved while it was out of view. */
-  addresses?: Record<string, string>
-  /** Files of it that got other places meanwhile. */
-  moves?: { moves: ImageMove[]; saved: DocFile | null }[]
+  /** What happened while it was out of view, in that order. */
+  later: (News | Moved)[]
   /** The folder in the side bar when it was left. */
   folder: string | null
   /** Where its file was before it was moved, also while it was out of view. */
@@ -88,6 +84,12 @@ interface Tab {
   /** The name of one of the texts in the help menu. */
   guide?: string
 }
+/** Its file was changed by another program; null if it is gone. */
+interface News { file: DocFile | null }
+/** Something its text leads to was moved, or was seen from another place: `doc` is the one it had then, `saved` what stands in its file since. */
+interface Moved { moves?: ImageMove[]; addresses?: Record<string, string>; doc: string; saved: DocFile | null }
+/** The last news of its file. Undefined if there are none. */
+const newsOf = ({ later }: Tab): DocFile | null | undefined => later.findLast((x): x is News => 'file' in x)?.file
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
 const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
 const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
@@ -201,7 +203,8 @@ export class App {
       src: (address) => this.editor.src(address),
       // By way of the main process, which remembers the folder for the next start.
       setFolder: (p) => window.cinnabar.openPath(p, false),
-      still: (work) => this.still(work),
+      // What is moved next has to find the links of the time before in their places.
+      still: (work) => this.following.then(() => this.still(work)),
       moved: (from, to) => {
         movePlaces(from, to)
         for (const tab of this.tabs) {
@@ -209,7 +212,7 @@ export class App {
           if (path && (samePath(path, from) || isInside(path, from))) this.setPath(tab, to + path.slice(from.length))
         }
       },
-      mendLinks: (from, to) => void this.follow(from, to).catch((e: Error) => { console.error(e); toast(e.message) }),
+      mendLinks: (from, to) => { this.following = this.following.then(() => this.follow(from, to)).catch((e: Error) => { console.error(e); toast(e.message) }) },
       trashed: (path) => void this.inTurn(async () => {
         for (const tab of this.tabs.filter((t) => t.file.path && (samePath(t.file.path, path) || isInside(t.file.path, path)))) {
           // Unsaved text is nowhere else.
@@ -550,7 +553,7 @@ export class App {
     const before = tab.file.path
     if (before) movePlaces(before, path)
     tab.file.path = path
-    if (tab.news) tab.news.path = path
+    for (const x of tab.later) { const f = 'file' in x ? x.file : x.saved; if (f) f.path = path }
     if (tab !== this.tab || tab.left) {
       if (tab.fresh?.file) tab.fresh.file.path = path
       else tab.movedFrom ??= before
@@ -581,14 +584,14 @@ export class App {
 
   private makeTab(fresh: Fresh, id: string = crypto.randomUUID(), temp = false): Tab {
     const file = fresh.file ? about(fresh.file) : { path: fresh.draft?.path ?? null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
-    return { id, file, gone: !!fresh.draft?.path && !fresh.file && !fresh.silent, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, folder: null, movedFrom: null }
+    return { id, file, gone: !!fresh.draft?.path && !fresh.file && !fresh.silent, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, later: [], folder: null, movedFrom: null }
   }
   /** By the time it is its turn, the tab may have been closed. */
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
     return this.inTurn(async () => { const tab = this.tabs.find((t) => t.id === id); if (tab) await work(tab) })
   }
   private textOf(tab: Tab): string { return tab.left ? this.editor.textOf(tab.left.sheet) : tab === this.tab ? this.editor.getText() : tab.fresh?.text ?? tab.fresh?.draft?.content ?? '' }
-  private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || tab.news === null }
+  private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || newsOf(tab) === null }
 
   private drawTabs(): void {
     const many = this.tabs.length > 1
@@ -639,9 +642,9 @@ export class App {
     this.wanted++
     this.setVersion(null)
     tab.used = ++this.clock
-    const { left, movedFrom, news, file: { path } } = tab
+    const { left, movedFrom, later, file: { path } } = tab
     tab.left = tab.movedFrom = null
-    tab.news = undefined
+    tab.later = []
     // First, because the row of tabs may come or go with it, and the text has another height then.
     this.drawTabs()
     if (left) {
@@ -659,11 +662,8 @@ export class App {
     this.toolbox.updateSoon()
     if (!$('history').contains(document.activeElement)) this.editor.focus()
     if (this.historyOpen) void this.listVersions()
-    if (news !== undefined) await this.externalChange(news)
-    const { moves } = tab
-    tab.moves = undefined
-    for (const m of moves ?? []) await this.followFiles(m.moves, m.saved)
-    if (tab.addresses) { await this.mendLinks(tab.addresses); tab.addresses = undefined }
+    // One after the other, as if it had been in view.
+    for (const [i, x] of later.entries()) await ('file' in x ? this.externalChange(x.file) : this.followMoved(x, i === later.length - 1))
   }
 
   private async showNow(tab: Tab): Promise<void> {
@@ -827,7 +827,7 @@ export class App {
       if (tab.fresh.file) this.keepText(tab, tab.fresh.file.content, f.content)
       tab.fresh.file = f
       tab.file = about(f)
-      tab.news = undefined
+      tab.later = []
       this.drawTabs()
       return
     }
@@ -836,8 +836,10 @@ export class App {
       // From now on its text is nowhere else.
       const content = tab.fresh?.file && !tab.fresh.draft ? tab.fresh.file.content : this.textOf(tab)
       window.cinnabar.saveDraft({ id: tab.id, path: tab.file.path, content, time: Date.now(), of: basis(tab.file) })
-    } else if (tab.news === null && !tab.unsaved) window.cinnabar.removeDraft(tab.id)
-    tab.news = f
+    } else if (newsOf(tab) === null && !tab.unsaved) window.cinnabar.removeDraft(tab.id)
+    // Only the last of several in a row matters.
+    if (tab.later.at(-1) && 'file' in tab.later.at(-1)!) tab.later.pop()
+    tab.later.push({ file: f })
     this.drawTabs()
   }
 
@@ -1042,11 +1044,18 @@ export class App {
     void window.cinnabar.openExternal(href, this.file.path)
   }
 
+  /** Done once no link is being changed any more after something was moved. */
+  private following: Promise<void> = Promise.resolve()
   /** Something in the folder has another name or place: links that lead there follow, and those that lead elsewhere from there as well. */
   private async follow(from: string, to: string): Promise<void> {
     const { settings: { linksOnMove, keepHistory }, sidebar: { folder } } = this
     if (linksOnMove === 'never' || !folder) return
-    const list = await window.cinnabar.movedLinks(from, to, folder)
+    const texts = this.tabs.filter((t) => t.file.path && this.isUnsaved(t)).map((t) => ({
+      path: t.file.path!,
+      // As it will be when it comes into view.
+      text: t.later.reduce((text, x) => ('addresses' in x && x.addresses ? mapAddresses(text, (address, around) => x.addresses![addressKey(address, around)]) : text), this.textOf(t))
+    }))
+    const list = await window.cinnabar.movedLinks(from, to, folder, texts)
     if (!list.length) return
     if (linksOnMove === 'ask') {
       const [a, b] = [from, to].map(basename)
@@ -1065,8 +1074,6 @@ export class App {
       ].filter(Boolean).join('\n')
       if (await window.cinnabar.confirm(what, detail, [tr('更新', 'Update'), tr('不更新', 'Don’t Update')]) !== 0) return
     }
-    // The main process has to know which documents are unsaved, also since the last key.
-    this.tellState()
     const failed = await window.cinnabar.mendLinks(list)
     const done = list.length - failed.length
     toast([
@@ -1074,28 +1081,22 @@ export class App {
       failed.length ? tr(`${failed.length} 篇没能更新：${basename(failed[0].path)}，${failed[0].message}`, `${failed.length} could not be updated: ${basename(failed[0].path)}, ${failed[0].message}`) : ''
     ].filter(Boolean).join(tr('；', '; ')))
   }
-  /** Files of the document in view are elsewhere, and `saved` is what stands in its own file since then. */
-  private async followFiles(moves: ImageMove[], saved: DocFile | null): Promise<void> {
+  /** The text of the document in view follows what was moved. With `last` its file says nothing newer than `saved`. */
+  private async followMoved({ moves, addresses, doc, saved }: Moved, last = true): Promise<void> {
     await this.finish()
+    // Changing the text would break off the word that is being written.
+    await this.editor.composed()
     const clean = !this.dirty
-    await this.images.relocate(moves)
+    const before = this.editor.getText()
+    if (moves) await this.images.relocate(moves, doc)
+    if (addresses && this.editor.readdress(addresses)) this.images.adopt(false)
     if (!clean) { this.onChange(true); return }
     const text = this.editor.getText()
-    if (saved && saved.content.replace(/\r\n?/g, '\n') === text.replace(/\r\n?/g, '\n')) this.editor.markSaved(text)
+    if (saved && (!last || saved.content.replace(/\r\n?/g, '\n') === text.replace(/\r\n?/g, '\n'))) this.editor.markSaved(text)
+    // The page has nothing to say about it, so what stands in the file is right.
+    else if (saved && text === before) await this.externalChange({ ...saved, path: this.file.path! })
     else await this.save({ quiet: true })
     this.syncState()
-  }
-  /** The same in text that is not in its file yet. */
-  private async mendLinks(addresses: Record<string, string>): Promise<void> {
-    await this.finish()
-    const clean = !this.dirty
-    const text = this.editor.getText()
-    const next = mapAddresses(text, (address, around) => addresses[addressKey(address, around)])
-    if (next === text) return
-    this.editor.replaceText(next, true)
-    this.images.adopt(false)
-    this.onChange(true)
-    if (clean) await this.save({ quiet: true })
   }
 
   private dropFiles(files: File[], pos: number): boolean {
@@ -1190,7 +1191,9 @@ export class App {
     requestClose: (how) => {
       if (this.closing) { if (how === 'ask') window.cinnabar.mainCommand('closeCancelled'); return }
       this.closing = true
-      void this.inTurn(async () => {
+      // Links in other documents are still being changed. Leaving now would leave the rest of them as they were.
+      const wait = setTimeout(() => toast(tr('正在更新其他文档里的链接，完成后就关闭…', 'Updating links in other documents, then closing…')), 600)
+      void this.following.then(() => clearTimeout(wait)).then(() => this.inTurn(async () => {
         await this.finish()
         if (how !== 'agreed') this.givenUp.clear()
         for (const tab of [this.tab, ...this.tabs.filter((t) => t !== this.tab)]) {
@@ -1203,24 +1206,26 @@ export class App {
         this.draftSoon.cancel()
         for (const { id } of this.tabs) window.cinnabar.removeDraft(id)
         window.cinnabar.closeWindow(true)
-      }).finally(() => { this.closing = false })
+      })).finally(() => { this.closing = false })
     },
     new: () => void this.inTurn(() => this.add({ file: null }, { beside: true })),
     close: () => void this.inTurn(() => this.closeNow(this.tab)),
     nextTab: () => this.stepTab(1),
     prevTab: () => this.stepTab(-1),
     showDoc: (x) => { const { id, heading } = x as { id: string; heading?: string }; void this.withTab(id, async (tab) => { await this.showNow(tab); this.jump({ heading }) }) },
-    mendLinks: (x) => {
-      const { id, addresses } = x as { id: string; addresses: Record<string, string> }
-      void this.withTab(id, async (tab) => { if (tab === this.tab && !tab.left) await this.mendLinks(addresses); else tab.addresses = { ...tab.addresses, ...addresses } })
-    },
     filesMoved: (x) => {
-      const { id, moves, saved } = x as { id: string; moves: ImageMove[]; saved: DocFile | null }
+      const { id, ...moved } = x as Moved & { id: string }
+      const { saved } = moved
       const tab = this.tabs.find((t) => t.id === id)
       if (!tab) return
       // At once: a save that comes before it is the turn of this would take the change for one by somebody else.
       if (saved) { tab.file.mtime = saved.mtime; if (tab.fresh?.file) tab.fresh.file.mtime = saved.mtime }
-      void this.withTab(id, async (tab) => { if (tab === this.tab && !tab.left) await this.followFiles(moves, saved); else (tab.moves ??= []).push({ moves, saved }) })
+      void this.withTab(id, async (tab) => {
+        if (tab === this.tab && !tab.left) await this.followMoved(moved)
+        // It was never shown, so nothing on the page has to follow.
+        else if (saved && tab.fresh && !tab.fresh.draft) tab.fresh.file = saved
+        else tab.later.push(moved)
+      })
     },
     saveTabs: () => void this.inTurn(async () => {
       const { tab } = this

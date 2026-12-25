@@ -50,6 +50,7 @@ const bridge: Bridge = {
   clearHistory: call('clear-history'),
   fileOp: call('file-op'),
   movedLinks: call('moved-links'),
+  addressesFrom: call('addresses-from'),
   mendLinks: call('mend-links'),
   reveal: send('reveal'),
   openExternal: call('open-external'),

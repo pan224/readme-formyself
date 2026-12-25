@@ -9,7 +9,7 @@ import { hasInline, n } from '../editor/schema'
 import { knownGround, saysHow } from '../editor/paper'
 import { isName } from '../editor/picture'
 import { altOf as wordsOf, asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAlt, withAttrs, withStyle, type Img } from '../editor/tags'
-import { addressKey, mapAddresses } from '../../shared/addresses'
+import { addressKey, mapAddresses, type Around } from '../../shared/addresses'
 import { mentionCounter, ownFolders, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
@@ -183,7 +183,9 @@ export class ImageActions {
     const next = new Map(moves.map((m) => [m.from, m.to]))
     for (const m of moves) if (m.original !== undefined) { const src = m.to.replace(/^<(.*)>$/, '$1'); this.managed.set(this.file(src)!.toLowerCase(), { original: m.original, src }) }
     this.waiting.clear()
-    const changed = this.editor.setAddresses((r) => next.get(r.src), true) > 0
+    let changed = this.editor.setAddresses((r) => next.get(r.src), true) > 0
+    // All else it leads to stays where it was: documents, attachments, and pictures that are named elsewhere, as behind `[name]:`.
+    if (from) changed = this.editor.readdress(await window.cinnabar.addressesFrom(from, to, this.addresses())) || changed
     this.adopt(false)
     // Images copied under the same relative address were looked for before they arrived.
     for (const r of this.editor.imageRefs()) { const key = this.file(r.src)?.toLowerCase(); if (key) this.editor.imageVersions.set(key, (this.editor.imageVersions.get(key) ?? 0) + 1) }
@@ -191,21 +193,21 @@ export class ImageActions {
     return changed
   }
 
-  /** Files of the document lie elsewhere now, given by their paths: the text leads there, and what undoing brings back does too. */
-  async relocate(moves: ImageMove[]): Promise<void> {
-    const docPath = this.docPath()
-    if (!docPath || !moves.length) return
-    const refs = this.editor.imageRefs()
-    const found: { address: string; around: 'brackets' | 'bare' | 'attribute' }[] = refs.map((r) => ({ address: r.src, around: 'attribute' }))
+  /** Every address in the document, as it is written. */
+  private addresses(): { address: string; around: Around }[] {
+    const found: { address: string; around: Around }[] = this.editor.imageRefs().map((r) => ({ address: r.written, around: r.around }))
     mapAddresses(this.editor.getText(), (address, around) => { found.push({ address, around }); return null })
-    const { addresses, files } = await window.cinnabar.addressesAfter(docPath, found, moves)
-    // As the author wrote them, where they stand in the text.
-    const written = new Map(refs.map((r) => [this.file(r.src)?.toLowerCase(), addresses[addressKey(r.src, 'attribute')]]))
-    await this.follow(files.map((m) => ({ from: m.from, to: written.get(this.file(m.from)?.toLowerCase()) ?? m.to })))
-    // Those that stand elsewhere, as in `[name]: …`.
-    const text = this.editor.getText()
-    const rest = mapAddresses(text, (address, around) => addresses[addressKey(address, around)])
-    if (rest !== text) this.editor.replaceText(rest, true)
+    return found
+  }
+
+  /**
+   * Files of the document lie elsewhere now, given by their paths: the text leads there, and what undoing brings back does too.
+   * `doc` is where the document was at that time, by which its addresses are read: it may have been moved again since.
+   */
+  async relocate(moves: ImageMove[], doc = this.docPath()): Promise<void> {
+    if (!doc || !moves.length) return
+    const { addresses, files } = await window.cinnabar.addressesAfter(doc, this.addresses(), moves)
+    await this.follow(files, doc, addresses)
   }
 
   /** Before a save: brings files from the folder of older versions into that of the document. Resolves as `arrange` does. */
@@ -227,8 +229,8 @@ export class ImageActions {
     }
   }
 
-  /** Points the text to the new names of renamed files. */
-  private async follow(moves: ImageMove[]): Promise<void> {
+  /** Points the text to the new names of renamed files, as they are seen from `doc`. In `addresses` is how to write them where the author has a way of their own. */
+  private async follow(moves: ImageMove[], doc = this.docPath(), addresses: Record<string, string> = {}): Promise<void> {
     const versions = this.editor.imageVersions
     const list = moves.map((m) => ({ key: this.file(m.from)!.toLowerCase(), to: m.to, path: this.file(m.to.replace(/^<(.*)>$/, '$1'))! }))
     // The user is waiting for the save, and until it is done the file on disk names pictures that are gone: no longer than needed.
@@ -248,9 +250,10 @@ export class ImageActions {
       return seen.has(m.key) ? img.decode().catch(() => {}) : loaded
     }))
     await Promise.race([ready, new Promise((r) => setTimeout(r, 400))])
-    const next = new Map(list.map((m) => [m.key, m.to]))
-    this.editor.addresses.rename(next)
-    this.editor.setAddresses((r) => next.get(this.file(r.src)?.toLowerCase() ?? ''), true)
+    const then = (src: string) => localFile(src, { ...this.editor.paths(), docPath: doc })?.toLowerCase() ?? ''
+    const files = new Map(moves.map((m) => [then(m.from), m.to]))
+    this.editor.addresses.rename({ addresses, files, doc })
+    this.editor.setAddresses((r) => addresses[addressKey(r.written, r.around)] ?? files.get(then(r.src)), true, (address, around) => addresses[addressKey(address, around)])
     // Until the page has taken them over, the browser may forget pictures nobody holds.
     setTimeout(() => { held.length = 0 }, 1000)
   }

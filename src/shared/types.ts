@@ -415,8 +415,10 @@ export interface Bridge {
   historySize(): Promise<number>
   /** Asks first. Returns what is left. */
   clearHistory(): Promise<number>
-  /** Documents in `folder` whose links or pictures have to follow a file or folder that was moved. */
-  movedLinks(from: string, to: string, folder: string): Promise<MovedLinks[]>
+  /** Documents in `folder` whose links or pictures have to follow a file or folder that was moved. `texts` are those not saved yet. */
+  movedLinks(from: string, to: string, folder: string, texts: { path: string; text: string }[]): Promise<MovedLinks[]>
+  /** What addresses in a text have to be once it stands in the document `to` instead of `from`, by `addressKey`. */
+  addressesFrom(from: string, to: string, addresses: { address: string; around: 'brackets' | 'bare' | 'attribute' }[]): Promise<Record<string, string>>
   /** Changes these addresses, in the files or in what is open and unsaved. Resolves to what could not be done. */
   mendLinks(list: MovedLinks[]): Promise<{ path: string; message: string }[]>
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
