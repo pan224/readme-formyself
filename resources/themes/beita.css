@@ -10,7 +10,9 @@
   --syn-string: #a8b894; --syn-link: #cda58a; --syn-comment: #858078; --syn-meta: #a8a39a; --syn-tag: #cf9a90; --syn-header: #f6f3ec;
   --heading-font: Constantia, LiSu, STLiti, var(--kai);
 }
-#content, body.typora-export { background: local url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 -.17'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23n)' opacity='.3'/%3E%3C/svg%3E"); }
+/* The grain of the stone, also behind pictures that are printed on it. */
+:root { --stone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 -.17'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23n)' opacity='.3'/%3E%3C/svg%3E"); --paper: var(--stone) var(--bg-color); }
+#content, body.typora-export { background: local var(--stone); }
 body.typora-export { background-color: var(--bg-color); }
 #write { max-width: 760px; font-variant-numeric: lining-nums; padding-top: 48px; font-family: Constantia, var(--song); font-size: 1.05em; line-height: 1.95; }
 #write :is(h1, h2, h3, h4, h5, h6) { color: #f6f3ec; font-weight: 400; }

@@ -11,6 +11,9 @@ import { eachBlock } from './block-decorations'
 import { columnStyles } from './columns'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { later } from './later'
+import { groundOf, knownGround, printOn, saysHow } from './paper'
+import { perBlock } from './per-block'
+import { captionOf, figureWord, placeImage, type Caption } from './picture'
 import { hasInline, isSourceBlock, n } from './schema'
 import { linkDefs } from './parse'
 import { isReadOnly } from './read-only'
@@ -21,6 +24,8 @@ import { tr as t } from '../../shared/i18n'
 export interface LiveContext {
   inline(): Omit<InlineOptions, 'refs' | 'notes'>
   src(src: string): string
+  /** What is done with pictures beyond showing them. */
+  pictures(): { onPaper: boolean; captions: boolean }
 }
 
 interface LiveState {
@@ -100,31 +105,6 @@ function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; notes: Set<stri
   return { refs, notes, key }
 }
 
-const SIDES = ['top', 'right', 'bottom', 'left']
-/** Properties that place an image in its line. They have to be on the frame around it. */
-const PLACE = ['zoom', 'display', 'clear', ...SIDES.map((k) => `margin-${k}`), 'vertical-align']
-/** What is around the picture itself but counts for its place, so a share of the width does not include it. */
-const EDGE = SIDES.flatMap((k) => [`padding-${k}`, `border-${k}-width`, `border-${k}-style`, `border-${k}-color`])
-
-/** Makes an image in its frame `wrap` stand where it would without one, as in an exported page. */
-function placeImage(wrap: HTMLElement, img: HTMLImageElement, attrs: Record<string, string>): void {
-  const [outer, own] = [wrap.style, img.style]
-  const move = (keys: string[]) => { for (const k of keys) { const v = own.getPropertyValue(k); if (v) { outer.setProperty(k, v); own.removeProperty(k) } } }
-  for (const k of ['width', 'height', 'align', 'border', 'hspace', 'vspace']) if (attrs[k]) img.setAttribute(k, attrs[k])
-  // The frame is in the line already.
-  if (own.display === 'inline') own.display = ''
-  move(PLACE)
-  // The frame ends where the picture ends then, not at a line of its own below it.
-  if (/^(?:baseline|sub|super|calc|[-.\d])/.test(outer.verticalAlign)) own.verticalAlign = 'baseline'
-  const side = own.cssFloat || /^(?:left|right)$/i.exec(attrs.align ?? '')?.[0].toLowerCase()
-  if (side) { outer.cssFloat = side; own.cssFloat = ''; img.removeAttribute('align') }
-  move(['max-width', 'min-width'].filter((k) => own.getPropertyValue(k).includes('%')))
-  if (outer.minWidth) own.minWidth = '100%'
-  const share = /^\s*([\d.]+)%/.exec(attrs.width ?? '')?.[1]
-  const width = own.width || (share ? `${share}%` : '')
-  if (width.includes('%')) { move(EDGE); outer.width = width; own.width = '100%' } else if (outer.display === 'block') outer.width = 'fit-content'
-}
-
 /** An SVG file that says nothing about its size is as wide as the text. Within a frame that waits for its width it would be nothing. */
 function fillIfEmpty(wrap: HTMLElement): void {
   const line = wrap.parentElement
@@ -138,7 +118,18 @@ function fillIfEmpty(wrap: HTMLElement): void {
   look.observe(line)
 }
 
-function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, alone: boolean, ctx: LiveContext) {
+/** Prints a picture on the paper if its ground is light. It is not seen before that is known, at night it would flash. */
+function print(wrap: HTMLElement, img: HTMLImageElement, url: string): void {
+  const known = knownGround(url)
+  if (known !== undefined) { printOn(wrap, known); return }
+  wrap.classList.add('md-image-wait')
+  const show = () => wrap.classList.remove('md-image-wait')
+  img.addEventListener('load', () => setTimeout(show, 500))
+  img.addEventListener('error', show)
+  later(wrap, () => void groundOf(url).then((g) => { printOn(wrap, g); show() }))
+}
+
+function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, alone: boolean, caption: Caption | null, ctx: LiveContext) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const wrap = document.createElement('span')
     wrap.className = alone ? 'md-image md-image-alone' : 'md-image'
@@ -155,8 +146,15 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
       wrap.classList.remove('md-img-error')
       if (/\.svg\b|^data:image\/svg/i.test(href)) fillIfEmpty(wrap)
     }
-    if (href) img.src = ctx.src(href)
-    else img.onerror(new Event('error'))
+    if (caption) {
+      wrap.dataset.caption = caption.text
+      if (caption.numbered) wrap.dataset.word = figureWord()
+    }
+    if (href) {
+      const url = ctx.src(href)
+      if (ctx.pictures().onPaper && !saysHow(attrs.style)) print(wrap, img, url)
+      img.src = url
+    } else img.onerror(new Event('error'))
     wrap.append(img)
     wrap.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
@@ -230,6 +228,10 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
     out.push(Decoration.widget(start + at, dom, { side: -1, key, ignoreSelection: true, marks: [] }))
 
   /** An image that is alone has its source above it, so that it stays where it is when it is clicked. */
+  const { onPaper, captions } = ctx.pictures()
+  const caption = captions ? captionOf(node, nodes) : null
+  /** What else a picture is drawn by. */
+  const more = `${onPaper}:${caption ? `${caption.numbered}:${caption.text}` : ''}`
   const isAlone = (x: InlineNode) => !text.slice(0, x.from).trim() && !text.slice(x.to).trim()
   const source = (x: InlineNode) => (isAlone(x) ? 'md-meta md-image-src md-image-line' : 'md-meta md-image-src')
   const visit = (list: InlineNode[], insideLink: boolean) => {
@@ -265,7 +267,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
           inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}`, imageWidget(x.href!, alt, x.title!, {}, false, ctx))
+          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}:${more}`, imageWidget(x.href!, alt, x.title!, {}, false, caption, ctx))
           break
         }
         case 'autolink': case 'url':
@@ -306,7 +308,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
             inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-            wid(x.to, `h:${ctx.src(a.src ?? '')}:${isAlone(x)}:${x.attrs}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, isAlone(x), ctx))
+            wid(x.to, `h:${ctx.src(a.src ?? '')}:${isAlone(x)}:${x.attrs}:${more}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, isAlone(x), caption, ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }
       }
@@ -488,6 +490,48 @@ export const focusMarks = (): Plugin => new Plugin({
     }
   }
 })
+
+/** Where in a block the paragraphs are whose picture has a number, counted from its start. */
+const numberedIn = perBlock((block, opts) => {
+  const out: number[] = []
+  const look = (node: PMNode, at: number) => {
+    if (node.type === n.paragraph && /!\[|<img/i.test(node.textContent) && captionOf(node, parseInline(node.textContent, opts))?.numbered) out.push(at)
+  }
+  look(block, 0)
+  if (!block.isTextblock) block.descendants((node, pos) => { look(node, pos + 1); return !node.isTextblock && node.type !== n.table })
+  return out
+})
+/** Numbers the pictures. A number stands on the paragraph, so that the picture itself need not be made anew when it changes. */
+export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; at: number[] }> {
+  const find = (state: EditorState): number[] => {
+    const at: number[] = []
+    if (!ctx.pictures().captions) return at
+    const opts = inlineOptions(state, ctx)
+    state.doc.forEach((block, offset) => { for (const x of numberedIn(block, opts)) at.push(offset + x) })
+    return at
+  }
+  const full = (state: EditorState, at = find(state)) => ({
+    at, deco: DecorationSet.create(state.doc, at.map((pos, i) => Decoration.node(pos, pos + state.doc.nodeAt(pos)!.nodeSize, { style: `--figure: ${i + 1}` })))
+  })
+  const key = new PluginKey<{ deco: DecorationSet; at: number[] }>('figure-numbers')
+  return new Plugin({
+    key,
+    state: {
+      init: (_c, state) => full(state),
+      apply(tr, prev, _old, state) {
+        const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
+        if (!tr.docChanged && !meta) return prev
+        const at = find(state)
+        const moved = prev.at.map((x) => tr.mapping.map(x))
+        // Mostly the same pictures as before, a little further down. And an input method is not disturbed.
+        const same = at.length === moved.length && at.every((x, i) => x === moved[i]) || tr.getMeta('composition') !== undefined && !meta
+        if (meta === 'all' || tr.steps.length > MANY || !same) return full(state, at)
+        return !tr.docChanged || !moved.length ? prev : { deco: prev.deco.map(tr.mapping, tr.doc), at: moved }
+      }
+    },
+    props: { decorations: (state) => key.getState(state)!.deco }
+  })
+}
 
 const columnsKey = new PluginKey<DecorationSet>('table-columns')
 

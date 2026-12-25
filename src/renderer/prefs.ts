@@ -100,6 +100,9 @@ const pages: [string, () => HTMLElement[]][] = [
     check('spellcheck', tr('检查拼写', 'Check spelling')), select('spellLanguage', tr('词典', 'Dictionary'), [['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'], ['ru', 'Русский']])
   ]],
   [tr('图像', 'Image'), () => [
+    title(tr('显示', 'On the Page')),
+    check('picturesOnPaper', tr('浅底图片融入纸面', 'Print pictures with a light ground on the paper'), tr('白底的曲线图、截图用纸面的颜色作底，黑夜主题里变成深底浅线，色相不变。照片不处理；不想这样的图片，在它上面点右键取消“融入纸面”。文件本身不变。', 'Charts and screenshots on white take the colour of the page, and at night they are light on dark with the same hues. Photos stay as they are. To leave out a single picture, right-click it. Files are not changed.')),
+    check('pictureCaptions', tr('在图片下方显示说明', 'Show captions below pictures'), tr('单独成行的图片，把方括号里写的说明显示为“图 1　……”，按顺序编号。说明只是文件名时不显示。', 'For a picture on a line of its own, what is written in its brackets is shown as “Figure 1 …”, numbered in order. The name of a file is not shown.')),
     title(tr('插入图片时', 'When Inserting Images')),
     select('imageInsertAction', tr('操作', 'Action'), [['copyToFolder', tr('复制到下面的文件夹', 'Copy to the folder below')], ['copyToAssets', tr('复制到 ./assets', 'Copy to ./assets')], ['copyToNamedAssets', tr('复制到 ./${filename}.assets', 'Copy to ./${filename}.assets')], ['none', tr('不复制，引用原位置', 'Leave them where they are')], ['upload', tr('上传图片', 'Upload image')]]),
     text('imageFolder', tr('图片文件夹', 'Image folder'), './image_md', tr('从文档所在位置算起，可使用 ${filename}', 'Counted from the document; ${filename} is available')),

@@ -7,5 +7,5 @@
 #write h2 { font-size: 1.6em; padding-bottom: .25em; border-bottom: 1px solid #e3e6ea; }
 #write h3 { font-size: 1.35em; } #write h4 { font-size: 1.15em; } #write h6 { color: #6b737c; }
 #write blockquote { border-left-width: 4px; }
-#write table tr:nth-child(2n + 1) td { background: #fafbfc; }
+#write table tr:nth-child(2n + 1) td { --paper: #fafbfc; background: #fafbfc; }
 #write a { text-decoration: none; } #write a:hover { text-decoration: underline; }

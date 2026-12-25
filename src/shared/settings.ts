@@ -8,6 +8,8 @@ export const defaultSettings: Settings = {
   autoSave: false,
   keepHistory: true,
   linksOnMove: 'ask',
+  picturesOnPaper: true,
+  pictureCaptions: true,
   colorMode: 'system',
   theme: 'sujian',
   darkTheme: 'night',

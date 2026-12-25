@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { assert, output, suite } from './harness.mjs'
 
@@ -60,11 +60,16 @@ await suite('documents', {
   },
   ...(hasPandoc ? {
     'exports Word and EPUB through Pandoc': async (t) => {
-      await t.load('# T\n\n**b** $x^2$\n\n| a |\n|---|\n| 1 |\n')
+      await t.load('# T\n\n**b** $x^2$\n\n| a |\n|---|\n| 1 |\n\n![滚转角](data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=)\n')
       const done = await Promise.all(['docx', 'epub', 'latex'].map((f) => t.page.evaluate((x) => window.__app.export(x), f)))
       assert.ok(done.every(Boolean), String(done))
       assert.equal(readFileSync(join(output, 'pandoc.docx')).subarray(0, 2).toString(), 'PK')
-      assert.match(readFileSync(join(output, 'pandoc.latex'), 'utf8'), /\\textbf\{b\}/)
+      const latex = readFileSync(join(output, 'pandoc.latex'), 'utf8')
+      assert.match(latex, /\\textbf\{b\}/)
+      // LaTeX counts the figures itself, Word gets the number with the caption.
+      assert.match(latex, /\\caption\{滚转角\}/)
+      const word = execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'), ['-xOf', join(output, 'pandoc.docx'), 'word/document.xml'], { encoding: 'utf8' })
+      assert.match(word.slice(word.indexOf('"ImageCaption"')).replace(/<[^>]*>/g, ''), /图 1　滚转角/)
     },
     'imports HTML through Pandoc': async (t) => {
       await t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, join(t.work, 'in.html'))

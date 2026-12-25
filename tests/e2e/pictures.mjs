@@ -3,6 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
+/** Lines on white, as a program for charts draws them. */
+const chart = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="100%" height="100%" fill="#fff"/><path d="M10 10V190H390M20 150L150 40L260 120L380 30" fill="none" stroke="#1f5fbf" stroke-width="5"/></svg>'
 const svg = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="teal"/></svg>`
 /** What the picture should measure: [distance from the left, width, height] in a text 760 wide. */
 const CASES = {
@@ -49,6 +51,17 @@ const CASES = {
   '<img src=small.svg width=100>': [0, 100, 50],
   '<img alt="a > b" src="small.svg">': [0, 200, 100],
   '<p><img src="small.svg"> 字</p>': [0, 200, 100],
+  '![说明](small.svg)': [0, 200, 100],
+  '![说明](chart.svg)': [0, 400, 200],
+  '![](chart.svg)': [0, 400, 200],
+  '文字 ![](chart.svg) 文字': null,
+  '<img src="chart.svg" alt="说明" width="50%" style="display:block;margin:0 auto" />': [190, 380, 190],
+  '<img src="chart.svg" alt="说明" style="zoom:50%" />': [0, 200, 100],
+  '<img src="formula.svg" alt="小图下面的一段比图长得多的说明" />': [0, 40, 24],
+  '<div align="center">\n\n![说明](chart.svg)\n\n</div>': [180, 400, 200],
+  '- 甲\n\n  ![说明](small.svg)\n- 乙': null,
+  '> ![说明](chart.svg)': null,
+  '| ![说明](chart.svg) |\n| --- |\n| ![](small.svg) |': null,
   '<div align="center">\n\n## 标题\n\n- 甲\n- 乙\n\n```js\nlet a\n```\n\n</div>': null
 }
 const COLUMN = '#write { width: 760px !important; max-width: none !important; padding-left: 0 !important; padding-right: 0 !important; } #write > hr { clear: both; }'
@@ -67,7 +80,7 @@ const measure = `(() => {
   })
 })()`
 
-await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100), 'formula.svg': svg(40, 24), 'free.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="100%" height="100%" fill="teal"/></svg>' }, open: 'a.md' }, {
+await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100), 'chart.svg': chart, 'formula.svg': svg(40, 24), 'free.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="100%" height="100%" fill="teal"/></svg>' }, open: 'a.md' }, {
   'stand where they do in an exported page': async (t) => {
     await t.page.addStyleTag({ content: COLUMN })
     await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1100, 800))
@@ -93,6 +106,78 @@ await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sm
       assert.ok(Math.abs(here[i].height - there[i].height) <= 1, `${md}: ${here[i].height} here, ${there[i].height} exported`)
       if (CASES[md]) assert.deepEqual(here[i].images[0].slice(0, 3), CASES[md], md)
     })
+  },
+  'on white are printed on the paper, by day and at night, and each can be left out': async (t) => {
+    const look = () => t.page.evaluate(() => [...document.querySelectorAll('#write .md-image')].map((x) => { const s = getComputedStyle(x.querySelector('img')); return `${x.classList.contains('md-on-paper')} ${s.mixBlendMode} ${s.filter !== 'none'} ${s.visibility}` }))
+    const until = async (want) => { for (let i = 0; i < 80 && String(await look()) !== String(want); i++) await t.page.waitForTimeout(25); assert.deepEqual(await look(), want) }
+    await t.load('![](chart.svg)\n\n![](small.svg)\n\n字\n')
+    await until(['true multiply false visible', 'false normal false visible'])
+    const page = (format) => t.page.evaluate((f) => window.__app.exportHtml(f), format)
+    assert.equal((await page('html')).match(/class="md-image md-on-paper md-art"/g)?.length, 1)
+    // The paper of a page is as white as the picture.
+    assert.doesNotMatch(await page('pdf'), /class="md-image/)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ colorMode: 'dark' }))
+    await until(['true screen true visible', 'false normal false visible'])
+    assert.match(await page('image'), /class="md-image md-on-paper md-art"/)
+    assert.doesNotMatch(await page('pdf'), /class="md-image/)
+    // What it looks like: the ground is the paper, to the dot.
+    const { x, y } = await t.page.locator('.md-image').first().boundingBox()
+    const png = (await t.page.screenshot({ clip: { x: x - 20, y: y + 100, width: 40, height: 4 } })).toString('base64')
+    const colours = await t.page.evaluate(async (s) => {
+      const b = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob())
+      const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0)
+      return [4, 24].map((at) => [...c.getImageData(at, 2, 1, 1).data].join())
+    }, png)
+    assert.equal(colours[0], colours[1])
+    await t.page.locator('.md-image').first().click()
+    await t.cmd('imageOnPaper')
+    assert.equal(await t.text(), '<img src="chart.svg" alt="" style="mix-blend-mode:normal" />\n\n![](small.svg)\n\n字\n')
+    await until(['false normal false visible', 'false normal false visible'])
+    assert.doesNotMatch(await page('html'), /class="md-image/)
+    await t.cmd('imageOnPaper')
+    assert.equal(await t.text(), '![](chart.svg)\n\n![](small.svg)\n\n字\n')
+    await until(['true screen true visible', 'false normal false visible'])
+    // There is nothing to choose for one that is not on white.
+    await t.page.locator('.md-image').nth(1).click()
+    await t.cmd('imageOnPaper')
+    assert.equal(await t.text(), '![](chart.svg)\n\n![](small.svg)\n\n字\n')
+    await t.page.evaluate(() => window.cinnabar.setSettings({ picturesOnPaper: false }))
+    await until(['false normal false visible', 'false normal false visible'])
+    await t.page.evaluate(() => window.cinnabar.setSettings({ picturesOnPaper: true, colorMode: 'light' }))
+  },
+  'that stand alone show what their text says, numbered in order': async (t) => {
+    const shown = () => t.page.evaluate(() => [...document.querySelectorAll('#write .md-image')].map((x) => {
+      const s = getComputedStyle(x, '::after')
+      return s.content === 'none' ? '' : (x.dataset.word ? `${x.dataset.word} ${s.getPropertyValue('--figure')}　` : '') + x.dataset.caption
+    }))
+    await t.load('![甲](small.svg)\n\n> - ![乙](chart.svg)\n\n![image](small.svg)\n\n![图 8 自己编号](small.svg)\n\n行内 ![丙](small.svg)\n\n![丁](small.svg)\n')
+    assert.deepEqual(await shown(), ['图 1　甲', '图 2　乙', '', '图 8 自己编号', '', '图 3　丁'])
+    const captions = async (format) => (await t.page.evaluate((f) => window.__app.exportHtml(f), format)).match(/(?<=class="md-caption">)[^<]*/g)
+    for (const f of ['html', 'pdf']) assert.deepEqual(await captions(f), ['图 1　甲', '图 2　乙', '图 8 自己编号', '图 3　丁'], f)
+    assert.equal(await captions('html-plain'), null)
+    // The numbers follow, and the pictures are not drawn again for that, except in the block that moves up.
+    await t.page.evaluate(() => { document.querySelectorAll('#write .md-image img').forEach((i) => { i.kept = true }) })
+    await t.caret('行内', 0)
+    await t.page.evaluate(() => { const { view } = window.__app.editor; view.dispatch(view.state.tr.delete(0, view.state.doc.child(0).nodeSize)) })
+    assert.deepEqual(await shown(), ['图 1　乙', '', '图 8 自己编号', '', '图 2　丁'])
+    assert.ok(await t.page.evaluate(() => [...document.querySelectorAll('#write .md-image img')].slice(1).every((i) => i.kept)))
+    await t.press('Control+z')
+    assert.deepEqual((await shown()).filter(Boolean), ['图 1　甲', '图 2　乙', '图 8 自己编号', '图 3　丁'])
+    // Text beside a picture makes it a part of the line.
+    await t.caret('![丁](small.svg)', 0)
+    await t.page.keyboard.type('看')
+    assert.equal((await shown()).at(-1), '')
+    await t.press('Backspace')
+    assert.equal((await shown()).at(-1), '图 3　丁')
+    await t.page.evaluate(() => window.cinnabar.setSettings({ pictureCaptions: false }))
+    assert.deepEqual((await shown()).filter(Boolean), [])
+    assert.equal(await captions('html'), null)
+    await t.page.evaluate(() => window.cinnabar.setSettings({ pictureCaptions: true }))
+    assert.equal((await shown())[0], '图 1　甲')
+    // No caption below a picture that is not there.
+    await t.load('![甲](none.png)\n')
+    await t.page.waitForSelector('.md-img-error')
+    assert.doesNotMatch((await t.page.evaluate(() => getComputedStyle(document.querySelector('.md-img-error'), '::after').content)), /counter|甲/)
   },
   'stay where they are when clicked': async (t) => {
     await t.load('前面\n\n<div align="center"><img src="big.svg" width="40%" /></div>\n\n后面\n')

@@ -55,6 +55,24 @@
 :where(#write) :is(li, .task-list-content) > p { margin: .5em 0; }
 :where(#write) :is(code, pre, kbd, .md-fences, .md-source) { text-autospace: no-autospace; text-spacing-trim: space-all; }
 :where(#write) img { max-width: 100%; vertical-align: middle; }
+/* The frame of a picture, as high as the picture itself. In exported pages only those have one that need it. */
+.md-image { display: inline-block; max-width: 100%; }
+#write .md-image, #write .md-image img { box-sizing: content-box; }
+.md-image:not(.md-img-error) { line-height: 0; vertical-align: middle; }
+/* Charts and screenshots are printed on the paper: what is white in them is the paper, and at night the ink is light. A page
+   is made of many layers, so each brings its paper along. Where a theme tints a block, it says so with --paper. */
+.md-on-paper > img { background: none; mix-blend-mode: multiply; }
+.md-on-paper { isolation: isolate; background: var(--paper, var(--bg-color)); }
+.md-on-paper[style*="--lift"] > img { filter: brightness(var(--lift)); }
+.dark-paper .md-on-paper.md-art > img { mix-blend-mode: screen; filter: brightness(var(--lift, 1)) invert(1) hue-rotate(180deg); opacity: .9; }
+.dark-paper .md-on-paper:not(.md-art) > img { mix-blend-mode: normal; filter: none; }
+/* Below the picture and hardly ever wider: only below a very small one, and never beyond the edge of a page of paper. */
+.md-image[data-caption]:not(.md-img-error)::after, .md-caption {
+  display: block; contain: inline-size; margin: .7em min(0px, (100% - 10em) / 2) 0; padding-bottom: .2em; font-size: .86em; font-style: normal; font-weight: 400; line-height: 1.6; text-align: center; text-wrap: balance; text-indent: 0;
+  white-space: normal; letter-spacing: .02em; font-variant-numeric: lining-nums; color: var(--meta-content-color);
+}
+.md-image[data-caption]:not(.md-img-error)::after { content: attr(data-caption); }
+.md-image[data-word]:not(.md-img-error)::after { counter-reset: figure var(--figure); content: attr(data-word) ' ' counter(figure) '\3000' attr(data-caption); }
 :where(#write) a { color: var(--primary-color); }
 :where(#write) mark { background: var(--mark-bg-color); color: inherit; padding: 0 2px; border-radius: 2px; }
 :where(#write) kbd {

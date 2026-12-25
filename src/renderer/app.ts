@@ -1246,6 +1246,7 @@ export class App {
     image: () => this.hold(this.insertImage()),
     localImage: () => this.hold(this.images.pick()),
     imageWidth: this.visual((percent) => this.images.resize(Number(percent))),
+    imageOnPaper: this.visual(() => this.images.toggleOnPaper()),
     imageSyntax: this.visual(() => this.images.toggleSyntax()),
     imageCopyTo: this.visual(() => this.hold(this.images.fileOp('copyTo'))),
     imageMoveTo: this.visual(() => this.hold(this.images.fileOp('moveTo'))),
@@ -1418,7 +1419,7 @@ export class App {
     const title = stem(this.name)
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
-    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await this.hold(buildForPandoc(this.editor, format)), meta } : { html: await this.hold(this.exportHtml(format)) }) })
+    const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await this.hold(buildForPandoc(this.editor, this.settings, format)), meta } : { html: await this.hold(this.exportHtml(format)) }) })
     if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) })
     return r.ok ? r.path! : null
   }
@@ -1462,11 +1463,13 @@ export class App {
     const heading = (i: number): PopupItem => ({ id: `heading${i}`, label: tr(`${'一二三四五六'[i - 1]}级标题`, `Heading ${i}`), checked: sel.$from.parent.type === n.heading && sel.$from.parent.attrs.level === i })
     const at = formatAt(view.state, this.editor)
     const shown = image && this.images.shownWidth()
+    const onPaper = image && this.images.onPaper()
     const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
       ...(image ? [
         { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
         ...alignItems, { separator: true },
+        ...(onPaper === null ? [] : [{ id: 'imageOnPaper', label: tr('融入纸面', 'Print on the Paper'), checked: onPaper }]),
         { id: 'imageSyntax', label: tr('切换图片语法', 'Switch Image Syntax') }, { id: 'imageCopyTo', label: tr('复制图片到…', 'Copy Image To…') }, { id: 'imageMoveTo', label: tr('重命名/移动图片到…', 'Rename / Move Image To…') },
         { id: 'imageReveal', label: tr('打开图片位置', 'Open Image Location') }, { id: 'imageDelete', label: tr('删除图片文件', 'Delete Image File') }, { separator: true }] : []),
       ...(link ? [{ id: 'openLink', label: tr('打开链接', 'Open Link') }, { id: 'copyLink', label: tr('复制链接地址', 'Copy Link Address') }, { separator: true }] : []),

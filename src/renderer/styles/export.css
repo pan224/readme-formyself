@@ -6,6 +6,7 @@ body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-c
 .typora-export #write pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .typora-export-pdf #write { max-width: none !important; padding: 0 !important; }
 .typora-export-pdf .typora-export-content { margin: 0; }
+.typora-export-pdf .md-caption { margin-inline: 0; }
 /* Tinted paper would end at the margins and leave a coloured box on each page. */
 html:not(.dark-paper) > .typora-export-pdf { background: #fff !important; }
 /* Nothing scrolls on paper or in a picture: columns get as narrow as it takes. */

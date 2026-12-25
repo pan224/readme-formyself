@@ -9,7 +9,7 @@
 #write :is(h1, h2, h3, h4, h5, h6) { font-weight: 500; line-height: 1.4; color: #1c1f21; }
 #write h1 { font-size: 2em; text-align: center; text-wrap: balance; margin-bottom: 1.2em; }
 #write h2 { font-size: 1.45em; } #write h3 { font-size: 1.2em; color: #17775f; }
-#write blockquote { padding: .7em 1.2em; border: 0; background: #f7f8f8; border-radius: 4px; }
+#write blockquote { --paper: #f7f8f8; padding: .7em 1.2em; border: 0; background: #f7f8f8; border-radius: 4px; }
 #write blockquote.md-alert { padding: 2px 16px; border-left: 4px solid var(--alert-color); border-radius: 0 4px 4px 0; color: inherit; }
 #write table :is(th, td) { border-width: 0 0 1px; }
 #write hr { height: 1px; }

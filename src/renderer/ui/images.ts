@@ -6,7 +6,8 @@ import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
 import { hasInline, n } from '../editor/schema'
-import { asHtml, asMarkdown, isPlain, sized, titled, withAttrs, type Img } from '../editor/tags'
+import { knownGround, saysHow } from '../editor/paper'
+import { asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAttrs, withStyle, type Img } from '../editor/tags'
 import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
@@ -289,6 +290,22 @@ export class ImageActions {
       const next = { ...img, html: true, raw: sized(img, width), alt: img.html ? img.alt : '' }
       return isPlain(next) && !centred ? asMarkdown(next) : next.raw
     }), joined)
+  }
+
+  /** Whether the picture under the caret is printed on the paper, see editor/paper.ts. Null if there is nothing to choose. */
+  onPaper(): boolean | null {
+    const img = this.settings().picturesOnPaper ? this.current() : null
+    if (!img) return null
+    return img.html && saysHow(rawAttrs(img.raw).style) ? false : knownGround(this.editor.src(img.href)) ? true : null
+  }
+  /** One that is left out says so in its tag, in a way that every browser understands. */
+  toggleOnPaper(): void {
+    const on = this.onPaper()
+    if (on === null) return
+    this.editor.run(editImage(this.editor, (img) => {
+      const next = { ...img, html: true, raw: withStyle(asHtml(img), { 'mix-blend-mode': on ? 'normal' : null }) }
+      return isPlain(next) ? asMarkdown(next) : next.raw
+    }))
   }
 
   toggleSyntax(): void {

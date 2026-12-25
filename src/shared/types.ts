@@ -12,6 +12,10 @@ export interface Settings {
   autoSave: boolean
   /** Keeps earlier versions of documents. */
   keepHistory: boolean
+  /** Pictures with a light ground take the colour of the page. */
+  picturesOnPaper: boolean
+  /** The description of a picture that stands alone is shown below it, with a number. */
+  pictureCaptions: boolean
   /** What happens to links when the document they lead to is renamed or moved. */
   linksOnMove: 'ask' | 'always' | 'never'
   // Appearance

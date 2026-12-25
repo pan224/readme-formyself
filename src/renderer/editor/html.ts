@@ -5,6 +5,8 @@ import { decodeEntities, escapeHtml } from './entities'
 import { highlightToHtml, langOf } from './highlight'
 import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
+import { printOn, saysHow, type Ground } from './paper'
+import { captionOf, captionText, placeImage } from './picture'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
 import { DIAGRAMS, renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
@@ -22,6 +24,8 @@ export interface HtmlOptions {
   convert?: boolean
   /** For pages with this app's styles: tables carry the widths of their columns. */
   columns?: boolean
+  /** Pictures get captions, with `numbers` or as the program that reads them numbers them, and `ground` says which ones are printed on the paper. */
+  pictures?: { captions: boolean; numbers: boolean; ground?(src: string): Ground | null }
 }
 
 /** A formula, rendered or as Pandoc reads it. */
@@ -49,6 +53,8 @@ const safeHref = (href: string) => (/^(?:javascript|vbscript|data):/i.test(href.
 
 interface InlineContext {
   footnotes: string[]
+  /** For the picture that is all of the paragraph. */
+  caption?: string | null
   /** Sets HTML made here aside while the author's HTML around it is cleaned. */
   keep(html: string): string
 }
@@ -66,6 +72,12 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
     }
     return out + plain(pos, to)
   }
+  const picture = (html: string, src: string, style?: string): string => {
+    const caption = ctx.caption && escapeHtml(ctx.caption)
+    if (o.convert) return caption ? `<figure>${html}<figcaption>${caption}</figcaption></figure>` : html
+    const ground = saysHow(style) ? null : o.pictures?.ground?.(src) ?? null
+    return caption || ground ? framed(html, ground, caption) : html
+  }
   // A link cannot contain another one: browsers would split them.
   let insideLink = false
   const inner = (x: InlineNode) => run(x.children, x.openEnd, x.closeStart)
@@ -82,7 +94,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         return `<a href="${escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
       }
       case 'image':
-        return `<img src="${escapeHtml(o.src(x.href!))}" alt="${flat(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${flat(x.title)}"` : ''} />`
+        return picture(`<img src="${escapeHtml(o.src(x.href!))}" alt="${flat(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${flat(x.title)}"` : ''} />`, x.href!)
       case 'autolink': case 'url':
         if (insideLink) return plain(x.openEnd, x.closeStart)
         return `<a href="${escapeHtml(safeHref(x.href!))}">${plain(x.openEnd, x.closeStart)}</a>`
@@ -103,11 +115,29 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         return `<${x.value}${attrText(styleAttrs(x.value!, x.attrs))}>${inner(x)}</${x.value}>`
       case 'htmltag': {
         if (x.closing) return ''
-        return sanitizeHtml(withSources(text.slice(x.from, x.to), o))
+        const html = sanitizeHtml(withSources(text.slice(x.from, x.to), o))
+        if (x.value !== 'img') return html
+        const { src = '', style } = parseAttrs(x.attrs)
+        return picture(html, src, style)
       }
     }
   }
   return run(parseInline(text, o.inline), 0, text.length)
+}
+
+/** A picture in the frame that it has in the editor as well. */
+function framed(html: string, ground: Ground | null, caption?: string | null): string {
+  const box = document.createElement('template')
+  box.innerHTML = html
+  const img = box.content.querySelector('img')
+  if (!img) return html
+  const frame = document.createElement('span')
+  frame.className = 'md-image'
+  placeImage(frame, img, Object.fromEntries([...img.attributes].map((a) => [a.name, a.value])))
+  printOn(frame, ground)
+  frame.append(img)
+  if (caption) frame.insertAdjacentHTML('beforeend', `<span class="md-caption">${caption}</span>`)
+  return frame.outerHTML
 }
 
 const PLAIN_STYLES: [string, string][] = [
@@ -173,7 +203,12 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
   const kept: string[] = []
   const keep = (html: string) => (split ? `<span data-keep="${kept.push(html) - 1}"></span>` : html)
   const ctx: InlineContext = { footnotes: [], keep }
-  const inline = (node: PMNode) => renderInline(node.textContent, o, ctx)
+  let figure = 0
+  const inline = (node: PMNode) => {
+    const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null
+    ctx.caption = caption && (o.pictures!.numbers ? captionText(caption, caption.numbered ? ++figure : 0) : caption.text)
+    return renderInline(node.textContent, o, ctx)
+  }
 
   /** `tight`: paragraphs without space around them, unless there are two that would run together. */
   const children = (node: PMNode, tight = false): string => {
@@ -192,7 +227,11 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
   const block = (node: PMNode): string => {
     const text = node.textContent
     switch (node.type) {
-      case n.paragraph: return text ? `<p>${inline(node)}</p>\n` : o.standalone && !o.convert ? '<p>&nbsp;</p>\n' : ''
+      case n.paragraph: {
+        if (!text) return o.standalone && !o.convert ? '<p>&nbsp;</p>\n' : ''
+        const html = inline(node)
+        return html.startsWith('<figure>') ? html + '\n' : `<p>${html}</p>\n`
+      }
       case n.heading: {
         const id = o.standalone ? ` id="${escapeHtml(ids.get(node)?.shift() ?? '')}"` : ''
         return `<h${node.attrs.level}${id}>${inline(node)}</h${node.attrs.level}>\n`

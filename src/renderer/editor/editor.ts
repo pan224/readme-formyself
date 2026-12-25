@@ -22,7 +22,7 @@ import { collectHeadings, type Heading } from './headings'
 import { slug } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
-import { focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
+import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { refreshSourceBlocks, refreshTocs, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
@@ -229,6 +229,9 @@ export class Editor implements LiveContext {
   readonly imageVersions = new Map<string, number>()
   paths(): PathContext { return { docPath: this.host.docPath(), rootUrl: this.frontMatter('typora-root-url'), versions: this.imageVersions } }
 
+  /** For the live preview, see `LiveContext`. */
+  pictures(): { onPaper: boolean; captions: boolean } { const s = this.host.settings(); return { onPaper: s.picturesOnPaper, captions: s.pictureCaptions } }
+
   /** In source mode the positions are those in a document made of the text. */
   imageRefs(doc = this.written()): ImageRef[] { return imageRefs(doc, this.inlineOptions()) }
   /** The document as it is now. */
@@ -394,6 +397,7 @@ export class Editor implements LiveContext {
         ...this.host.plugins(),
         livePreview(this),
         tableColumns(this),
+        figureNumbers(this),
         focusMarks(),
         markdownInputRules(),
         autoPair(settings),
@@ -424,7 +428,7 @@ export class Editor implements LiveContext {
       doc,
       selection: Selection.atStart(doc),
       plugins: [
-        readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), clickHandling((href) => this.host.openLink(href)),
+        readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), figureNumbers(this), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
           toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? []

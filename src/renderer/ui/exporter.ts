@@ -4,6 +4,7 @@ import type { ExportFormat, Settings } from '../../shared/types'
 import type { Editor } from '../editor/editor'
 import { escapeHtml } from '../editor/entities'
 import { docToHtml } from '../editor/html'
+import { groundOf, knownGround } from '../editor/paper'
 import { localFile } from '../editor/paths'
 import { n } from '../editor/schema'
 import contentCss from '../styles/content.css?raw'
@@ -68,10 +69,12 @@ const WORD_TEXT = 560
 const WORD_PAGE = 853
 
 /** HTML for Pandoc. It reads only the attributes for the size of a picture, so what a style says goes there. */
-export async function buildForPandoc(editor: Editor, format: ExportFormat): Promise<{ html: string; toc: boolean }> {
+export async function buildForPandoc(editor: Editor, settings: Settings, format: ExportFormat): Promise<{ html: string; toc: boolean }> {
   const { doc } = editor.view.state
+  // LaTeX counts them itself.
+  const pictures = { captions: settings.pictureCaptions, numbers: format !== 'latex' }
   const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
-  const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true }), 'text/html')
+  const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true, pictures }), 'text/html')
   await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
     const load = async () => {
       const real = new Image()
@@ -113,7 +116,12 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   // Files on disk keep the author's image paths; in-app rendering needs loadable URLs.
   const local = format !== 'html' && !plain
   const options = editor.htmlOptions(true, local ? (s) => editor.src(s) : (s) => (/^[\\/](?![\\/])/.test(s) && localFile(s, editor.paths())) || s, dark)
-  const body = await docToHtml(editor.view.state.doc, { ...options, columns: !plain })
+  // The white of a page of paper is that of the picture.
+  const onPaper = settings.picturesOnPaper && !plain && !(format === 'pdf' && !dark)
+  const url = (src: string) => editor.src(src)
+  if (onPaper) await Promise.race([Promise.all(editor.imageRefs().map((r) => (r.kind === 'link' ? null : groundOf(url(r.src))))), new Promise((r) => setTimeout(r, 10_000))])
+  const pictures = plain ? undefined : { captions: settings.pictureCaptions, numbers: true, ground: (src: string) => (onPaper ? knownGround(url(src)) ?? null : null) }
+  const body = await docToHtml(editor.view.state.doc, { ...options, columns: !plain, pictures })
   const heading = editor.frontMatter('title') ?? title
   const head = `<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(heading)}</title>`
   if (plain) return `<!DOCTYPE html>\n<html>\n<head>\n${head}\n</head>\n<body>\n${body}</body>\n</html>\n`

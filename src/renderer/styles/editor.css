@@ -38,13 +38,12 @@
 
 /* Images */
 .md-image-line { display: block; }
-.md-image { display: inline-block; max-width: 100%; cursor: pointer; }
-#write .md-image, #write .md-image img { box-sizing: content-box; }
+.md-image { cursor: pointer; }
+/* For a moment, until it is known whether it is printed on the paper. */
+.md-image-wait > img { visibility: hidden; }
 /* A picture that is a block of its own, or at the side, is not followed by a line. The break after it stays, being the only place for the caret. */
 #write :has(> .md-hide + .md-image-alone:is([style*="display: block"], [style*="float"])) { line-height: 0; }
 #write .md-image-alone ~ .ProseMirror-separator { vertical-align: top; }
-/* Its height is that of the image, as in an exported page. */
-.md-image:not(.md-img-error) { line-height: 0; vertical-align: middle; }
 .md-img-error { padding: 2px 8px; border: 1px dashed var(--md-char-color); border-radius: 4px; color: var(--meta-content-color); font-size: .85em; }
 .md-img-error img { display: none; }
 .md-img-error::after { content: attr(data-error); }
