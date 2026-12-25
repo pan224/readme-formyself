@@ -260,8 +260,16 @@ export class Serializer {
       let task = item.attrs.checked === null ? '' : item.attrs.checked ? '[x] ' : '[ ] '
       // A code block or table cannot share the checkbox's line, so it starts on the next one.
       if (task && lead && lead.type !== n.paragraph && lead.type !== n.heading) task = task.trimEnd() + this.separator(BOX, lead, node.attrs.tight).replace(/\n$/, '\n' + ' '.repeat(bullet.length))
-      let body = this.blocks(item, node.attrs.tight)
-      if (lead?.type === n.paragraph && RULE.test(bullet + task + body)) body = '\\' + body
+      // Behind a box a heading is read as text, which only a list from 1 can end.
+      const apart = task && lead?.type === n.heading && item.children.some((c) => c.type === n.ordered_list && c.attrs.start !== 1)
+      let body = this.blocks(item, node.attrs.tight && !apart)
+      if (RULE.test(bullet + task + body)) {
+        if (lead?.type === n.paragraph) body = '\\' + body
+        else if (lead?.type === n.bullet_list) {
+          this.markers.set(lead, marker === '*' ? '-' : '*')
+          body = this.blocks(item, node.attrs.tight)
+        }
+      }
       items.push(bullet + task + indent(body, ' '.repeat(bullet.length)))
     })
     return items.join(node.attrs.tight ? '\n' : '\n\n')
@@ -304,6 +312,7 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
   let text = ''
   let prev: PMNode | null = null
   let prevKept = true
+  let solidKept = true
   let bare = false
   /** The last block that is not blank, with the text it was written as. */
   let solid: { node: PMNode; src: string } | null = null
@@ -348,7 +357,11 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     // Right below the definition of a link, a line is text that anywhere else would begin a list or be code.
     const bound = moved && at! > 0 && child.type === n.paragraph && origin.blocks[at! - 1].node.type === n.link_def &&
       !/\n[ \t]*\n/.test(origin.blocks[at!].sep) && parseMarkdown(kept!).doc.child(0).type !== n.paragraph
-    prevKept = kept !== null && !bound && !needsRewrite(child, kept, moved, solid, below, ser)
+    // The same beyond blank paragraphs, which keep nothing apart either.
+    let j = (at ?? 0) - 1
+    while (j >= 0 && isBlank(origin.blocks[j].node)) j--
+    const removed = moved || at !== undefined && !!solid && (!solidKept || origin.blocks[j]?.node !== solid.node)
+    prevKept = kept !== null && !bound && !needsRewrite(child, kept, removed, solid, below, ser)
     // A single line break was enough between the two blocks that were here; it may not be between these.
     const joins = i > 0 && (moved || at === undefined) && !/\n[ \t]*\n/.test(sep)
     const src = prevKept ? kept! : ser.block(child, solid?.node, i === 0, after && known.has(after) ? after : null, below)
@@ -357,7 +370,7 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     // At a new place, a tag alone on its line takes in what follows up to the next blank line.
     if (bare && !/\n[ \t]*\n/.test(sep)) sep = '\n\n'
     bare = (moved || at === undefined) && child.type === n.paragraph && !!loneTag(child.textContent)
-    if (!isBlank(child)) solid = { node: child, src }
+    if (!isBlank(child)) { solid = { node: child, src }; solidKept = prevKept }
     text += sep + src
     next.blocks.push({ node: child, src, sep })
     prev = child

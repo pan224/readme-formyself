@@ -67,7 +67,8 @@ await suite('format', { settings: { onLaunch: 'new' } }, {
     assert.equal(await t.text(), '---\na: 1\n---\n\ntext[^1]\n\n[^1]: note')
   },
   'link and image from clipboard': async (t) => {
-    await t.app.evaluate(({ clipboard }) => clipboard.writeText('https://a.b/c'))
+    // The real one belongs to whoever sits at the computer, and to the suites running beside this one.
+    await t.app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('read-clipboard-text'); ipcMain.handle('read-clipboard-text', () => 'https://a.b/c') })
     await apply(t, 'see here', 'here', 'link', 'see [here](https://a.b/c)')
     await apply(t, 'see [here](https://a.b/c)', 'here', 'link', 'see here')
     await apply(t, 'pic', 'pic', 'image', '![pic](https://a.b/c)')

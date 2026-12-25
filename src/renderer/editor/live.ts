@@ -323,6 +323,14 @@ function activeBlock(state: EditorState): number {
   return !isReadOnly(state) && state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
 }
 
+/** Takes the selection away as typing a letter does; the letter is taken back. */
+function makeRoom(view: EditorView): void {
+  const { tr } = view.state
+  tr.insertText('x')
+  const at = tr.selection.from
+  if (tr.selection.empty && tr.doc.textBetween(at - 1, at) === 'x') view.dispatch(tr.delete(at - 1, at))
+}
+
 export function livePreview(ctx: LiveContext): Plugin<LiveState> {
   /** While composing or dragging a selection, decorations only move; reshaping the DOM would break either. */
   let frozen = false
@@ -417,16 +425,18 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     props: {
       decorations: (state) => liveKey.getState(state)!.deco,
       handleDOMEvents: {
+        // The best moment for a selection to go is before the browser begins: by then it has noted, as a number of letters
+        // from the top, where the word belongs, and that changes with cells, whole blocks and signs that appear. This is
+        // the key by which an input method announces itself.
+        keydown: (view, e) => {
+          if (e.keyCode === 229 && /^Key[A-Z]$/.test(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey && !view.state.selection.empty && !view.composing) makeRoom(view)
+          return false
+        },
         compositionstart: (view) => {
-          const { selection, tr } = view.state
-          // The browser cannot replace more than plain text, and beside hidden signs not even that. So the selection goes
-          // as it does when a letter is typed; the letter is taken back.
-          if (!selection.empty) {
-            tr.insertText('x')
-            const at = tr.selection.from
-            if (tr.selection.empty && tr.doc.textBetween(at - 1, at) === 'x') view.dispatch(tr.delete(at - 1, at))
-          }
           frozen = true
+          // Without such a key, as from a window for handwriting. The browser cannot replace more than plain text, and beside
+          // hidden signs not even that.
+          if (!view.state.selection.empty) makeRoom(view)
           return false
         },
         compositionend: (view) => {

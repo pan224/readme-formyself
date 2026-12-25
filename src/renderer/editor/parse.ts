@@ -43,7 +43,7 @@ function mathBlock(s: StateBlock, start: number, end: number, silent: boolean): 
 /** Same technique as markdown-it-footnote: re-tokenize the body with a 4-space block indent. */
 function footnoteDef(s: StateBlock, start: number, end: number, silent: boolean): boolean {
   const m = /^\[\^([^\]\s]+)\]:/.exec(lineText(s, start))
-  if (isIndented(s, start) || !m) return false
+  if (isIndented(s, start) || !m || s.level >= DEEPEST) return false
   if (silent) return true
   const open = s.push('footnote_open', 'div', 1)
   open.info = m[1]
@@ -279,11 +279,14 @@ export function lineKinds(text: string): Map<number, 'none' | 'row'> {
   const fm = FRONT_MATTER.exec(text)
   const base = fm ? fm[0].split('\n').length - 1 : 0
   if (fm) mark(0, base + 1, 'none')
-  for (const t of md.parse(text.slice(fm?.[0].length ?? 0), {})) {
+  const tokens = md.parse(text.slice(fm?.[0].length ?? 0), {})
+  for (const [i, t] of tokens.entries()) {
     if (!t.map) continue
     const [a, b] = [t.map[0] + base, t.map[1] + base]
     if (t.type === 'table_open') { mark(a, b, 'row'); out.set(a + 1, 'none') }
     else if (/^(?:fence|code_block|math_block|html_block|hr|reference_definition)$/.test(t.type)) mark(a, b, 'none')
+    // A table of contents, and what makes an alert of a quote.
+    else if (t.type === 'inline' && (tokens[i - 1].type === 'paragraph_open' && /^\[toc\]$/i.test(t.content.trim()) || tokens[i - 2]?.type === 'blockquote_open' && alertMarker(t.content))) mark(a, a + 1, 'none')
     else if (t.type === 'heading_open' && t.markup !== '#'.repeat(t.markup.length)) out.set(b - 1, 'none')
   }
   return out

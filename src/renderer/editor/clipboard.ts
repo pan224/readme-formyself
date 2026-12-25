@@ -1,6 +1,6 @@
 /** Copy, cut and paste. Plain text is Markdown, HTML is rendered output, and a private type keeps structure. */
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, TextSelection, type EditorState } from 'prosemirror-state'
+import { Plugin, Selection, TextSelection, type EditorState } from 'prosemirror-state'
 import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
 import TurndownService from 'turndown'
@@ -120,7 +120,24 @@ export const selectionPlain = (state: EditorState, opts: InlineOptions): string 
 
 /** Puts copied cells into the table the caret or cell selection is in. False when either is missing. */
 function pasteCells(view: EditorView, slice: Slice): boolean {
-  return isInTable(view.state) && changeCells(view, () => handlePaste(view, null as unknown as ClipboardEvent, slice))
+  // Anything else would be put into every cell, with its paragraphs run together.
+  let cells = false
+  slice.content.descendants((x) => { cells ||= x.type === n.table_row || x.type === n.table_cell; return !cells })
+  return cells && isInTable(view.state) && changeCells(view, () => handlePaste(view, null as unknown as ClipboardEvent, slice))
+}
+
+/** Puts several blocks above the heading at whose beginning the caret is. Fitted into it, they would take its place, and its words would end up behind the last of them. */
+function aboveHeading(view: EditorView, blocks: Fragment): boolean {
+  const { tr, selection: { $from, empty } } = view.state
+  if (!empty || $from.parent.type !== n.heading || $from.parentOffset || !$from.parent.content.size || blocks.childCount < 2) return false
+  const at = $from.before()
+  if (at) blocks = asInner(new Slice(blocks, 0, 0)).content
+  const index = $from.index(-1)
+  if (!$from.node(-1).canReplace(index, index, blocks)) return false
+  try { blocks.forEach((b) => b.check()) } catch { return false }
+  tr.insert(at, blocks)
+  view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(at + blocks.size), -1)).scrollIntoView())
+  return true
 }
 
 /** What the private clipboard type holds. */
@@ -161,6 +178,7 @@ export function pasteMarkdown(view: EditorView, markdown: string): void {
     if (copied.type === n.table && copied.childCount > 1 && !copied.child(0).textContent.trim()) copied = copied.copy(Fragment.from(copied.children.slice(1)))
     if (doc.childCount === 1 && copied.type === n.table && pasteCells(view, new Slice(Fragment.from(copied), 0, 0))) return
   }
+  if ($from.parent.type === n.heading && aboveHeading(view, parseMarkdown(text.replace(/^\n+|\n+$/g, '')).doc.content)) return
   if (inCell || $from.parent.type === n.heading) {
     const line = text.trim().replace(/\n+/g, inCell ? '<br/>' : ' ')
     const { tr } = state
@@ -243,7 +261,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
             const slice = Slice.fromJSON(schema, json)
             if (pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)
-            else view.dispatch(view.state.tr.replaceSelection(view.state.selection.from > 1 ? asInner(slice) : slice).scrollIntoView())
+            else if (!aboveHeading(view, slice.content)) view.dispatch(view.state.tr.replaceSelection(view.state.selection.from > 1 ? asInner(slice) : slice).scrollIntoView())
             return true
           }
           if (linkSelection(view, text, ctx.inline())) return true

@@ -102,6 +102,109 @@ await suite('strokes', { files: { 'a.md': '' }, open: 'a.md' }, {
     await compose(t, '中', 'z', 'zhong')
     assert.equal(await t.text(), '一二中三\n')
   },
+  'an input method replaces cells, whole blocks and text behind hidden signs as a letter does': async (t) => {
+    /** The key by which it announces itself comes first. */
+    const word = async () => {
+      cdp ??= await t.page.context().newCDPSession(t.page)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Process', code: 'KeyZ', windowsVirtualKeyCode: 229 })
+      await compose(t, '中', 'z', 'zh', 'zhong')
+    }
+    const drag = async (from, to) => {
+      const [a, b] = await t.page.evaluate((all) => all.map((s) => { const r = [...document.querySelectorAll('#write td, #write th')].find((c) => c.textContent === s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }), [from, to])
+      await t.page.mouse.move(...a)
+      await t.page.mouse.down()
+      await t.page.mouse.move(...b, { steps: 4 })
+      await t.page.mouse.up()
+      await settle(t)
+    }
+    const block = (type) => t.page.evaluate((name) => {
+      const { view } = window.__app.editor
+      let at = -1
+      view.state.doc.forEach((c, o) => { if (c.type.name === name) at = o })
+      let T = view.state.selection.constructor
+      while (Object.getPrototypeOf(T).fromJSON) T = Object.getPrototypeOf(T)
+      view.focus()
+      view.dispatch(view.state.tr.setSelection(T.fromJSON(view.state.doc, { type: 'node', anchor: at })))
+    }, type)
+    for (const [md, choose] of [
+      ['| a | b |\n| --- | --- |\n| one | two |\n', () => drag('one', 'two')],
+      ['| a | b |\n| --- | --- |\n| one | two |\n', () => drag('two', 'one')],
+      ['| a | b |\n| --- | --- |\n| one | two |\n', () => drag('a', 'two')],
+      ['上面\n\n---\n\n下面\n', () => block('hr')],
+      ['上面\n\n[toc]\n\n下面\n', () => block('toc')],
+      ['前面**粗体**后面\n\n第二段文字\n', () => select(t, '后面', '第二')],
+      ['看[链接文字](http://a.b/c)后面\n\n第二段文字\n', () => select(t, '文字', '第二')],
+      ['**重要的话**\n\n- 第一项\n- 第二项\n', () => select(t, '的话', '第一')]
+    ]) {
+      await t.load(md)
+      await choose()
+      await t.type('X')
+      const typed = (await t.text()).replace('X', '中')
+      await t.load(md)
+      await choose()
+      await word()
+      const tidy = (s) => s.replace(/ +\|/g, ' |').replace(/-{3,}/g, '---')
+      assert.equal(tidy(await t.text()), tidy(typed), md)
+    }
+  },
+  'blocks pasted in front of a heading come above it, and into cells as one line': async (t) => {
+    const copyAll = async (md) => {
+      await t.load(md)
+      await t.press('Control+End', 'Control+a')
+      return t.page.evaluate(() => {
+        const dt = new DataTransfer()
+        window.__app.editor.view.dom.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }))
+        return Object.fromEntries([...dt.types].map((k) => [k, dt.getData(k)]))
+      })
+    }
+    const notes = '---\ntitle: Notes\n---\n\n# Head\n\nbody text\n'
+    const whole = await copyAll(notes)
+    const two = await copyAll('first paragraph\n\nsecond paragraph\n')
+    for (const [md, data, want] of [
+      ['# hello world\n\nmore\n', whole, notes + '\n# hello world\n\nmore\n'],
+      ['# hello world\n\nmore\n', two, 'first paragraph\n\nsecond paragraph\n\n# hello world\n\nmore\n'],
+      ['# hello world\n\nmore\n', { 'text/plain': 'first\n\nsecond' }, 'first\n\nsecond\n\n# hello world\n\nmore\n'],
+      ['# hello world\n\nmore\n', { 'text/plain': 'one word' }, '# one wordhello world\n\nmore\n']
+    ]) {
+      await t.load(md)
+      await t.press('Control+Home')
+      await paste(t, data)
+      assert.equal(await t.text(), want)
+      await t.press('Control+z')
+      assert.equal(await t.text(), md)
+    }
+    const table = '| a | b |\n| --- | --- |\n| one | two |\n'
+    for (const cells of [['one', 'two'], ['a', 'two']]) {
+      await t.load(table)
+      const [a, b] = await t.page.evaluate((all) => all.map((s) => { const r = [...document.querySelectorAll('#write td, #write th')].find((c) => c.textContent === s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }), cells)
+      await t.page.mouse.move(...a)
+      await t.page.mouse.down()
+      await t.page.mouse.move(...b, { steps: 4 })
+      await t.page.mouse.up()
+      await paste(t, two)
+      assert.equal((await t.text()).match(/first paragraph<br\/>second paragraph/g)?.length, 1)
+      await t.press('Control+z')
+      assert.equal(await t.text(), table)
+      assert.equal(await t.page.evaluate(() => document.querySelectorAll('#write th').length), 2)
+    }
+    // Cells over cells, with the header among them: one step to undo.
+    await t.load(table)
+    await t.caret('a', 0)
+    await paste(t, await (async () => { const all = await copyAll('| x | y |\n| --- | --- |\n| 1 | 2 |\n'); await t.load(table); await t.caret('a', 0); return all })())
+    assert.match(await t.text(), /\| x +\| y +\|/)
+    await t.press('Control+z')
+    assert.equal(await t.text(), table)
+  },
+  'formatting everything in source mode leaves contents, alerts and notes what they are': async (t) => {
+    const md = '[toc]\n\n> [!NOTE]\n> text\n\nword[^1]\n\n[^1]: the note\n'
+    await t.load(md)
+    await t.cmd('sourceMode')
+    await t.press('Control+a', 'Control+b')
+    assert.equal(await t.text(), '[toc]\n\n> [!NOTE]\n> **text**\n\n**word[^1]**\n\n[^1]: **the note**\n')
+    await t.press('Control+b')
+    assert.equal(await t.text(), md)
+    await t.cmd('sourceMode')
+  },
   'Enter over a selection that ends above a rule': async (t) => {
     for (const below of ['***', '[toc]', 'text', '# head', '- item']) {
       await t.load(`> alert\n>\n> - inside\n\n${below}\n\nx\n`)

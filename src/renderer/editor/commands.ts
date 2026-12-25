@@ -373,7 +373,8 @@ export function changeCells(view: EditorView, change: () => boolean): boolean {
   if (table?.type !== n.table) return true
   // Columns that were not there before keep the alignment they came with.
   const tr = normalizeHeader(view.state.tr, before.pos, columnAligns(table).map((own, i) => (i < before.node.child(0).childCount ? columnAligns(before.node)[i] : own)))
-  if (tr.docChanged) view.dispatch(tr)
+  // Undone together with the change it belongs to.
+  if (tr.docChanged) view.dispatch(tr.setMeta('appendedTransaction', view.state.tr))
   return true
 }
 

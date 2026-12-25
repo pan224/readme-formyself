@@ -5,8 +5,8 @@ import { wordAt } from './commands'
 import { lineKinds } from './parse'
 import type { Part, Rewritten } from './restyle'
 
-/** Signs of lists, quotes and headings at the start of a line, which stay in front. */
-const PREFIX = /^\s*(?:(?:>|#{1,6}(?=\s)|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*(?:\[[ xX]\]\s+)?)*/
+/** Signs of lists, quotes, headings and notes at the start of a line, which stay in front. */
+const PREFIX = /^\s*(?:(?:>|\[\^[^\]\s]+\]:|#{1,6}(?=\s)|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*(?:\[[ xX]\]\s+)?)*/
 
 export function formatSource(cm: EditorView, parts: (list: Part[]) => Rewritten[], caret: (text: string, at: number, word: ReturnType<typeof wordAt>) => Rewritten): void {
   const { state } = cm

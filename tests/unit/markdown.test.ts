@@ -348,6 +348,29 @@ describe('pictures and aligned text', () => {
       expect(serializeMarkdown(doc.copy(doc.content.cut(doc.child(0).nodeSize)), origin).text).toBe(want)
     }
   })
+  it('a list that comes to stand below another one, with only blank paragraphs between, stays one of its own', () => {
+    for (const [below, want] of [['- b', '* b'], ['  more', 'more'], ['    code', '```\ncode\n```']]) {
+      const { doc, origin } = parseMarkdown(`- a\n\ntext\n\n\n\n${below}\n`)
+      const kids = doc.children.filter((c) => c.textContent !== 'text')
+      expect(kids.length, 'a blank paragraph stands between').toBe(3)
+      const { text } = serializeMarkdown(schema.node('doc', null, kids), origin)
+      expect(text.trimEnd().endsWith('\n' + want), text).toBe(true)
+      expect(parseMarkdown(text).doc.children.filter((c) => c.content.size).map((c) => c.type.name)).toEqual(kids.filter((c) => c.content.size).map((c) => c.type.name))
+    }
+  })
+  it('nested lists are no rule, notes within notes have an end, and a heading behind a box is followed by a list', () => {
+    const item = (...kids: ReturnType<typeof n.paragraph.create>[]) => n.list_item.create(null, kids)
+    const p = (t = '') => n.paragraph.create(null, t ? schema.text(t) : null)
+    const back = (doc: ReturnType<typeof n.paragraph.create>) => { const text = serializeMarkdown(doc, emptyOrigin()).text; return [text, parseMarkdown(text).doc] as const }
+    const bullets = (...items: ReturnType<typeof n.paragraph.create>[]) => n.bullet_list.create({ tight: true }, items)
+    const [text, read] = back(schema.node('doc', null, [bullets(item(bullets(item(bullets(item(p()), item(p('b')))))))]))
+    expect(read.child(0).type.name, text).toBe('bullet_list')
+    expect(read.child(0).textContent).toBe('b')
+    const [, task] = back(schema.node('doc', null, [bullets(n.list_item.create({ checked: true }, [n.heading.create({ level: 3 }, schema.text('t')), n.ordered_list.create({ start: 0, tight: true }, [item(p('item'))])]))]))
+    expect(task.child(0).child(0).children.map((c) => c.type.name)).toEqual(['heading', 'ordered_list'])
+    const deep = '[^a]: '.repeat(100) + 'x\n\nrest\n\nmore\n'
+    expect(parseMarkdown(deep).doc.textContent).toMatch(/rest\s*more$/)
+  })
   it('a definition that was changed does not take the text below for its title', () => {
     const { doc, origin } = parseMarkdown('[a]: /x\n"quoted" text\n\nend\n')
     const changed = doc.type.create(null, [n.link_def.create(null, schema.text('[a]: /y')), n.paragraph.create(null, schema.text('"quoted"')), doc.child(2)])
