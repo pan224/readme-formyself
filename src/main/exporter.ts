@@ -109,7 +109,8 @@ function toPng(html: string): Promise<Buffer> {
     const { debugger: dbg } = win.webContents
     dbg.attach('1.3')
     await dbg.sendCommand('Emulation.setScrollbarsHidden', { hidden: true })
-    await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: settings.imageExportWidth, height: 10, deviceScaleFactor: 1, mobile: false })
+    const view = (height: number) => dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: settings.imageExportWidth, height, deviceScaleFactor: 1, mobile: false })
+    await view(10)
     await forPaper(win)
     const { cssContentSize: size } = await within(15_000, dbg.sendCommand('Page.getLayoutMetrics'), tooSlow)
     // Twice the size for sharp text; very long pictures stay within what viewers open.
@@ -121,7 +122,21 @@ function toPng(html: string): Promise<Buffer> {
     }), tooSlow).then((shot) => Buffer.from(shot.data, 'base64'))
     if (size.height <= step) return await capture(0, size.height)
     const png = new PngWriter()
-    for (let y = 0; y < size.height; y += step) await png.add(nativeImage.createFromBuffer(await capture(y, Math.min(step, size.height - y))))
+    /**
+     * For a capture beyond the window the whole page is painted anew, so each slice took the longer the more of them
+     * there were: 0.9 s of a page of 264,000 px. A window as high as a slice, moved down the page, shows the same
+     * picture for what the slice alone costs. The last one is the foot of a whole window.
+     */
+    const moved = scale === 1 && size.width === settings.imageExportWidth
+    if (moved) await view(step)
+    for (let y = 0; y < size.height; y += step) {
+      const height = Math.min(step, size.height - y)
+      const top = Math.min(y, size.height - step)
+      const at = moved ? await win.webContents.executeJavaScript(`scrollTo(0, ${top}); scrollY`).catch(() => -1) : -1
+      if (at !== top) { await png.add(nativeImage.createFromBuffer(await capture(y, height))); continue }
+      const shot = nativeImage.createFromBuffer(await within(60_000, dbg.sendCommand('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }), tooSlow).then((s) => Buffer.from(s.data, 'base64')))
+      await png.add(height < step ? shot.crop({ x: 0, y: step - height, width: size.width, height }) : shot)
+    }
     return await png.end()
     // An ordinary hidden window stops drawing: the second capture of a session would never finish.
   }, true)

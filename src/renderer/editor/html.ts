@@ -214,13 +214,13 @@ export function renderDoc(doc: PMNode, o: HtmlOptions, ready: ReadonlyMap<PMNode
       case n.html_block: return split ? withSources(text, o) + '\n' : sanitizeHtml(withSources(text, o)) + '\n'
       case n.table: {
         const columns = o.columns ? columnStyles(node, (c) => parseInline(c.textContent, o.inline)) : null
-        const rows = node.children.map((row, r) => `<tr>${row.children.map((c, i) => {
+        const rows = node.children.map((row, r) => `<tr${!r && columns ? ` style="${columns.row}"` : ''}>${row.children.map((c, i) => {
           const tag = r === 0 ? 'th' : 'td'
           const style = [c.attrs.align && `text-align:${c.attrs.align}`, !r && columns?.columns[i]].filter(Boolean).join(';')
           return `<${tag}${style ? ` style="${style}"` : ''}>${inline(c.child(0))}</${tag}>`
         }).join('')}</tr>\n`)
         const table = `<table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table>`
-        return o.convert ? table + '\n' : `<figure class="md-table-fig"${columns ? ` style="${columns.figure}"` : ''}>${table}</figure>\n`
+        return o.convert ? table + '\n' : `<figure class="md-table-fig">${table}</figure>\n`
       }
       case n.hr: return '<hr />\n'
       case n.toc: return headings.length && !o.convert ? `<div class="md-toc">${tocHtml(headings)}</div>\n` : ''

@@ -76,6 +76,8 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 
 ### Work once per block
 
+`schema.ts` replaces `cut` of ProseMirror's text nodes: the library copies every piece it cuts off, and the view cuts a paragraph at each sign, so a long paragraph cost its length times its signs. `tests/unit/cut.test.ts` notices when an update of the library brings that back.
+
 Blocks never change, so what was found out about one is remembered with the node: `inlineTree`, `made` in `live.ts` (decorations), `perBlock` (word count, headings). A new thing that has to look at the whole document at every edit should do the same. Following a change through a `DecorationSet` costs time for every block, so when more than `MANY` blocks change at once `live.ts` decorates anew, with `eachBlock` instead of `DecorationSet.create`, which is quadratic.
 
 ### Find
@@ -112,7 +114,7 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 
 ### Table columns
 
-`editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (first row) and `--fill` and `--words` (figure); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
+`editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (cells of the first row) and `--fill` and `--words` (that row, not the figure: every element below inherits them and would be restyled at a letter); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
 
 ### Images
 

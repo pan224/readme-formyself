@@ -11,8 +11,8 @@ const styles = (md: string) => columnStyles(parseMarkdown(md).doc.child(0), (c) 
 const level = (css: string, px: number) => new Function('calc', 'min', 'clamp', 'return ' + css.replaceAll('100cqw', String(px)).replace(/([\d.]+)px/g, '$1').replace(/([\d.]+)em/g, '($1*16)'))((x: number) => x, Math.min, (a: number, x: number, b: number) => Math.max(a, Math.min(x, b))) as number / 16
 /** The widths that the columns are promised in a table this wide, in em, and what they take together with their edges, in pixels. */
 const promised = (md: string, px: number, floor = 4) => {
-  const { figure, columns } = styles(md)
-  const [words, fill] = /^--words:(.*);--fill:(.*)$/.exec(figure)!.slice(1).map((x) => level(x, px))
+  const { row, columns } = styles(md)
+  const [words, fill] = /^--words:(.*);--fill:(.*)$/.exec(row)!.slice(1).map((x) => level(x, px))
   const widths = columns.map((c) => { const [w, word] = [...c.matchAll(/([\d.]+)em/g)].map((m) => +m[1]); return Math.min(w, Math.max(floor, Math.min(word, words), fill)) })
   return { widths, sum: widths.reduce((a, b) => a + b) * 16 + 27 * widths.length + 2 }
 }

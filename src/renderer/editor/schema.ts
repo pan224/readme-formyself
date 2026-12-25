@@ -102,6 +102,22 @@ const nodes: Record<string, NodeSpec> = {
 export const schema = new Schema({ nodes, marks: {} })
 export const n = schema.nodes
 
+/**
+ * Since 1.25.13 prosemirror-model interns every piece it cuts out of a text, so that a few letters kept in the undo history
+ * do not keep a whole old paragraph alive. Interning copies the piece. The view cuts a paragraph at each of its decorations
+ * and keeps the rest every time, so drawing one cost its length times the number of its signs: 35 ms for a letter typed
+ * into 20,000 characters, and seconds for every step of the caret in 200,000. Long pieces are cut as they were before;
+ * the short ones, which are what the history keeps, are still interned.
+ */
+const LONG_PIECE = 1024
+type TextNode = PMNode & { text: string; withText(text: string): PMNode }
+const textProto = Object.getPrototypeOf(schema.text('x')) as TextNode
+const internedCut = textProto.cut
+textProto.cut = function (this: TextNode, from = 0, to = this.text.length): PMNode {
+  if (to - from < LONG_PIECE) return internedCut.call(this, from, to)
+  return from === 0 && to === this.text.length ? this : this.withText(this.text.slice(from, to))
+}
+
 /** Nodes whose text is parsed as inline Markdown. */
 export const hasInline = (node: PMNode): boolean =>
   node.type === n.paragraph || node.type === n.heading || node.type === n.cell_text

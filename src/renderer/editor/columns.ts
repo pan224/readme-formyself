@@ -4,8 +4,9 @@
  * longest cell takes in one line, as far as all of them fit; what remains goes to the long ones. Before that, every
  * column gets room for its longest word, but words are broken rather than make the table wider than the text; the path
  * of a file, for one, is as long as a line. The promise is written as CSS variables, `--w` and `--word` on the cells of the first row,
- * `--fill` and `--words` on the figure, which `content.css` turns into `min-width`: the page finds the widths by
- * itself, at any size and in exported files too.
+ * `--fill` and `--words` on that row, which `content.css` turns into `min-width`: the page finds the widths by
+ * itself, at any size and in exported files too. Only the first row reads them, and they are not on the figure because
+ * every element inherits a variable: with 2000 rows a letter that changed one restyled 34,000 elements, a quarter of a second.
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import { parseAttrs, type InlineNode } from './inline'
@@ -100,7 +101,7 @@ function pictureWidth(nodes: InlineNode[]): number {
 const cells = new WeakMap<PMNode, { tree: InlineNode[]; line: number; word: number; picture: number }>()
 
 /** The variables for a table and those for each of its columns, as CSS. `more`: what a cell shows besides its text. */
-export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[], more?: (cell: PMNode) => string): { figure: string; columns: string[] } {
+export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[], more?: (cell: PMNode) => string): { row: string; columns: string[] } {
   const need: number[] = []
   const longest: number[] = []
   table.forEach((row, _o, r) => row.forEach((cell, _p, i) => {
@@ -140,5 +141,5 @@ export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]
   // Where not even the least fits, paper takes equal shares; the screen scrolls.
   const words = share(floor, least, (level) => `min(${level}em,(${rest})/${em.length})`)
   const fill = share(least, em, (level, taken) => `clamp(0px,(${rest} - ${taken.toFixed(1)}em)*999,${level}em)`)
-  return { figure: `--words:${words};--fill:${fill}`, columns: em.map((w, i) => `--w:${w}em;--word:${least[i]}em`) }
+  return { row: `--words:${words};--fill:${fill}`, columns: em.map((w, i) => `--w:${w}em;--word:${least[i]}em`) }
 }
