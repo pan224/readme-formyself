@@ -30,7 +30,7 @@ const pics = { 'pics/猫.svg': svg(11), 'pics/狗.svg': svg(12), 'pics/a (1).svg
 
 await suite('images', {
   files: { ...pics, '笔记.md': '# 案头清单\n\n第一段\n\n*  保留  *原样*\n\n## 二、购物\n\n末段\n' },
-  open: '笔记.md', settings: { version: 5, imageDotSlash: true, imageFolder: './image_md' }
+  open: '笔记.md', settings: { imageDotSlash: true, imageFolder: './image_md' }
 }, {
   'inserted images get chapter, number and name': async (t) => {
     await t.caret('第一段', 3)

@@ -328,7 +328,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .strip .tool-scroll > .tool-group > :is(.tool-grid, .tool-pairs) { grid-template-columns: 1fr; gap: 2px; }
 #toolbox.strip .tool-scroll > .tool-group > .tool-pairs button { justify-content: center; padding: 0; }
 .strip .tool-scroll > .tool-group > .tool-pairs button > :not(.icon) { display: none; }
-.strip :is([data-id=superscript], [data-id=subscript], [data-id=inlineMath], [data-id=indent], [data-id=outdent]), .strip .tool-drawer.none { display: none !important; }
+.strip :is([data-id=superscript], [data-id=subscript], [data-id=inlineMath], [data-id=indent], [data-id=outdent]) { display: none !important; }
 #toolbox.strip .tool-handle { position: relative; display: flex !important; width: 30px; font-size: 12px; }
 .strip .tool-handle::after { content: ''; position: absolute; left: 1px; bottom: 1px; border: 2.5px solid; border-color: transparent transparent currentColor currentColor; opacity: .5; }
 #toolbox.strip .tool-handle[aria-expanded=true] { background: var(--item-hover-bg-color); }

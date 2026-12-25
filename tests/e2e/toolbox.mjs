@@ -24,7 +24,7 @@ const slide = async (t, share) => {
 
 /** A drawing on white, as programs export it. */
 const drawing = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="100%" height="100%" fill="#fff"/><path d="M20 180H380M20 180V20M20 160L120 90 220 120 380 30" stroke="#234" fill="none"/></svg>'
-await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart.svg': drawing, 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100) }, open: 'a.md', settings: { toolboxVisible: true } }, {
+await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart.svg': drawing, 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100) }, open: 'a.md', settings: { toolboxShown: true } }, {
   'buttons format the selection, which stays': async (t) => {
     await t.load('one word two')
     await select(t, 'word')
@@ -363,25 +363,26 @@ await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart
     const size = async (w) => { await t.app.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0].setContentSize(x, 700), w); await t.page.waitForTimeout(200) }
     await size(1100)
     assert.ok(await shown())
-    await t.page.locator('.tool-fold').click()
+    await t.page.locator('#statusbar .status-item').last().click()
     assert.ok(!await shown())
     await t.press('Control+Shift+b')
     assert.ok(await shown())
     await t.press('Control+Shift+b')
     await t.page.waitForTimeout(100)
-    assert.equal(await t.page.evaluate(() => window.__app.settings.toolboxVisible), false)
+    assert.equal(await t.page.evaluate(() => window.__app.settings.toolboxShown), false)
     await t.press('Control+Shift+b')
     await t.page.evaluate(() => { window.__app.toolboxWanted = false })
+    const whole = () => t.page.locator('#toolbox:not(.strip)').isVisible()
     await size(560)
-    assert.ok(!await shown())
-    await t.press('Control+Shift+b')
-    assert.ok(await shown())
+    assert.ok(await shown() && !await whole())
+    await t.page.locator('.tool-fold').click()
+    assert.ok(await whole())
     // It stays inside the window, whatever the side bar takes.
     for (const sidebar of [false, true]) {
       await t.page.evaluate((v) => window.__app.patch({ sidebarVisible: v }), sidebar)
       await size(500)
       const box = await t.page.locator('#toolbox').boundingBox()
-      assert.ok(await shown() && Math.abs(box.x + box.width - 500) < 1, JSON.stringify(box))
+      assert.ok(await whole() && Math.abs(box.x + box.width - 500) < 1, JSON.stringify(box))
       assert.equal(await t.page.evaluate(() => document.documentElement.scrollWidth), 500)
     }
     await t.page.evaluate(() => window.__app.patch({ sidebarVisible: false }))

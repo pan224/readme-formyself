@@ -225,8 +225,11 @@ await suite('waves', {}, {
     assert.deepEqual(readdirSync(kept('sub', 'asset/copy/other')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
     // As when it is moved in the side bar.
     mkdirSync(kept('sub', 'deep'))
+    // One that was not kept is named only; there is a file of that name beside the document, which stays there.
+    await t.answer(0)
     await t.page.evaluate(([from, to]) => window.__app.sidebar.op('move', from, to), [kept('sub', 'copy.md'), kept('sub', 'deep')])
-    await wait(t, () => /deep/.test(window.__app.file.path))
+    await wait(t, () => /deep/.test(window.__app.file.path) && /^\/\/ \.\.\/tb\.vcd，从 5 ns 起$/m.test(window.__app.editor.getText()))
+    assert.equal((await named()).filter((x) => x.startsWith('asset/copy/other/')).length, 6)
     assert.deepEqual(readdirSync(kept('sub', 'deep', 'asset/copy/other')).sort(), ['tb-1.vcd', 'tb-5ns.vcd', 'tb.vcd'])
     // What no diagram names any more can be cleaned up, not even one in a document nearby.
     writeFileSync(kept('留底.md'), '# 留底\n')

@@ -37,9 +37,9 @@ export interface Settings {
   showStatusBar: boolean
   sidebarVisible: boolean
   /** The side bar on the right with the formatting buttons. */
-  toolboxVisible: boolean
-  /** Folded up, it leaves a strip with the most used ones. */
-  toolboxStrip: boolean
+  toolboxShown: boolean
+  /** All of it, or a strip with the most used ones. */
+  toolboxOpen: boolean
   sidebarMode: 'files' | 'outline'
   fileView: 'tree' | 'list'
   fileSort: 'name' | 'natural' | 'modified' | 'created'
@@ -325,7 +325,7 @@ export interface MenuState {
   focusMode: boolean
   typewriterMode: boolean
   sidebarVisible: boolean
-  toolboxVisible: boolean
+  toolboxShown: boolean
   sidebarMode: Settings['sidebarMode']
   fileView: Settings['fileView']
   showStatusBar: boolean

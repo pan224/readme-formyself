@@ -22,8 +22,8 @@ export const defaultSettings: Settings = {
   zoom: 1,
   showStatusBar: true,
   sidebarVisible: false,
-  toolboxVisible: true,
-  toolboxStrip: true,
+  toolboxShown: true,
+  toolboxOpen: true,
   sidebarMode: 'files',
   fileView: 'tree',
   fileSort: 'natural',
@@ -95,7 +95,7 @@ export function sanitizeSettings(raw: unknown): Settings {
 }
 
 /** Written into the settings file, so that files of older versions can be told apart. */
-export const SETTINGS_VERSION = 5
+export const SETTINGS_VERSION = 6
 
 /**
  * Brings the settings file of an older version up to date. The file holds every setting, chosen or not,
@@ -109,6 +109,8 @@ export function migrateSettings(raw: unknown): unknown {
   // Up to 0.9.1 there was one switch for all diagrams.
   if (version < 4 && out.diagrams === false) Object.assign(out, { mermaid: false, wavedrom: false, flowcharts: false })
   if (version < 5 && out.imageFolder === OLD_FOLDER) delete out.imageFolder
+  // Folded up, the toolbox could be a strip or be gone, by a setting of its own.
+  if (version < 6 && out.toolboxVisible === false) { if (out.toolboxStrip === false) out.toolboxShown = false; else out.toolboxOpen = false }
   if (version >= 2) return out
   if ('separateDarkTheme' in out) {
     const dark = ['night', 'dengxia', 'ciqing', 'beita'].includes(String(out.theme))

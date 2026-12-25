@@ -102,6 +102,14 @@ describe('settings of older versions', () => {
     expect(now({ version: 2, onLaunch: 'lastFile' }).onLaunch).toBe('lastFile')
     expect(now({ version: 3, onLaunch: 'new' }).onLaunch).toBe('new')
   })
+  it('know whether the toolbox was folded up or gone', () => {
+    const box = (raw: object) => { const { toolboxShown, toolboxOpen } = now({ version: 5, ...raw }); return [toolboxShown, toolboxOpen] }
+    expect(box({ toolboxVisible: true, toolboxStrip: false })).toEqual([true, true])
+    expect(box({ toolboxVisible: false, toolboxStrip: true })).toEqual([true, false])
+    // Opened again, it was all there.
+    expect(box({ toolboxVisible: false, toolboxStrip: false })).toEqual([false, true])
+    expect(box({})).toEqual([true, true])
+  })
   it('are changed only once', () => {
     expect(now({ version: 2, imageInsertAction: 'copyToAssets', imageFolder: './assets' }).imageInsertAction).toBe('copyToAssets')
     expect(now(undefined)).toEqual(defaultSettings)

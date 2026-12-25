@@ -27,7 +27,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   }
   for (const [name, body] of Object.entries(drafts)) writeFileSync(join(profile, 'drafts', name), JSON.stringify(body))
   // `null`: a profile without settings, as on the very first start.
-  if (settings) writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', toolboxVisible: false, toolboxStrip: false, ...settings }))
+  if (settings) writeFileSync(join(profile, 'settings.json'), JSON.stringify({ language: 'zh', colorMode: 'light', version: 6, toolboxShown: false, ...settings }))
   const app = await _electron.launch({
     // The scale of the display would change results: at 200 % remembered heights are off by 1/128 px per block, which adds up.
     // Suites run side by side: a window hidden behind another would stop drawing, and with it Playwright's polling.

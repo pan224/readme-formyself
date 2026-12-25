@@ -18,11 +18,11 @@ const inText = (t) => t.page.evaluate(() => !!document.activeElement.closest('#w
 const size = async (t, w, h) => { await t.app.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0].setContentSize(...x), [w, h]); await t.page.waitForTimeout(200) }
 const form = (t) => t.page.evaluate(() => { const b = document.querySelector('#toolbox'); return b.hidden ? null : b.classList.contains('strip') ? 'strip' : 'full' })
 
-await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', settings: { toolboxStrip: true } }, {
+await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', settings: { toolboxShown: true, toolboxOpen: false } }, {
   'is what stays of the toolbox when it is folded up': async (t) => {
     await size(t, 1100, 800)
     assert.equal(await form(t), 'strip')
-    await t.press('Control+Shift+b')
+    await el(t, '.tool-fold').click()
     assert.equal(await form(t), 'full')
     assert.equal(await t.page.evaluate(() => [...document.querySelectorAll('.tool-handle')].some((b) => b.checkVisibility())), false)
     await el(t, '.tool-fold').click()
@@ -30,16 +30,28 @@ await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', s
     assert.equal(await t.page.locator('#toolbox').evaluate((b) => b.offsetWidth), 41)
     await el(t, '.tool-fold').click()
     assert.equal(await form(t), 'full')
-    await t.press('Control+Shift+b')
-    await t.cmd('toggleToolStrip')
-    assert.equal(await form(t), null)
-    await t.press('Control+Shift+b')
-    assert.equal(await form(t), 'full')
-    await t.press('Control+Shift+b')
-    assert.equal(await form(t), null)
-    await t.cmd('toggleToolStrip')
-    assert.equal(await form(t), 'strip')
+    // The button below shows and hides it, as it was.
+    const below = t.page.locator('#statusbar .status-item').last()
+    const lit = () => below.evaluate((b) => b.classList.contains('on'))
+    for (const as of ['full', 'strip']) {
+      assert.deepEqual([await form(t), await lit()], [as, true])
+      await below.click()
+      assert.deepEqual([await form(t), await lit(), await t.page.evaluate(() => document.body.classList.contains('has-toolbox'))], [null, false, false])
+      if (as === 'full') await below.click(); else await t.press('Control+Shift+b')
+      assert.equal(await form(t), as)
+      if (as === 'full') await el(t, '.tool-fold').click()
+    }
     assert.ok(await inText(t))
+    // Whoever asks for it gets it in the smallest window.
+    await t.press('Control+Shift+b')
+    await size(t, 330, 700)
+    assert.equal(await form(t), null)
+    await t.press('Control+Shift+b')
+    assert.equal(await form(t), 'strip')
+    await t.press('Control+Shift+b')
+    await size(t, 1100, 800)
+    await t.press('Control+Shift+b')
+    assert.equal(await form(t), 'strip')
   },
   'one column, all of it in line': async (t) => {
     await t.load('text')
@@ -132,10 +144,15 @@ await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', s
     await t.load('前面\n\n![](big.svg)\n\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |\n')
     await t.page.waitForTimeout(100)
     await t.caret('前面')
-    assert.ok(!await there('图片') && !await there('表格'))
+    assert.ok(await there('图片') && !await there('表格'))
+    // Without a picture at the caret there is what concerns all of them.
+    await open(t, '图片')
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('.tool-body.open button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)), ['全部移到本文档的文件夹'])
+    await button(t, 'imagesGather').click()
+    await t.page.waitForFunction(() => /请先保存文档|1 个文件在别的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    assert.equal(await opened(t), null)
     const before = await handle(t, '插入').boundingBox()
     await t.page.locator('.md-image').click()
-    assert.ok(await there('图片'))
     assert.deepEqual(await handle(t, '插入').boundingBox(), before)
     await open(t, '图片')
     const slider = await t.page.locator('#image-width').boundingBox()
@@ -147,12 +164,12 @@ await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', s
     await t.page.waitForTimeout(100)
     assert.match(await t.text(), /<img src="big.svg" alt="" width="5\d%" \/>/)
     assert.equal(await opened(t), '图片')
-    // Without the picture there is nothing left to set.
+    // It goes when the caret leaves the picture.
     await t.caret('前面')
     await settle(t)
     assert.equal(await opened(t), null)
     await t.caret('丁')
-    assert.ok(await there('表格') && !await there('图片'))
+    assert.ok(await there('表格'))
     await open(t, '表格')
     await button(t, 'tableRowBelow').click()
     await button(t, 'tableRowBelow').click()
@@ -228,7 +245,7 @@ await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', s
     }
     await size(t, 700, 330)
     assert.equal(await opened(t), null)
-    await t.page.evaluate(() => window.__app.patch({ toolboxVisible: true }))
+    await t.page.evaluate(() => { window.__app.toolboxWanted = false; window.__app.patch({ toolboxOpen: true }) })
     await size(t, 560, 700)
     assert.equal(await form(t), 'strip')
     // Next to the side bar the text needs all there is.

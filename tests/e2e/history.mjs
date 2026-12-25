@@ -161,7 +161,7 @@ await step('restoring writes the version, keeps the text of now, and can be undo
   assert.equal(await t.page.evaluate(() => window.__app.version.text), now.trimEnd() + '还没存\n')
 })
 
-await step('a drawer at the foot of the side bar: clicked open, pulled up, and closed again', { settings: { sidebarVisible: true, sidebarMode: 'files', toolboxVisible: true, toolboxStrip: true } }, async () => {
+await step('a drawer at the foot of the side bar: clicked open, pulled up, and closed again', { settings: { sidebarVisible: true, sidebarMode: 'files', toolboxShown: true } }, async () => {
   seed('a.md', [old, 2], [older, 50])
   const head = t.page.locator('.history-head')
   const size = () => t.page.evaluate(() => { const [h, s] = ['#history', '#sidebar'].map((x) => document.querySelector(x).getBoundingClientRect()); return { height: Math.round(h.height), foot: Math.round(s.bottom - h.bottom), all: s.height, open: !!document.querySelector('#history.open') } })

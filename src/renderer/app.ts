@@ -235,12 +235,12 @@ export class App {
       onPaper: () => this.images.onPaper(),
       textSize: () => { const { node } = this.editor.view.domAtPos(this.editor.view.state.selection.from); const el = node instanceof Element ? node : node.parentElement!; return parseFloat(getComputedStyle(el.closest('p, h1, h2, h3, h4, h5, h6, th, td') ?? el).fontSize) },
       focusEditor: () => this.editor.focus(),
-      toggle: () => this.run('toggleToolbox')
+      fold: () => this.run('foldToolbox')
     })
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏 (Ctrl+Shift+L)', 'Toggle Sidebar (Ctrl+Shift+L)'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
       this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
-    this.status.toolbox.title = tr('展开/收起工具箱 (Ctrl+Shift+B)', 'Open or fold up the toolbox (Ctrl+Shift+B)')
+    this.status.toolbox.title = tr('打开/关闭工具箱 (Ctrl+Shift+B)', 'Show or hide the toolbox (Ctrl+Shift+B)')
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式 (Ctrl+/)', 'Source Code Mode (Ctrl+/)')
 
@@ -276,8 +276,18 @@ export class App {
   /** Width of the window without the side bar. */
   private get room(): number { return window.innerWidth - (this.settings.sidebarVisible ? $('sidebar').offsetWidth : 0) }
   private get toolboxForm(): ToolboxForm {
-    if (this.settings.toolboxVisible && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX)) return 'full'
-    return this.settings.toolboxStrip && this.room >= ROOM_WITH_STRIP ? 'strip' : null
+    const { toolboxShown, toolboxOpen } = this.settings
+    if (!toolboxShown) return null
+    if (toolboxOpen && (this.toolboxWanted || this.room >= ROOM_WITH_TOOLBOX)) return 'full'
+    return this.toolboxWanted || this.room >= ROOM_WITH_STRIP ? 'strip' : null
+  }
+  /** `wanted`: whoever asks for it gets it, however narrow the window is. */
+  private setToolbox(wanted: boolean, p: Partial<Settings>): void {
+    this.toolboxWanted = wanted
+    const held = $('toolbox').contains(document.activeElement)
+    this.patch(p)
+    this.showToolbox()
+    if (held && !wanted) this.editor.focus()
   }
   private showToolbox(): void {
     const form = this.toolboxForm
@@ -285,7 +295,7 @@ export class App {
     $('toolbox').classList.toggle('over', form === 'full' && this.room < ROOM_BESIDE_TOOLBOX)
     if (this.toolbox.form === form) return
     this.editor.keepPlace(() => { this.toolbox.show(form); document.body.classList.toggle('has-toolbox', !!form) })
-    this.status.toolbox.classList.toggle('on', form === 'full')
+    this.status.toolbox.classList.toggle('on', !!form)
     if (this.themeReady) reportFrame(this.themeDark)
     this.pushMenu()
   }
@@ -323,7 +333,7 @@ export class App {
     const s = this.settings
     window.cinnabar.setMenuState({
       sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
-      sidebarVisible: s.sidebarVisible, toolboxVisible: this.toolbox?.form === 'full', sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
+      sidebarVisible: s.sidebarVisible, toolboxShown: !!this.toolbox?.form, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
     })
   }
 
@@ -366,7 +376,7 @@ export class App {
       this.settings = s
       this.applyLayout()
       this.loadTheme(theme)
-      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'toolboxVisible', 'toolboxStrip', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
+      const layoutOnly = new Set(['zoom', 'colorMode', 'theme', 'darkTheme', 'textWidth', 'sidebarVisible', 'toolboxShown', 'toolboxOpen', 'sidebarMode', 'fileView', 'fileSort', 'fileSortDesc', 'groupByFolder', 'showStatusBar', 'fontSize', 'windowStyle', 'language'])
       const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => s[k] !== before[k])
       if (changed.includes('alerts')) this.editor.reparse()
       if (changed.includes('language')) void this.menuBar?.load()
@@ -1373,14 +1383,13 @@ export class App {
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {
-      const show = this.toolboxForm !== 'full'
-      this.toolboxWanted = show
-      const held = $('toolbox').contains(document.activeElement)
-      this.patch({ toolboxVisible: show })
-      this.showToolbox()
-      if (held && !show) this.editor.focus()
+      const show = !this.toolboxForm
+      this.setToolbox(show, { toolboxShown: show })
     },
-    toggleToolStrip: () => this.patch({ toolboxStrip: !this.settings.toolboxStrip }),
+    foldToolbox: () => {
+      const open = this.toolboxForm !== 'full'
+      this.setToolbox(open, { toolboxShown: true, toolboxOpen: open })
+    },
     outline: () => this.sidebar.show('outline'),
     proofread: this.visual(() => { this.sidebar.show('proof'); this.proof.focus() }),
     fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
@@ -1631,7 +1640,7 @@ const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed',
   'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
 const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
-  'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'toggleToolStrip',
+  'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'foldToolbox',
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */

@@ -136,7 +136,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('clearFormat', tr('清除样式', 'Clear Format'))
     ]),
     sub(tr('视图(&V)', '&View'), [
-      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible), check('toggleToolbox', tr('展开工具箱', 'Open Toolbox'), m?.toolboxVisible), check('toggleToolStrip', tr('工具箱收起后留一列按钮', 'Keep a Strip When the Toolbox Is Folded'), settings.toolboxStrip), check('toggleMarginNotes', tr('批注和脚注显示在页边', 'Notes in the Margin'), settings.marginNotes), sep,
+      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible), check('toggleToolbox', tr('显示工具箱', 'Show Toolbox'), m?.toolboxShown), check('toggleMarginNotes', tr('批注和脚注显示在页边', 'Notes in the Margin'), settings.marginNotes), sep,
       radio('outline', tr('大纲', 'Outline'), m?.sidebarMode === 'outline'),
       radio('fileList', tr('文档列表', 'Articles'), m?.sidebarMode === 'files' && m.fileView === 'list'),
       radio('fileTree', tr('文件树', 'File Tree'), m?.sidebarMode === 'files' && m.fileView === 'tree'),

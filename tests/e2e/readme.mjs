@@ -14,7 +14,7 @@ const wear = async (t, id) => {
 }
 
 const one = async () => {
-  const t = await start({ open: '山中来信.md', files, settings: { sidebarVisible: true, sidebarMode: 'files', fileView: 'tree', toolboxStrip: true } })
+  const t = await start({ open: '山中来信.md', files, settings: { sidebarVisible: true, sidebarMode: 'files', fileView: 'tree', toolboxShown: true, toolboxOpen: false } })
   await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 820))
   await t.page.evaluate((p) => window.__app.openPath(p, { beside: true }), join(t.work, '读书笔记.md'))
   await t.page.locator('.tab').first().click()

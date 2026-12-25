@@ -28,18 +28,18 @@ export interface ToolboxHost {
   /** Size of the text around the caret without a size of its own, in pixels. */
   textSize(): number
   focusEditor(): void
-  /** Folds it up or opens it. */
-  toggle(): void
+  /** Folds it up to the strip, or opens it. */
+  fold(): void
 }
 
 export type ToolboxForm = 'full' | 'strip' | null
 
 /** Commands on whole texts that source mode has too. */
-const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage', 'remark', 'proofread'])
+const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage', 'imagesGather', 'remark', 'proofread'])
 const SIZES = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 
 /** What is done with one click; other groups stay open for the next one. */
-const ONCE = '.tool-styles button, .tool-colors button, .tool-insert button, .tool-alerts button'
+const ONCE = '.tool-styles button, .tool-colors button, .tool-insert button, .tool-alerts button, .tool-gather button'
 
 /** `act`: what a click does, if that is not the command alone. */
 interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; act?: () => void; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
@@ -158,10 +158,14 @@ export class Toolbox {
       return this.tool('alert', label, name, { arg: kind, act: () => { if (host.state()?.alert !== kind) host.run('alert', kind) }, on: (s) => s.alert === kind, can: (s) => s.alert !== null })
     })))
 
+    // About the whole document, whatever is at the caret.
+    const gather = this.tool('imagesGather', tr('全部移到本文档的文件夹', 'Move all to its own folder'), tr('全部移到本文档的文件夹', 'Move all to its own folder'), { can: () => true })
+    gather.title = tr('把这篇文档里还放在 image_md 等旧位置的图片和波形文件，移到以文档命名的文件夹。先问过才动', 'Moves the images and waveforms of this document from image_md and other old places to the folder called after it. Asks first')
+
     const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
     this.smaller = step(-1, tr('减小字号', 'Smaller text'), '−')
     this.larger = step(1, tr('增大字号', 'Larger text'), '+')
-    this.fold = h('button', { type: 'button', className: 'tool-fold', onclick: () => host.toggle() })
+    this.fold = h('button', { type: 'button', className: 'tool-fold', onclick: () => host.fold() })
     el.append(
       h('header', null, h('h2', null, tr('工具箱', 'Toolbox')), this.fold),
       h('div', { className: 'tool-scroll', onscroll: () => this.shut() },
@@ -182,12 +186,12 @@ export class Toolbox {
           pic('alert', tr('提示框', 'Box'), { arg: undefined, can: outsideTable, on: (s) => s.alert !== null, act: () => (host.state()?.alert ? host.run('quote') : host.run('alert', 'note')) })),
         this.alerts,
         this.group(tr('审阅', 'Review'), 'tool-pairs', wide('remark', tr('批注', 'Note'), 'remark', { can: text }), wide('proofread', tr('校对', 'Proofread'), 'proof')),
-        this.picture = this.drawer(tr('图片', 'Picture'), icon('image'), h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures)),
+        this.picture = this.drawer(tr('图片', 'Picture'), icon('image'), h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures, h('div', { className: 'tool-links tool-gather' }, gather))),
         this.drawer(tr('插入', 'Insert'), icon('plus'), this.group(tr('插入', 'Insert'), 'tool-pairs tool-insert',
           wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('diagram', tr('时序图', 'Timing'), 'wave', { arg: 'wave' }), wide('importVcd', tr('导入波形', 'Waveforms'), 'vcd'), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('docLink', tr('文档链接', 'Document'), 'docLink', { can: single }), wide('formulaRef', tr('引用公式', 'Formula no.'), 'formulaRef', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents')))),
         this.tables))
     // They come and go with the caret; at the end of the strip they push nothing aside.
-    for (const late of [this.picture, this.alerts, this.tables]) late.classList.add('late')
+    for (const late of [this.alerts, this.tables]) late.classList.add('late')
     this.show(null)
   }
 
@@ -197,8 +201,8 @@ export class Toolbox {
     this.form = form
     this.el.hidden = !form
     this.el.classList.toggle('strip', form === 'strip')
-    const label = form === 'strip' ? tr('展开工具箱', 'Open the toolbox') : tr('收起工具箱', 'Fold up the toolbox')
-    this.fold.title = label + this.key('toggleToolbox')
+    const label = form === 'strip' ? tr('展开工具箱', 'Open the toolbox') : tr('收成一列', 'Fold up to a strip')
+    this.fold.title = label
     this.fold.ariaLabel = label
     this.fold.replaceChildren(icon(form === 'strip' ? 'unfold' : 'fold'))
     this.update()
@@ -344,6 +348,8 @@ export class Toolbox {
     this.larger.disabled = !s?.text || !this.nextSize(1)
 
     const picture = !!s?.image
+    // The caret has left the picture that this was open for.
+    if (!picture && !this.pictures.hidden && this.opened && this.picture.contains(this.opened.body)) this.shut()
     this.pictures.hidden = !picture
     this.hint.hidden = picture
     setText(this.hint, s ? tr('点一下图片，这里就能调整它。', 'Click a picture to change it here.') : tr('源代码模式下不能在这里调图片。', 'Pictures cannot be changed here in source mode.'))
@@ -357,7 +363,6 @@ export class Toolbox {
     this.ownSize.disabled = !s?.image?.sized
     this.tables.hidden = !s?.inTable
     this.alerts.hidden = !s?.alert
-    this.picture.classList.toggle('none', !picture)
     setText(this.styleName, /^heading/.test(s?.block ?? '') ? `H${s!.block!.slice(7)}` : tr('正文', 'Body'))
     const ink = own ?? ''
     if (this.colourSign.dataset.ink !== ink) { this.colourSign.dataset.ink = ink; this.colourSign.style.borderColor = ink }

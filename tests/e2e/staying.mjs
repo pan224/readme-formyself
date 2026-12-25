@@ -32,7 +32,7 @@ const pictures = make('q')
 const withPictures = (words, name = 'q') => '# 图\n\n' + Array.from({ length: 16 }, (_, i) => `图 ${i} 前面的字，${some.repeat(words + i % 9)}\n\n![图${i}](${name}${i}.bmp)\n\n图 ${i} 后面的字。${some.repeat(words)}`).join('\n\n') + '\n'
 const plain = (n) => '# 字\n\n' + Array.from({ length: n }, (_, i) => `第 ${i} 段，${some.repeat(2 + i % 13)}`).join('\n\n') + '\n'
 
-await suite('staying', { files: { 'a.md': '空', ...make('r') }, open: 'a.md', settings: { sidebarVisible: true, sidebarMode: 'outline', toolboxVisible: true, toolboxStrip: true, textWidth: 80 } }, {
+await suite('staying', { files: { 'a.md': '空', ...make('r') }, open: 'a.md', settings: { sidebarVisible: true, sidebarMode: 'outline', toolboxShown: true, textWidth: 80 } }, {
   'documents with pictures open where they were left': async (t) => {
     const loaded = (x) => x.page.waitForFunction(() => { const all = [...document.querySelectorAll('#write img')].filter((x) => x.src); return all.length && all.every((x) => x.complete && x.naturalWidth) }, null, { timeout: 15_000 })
     for (const name of ['short.md', 'long.md']) {
@@ -69,10 +69,10 @@ await suite('staying', { files: { 'a.md': '空', ...make('r') }, open: 'a.md', s
     }
   },
   'after folding the toolbox and changing the width of the text': async (t) => {
-    for (const [name, text] of [['short', plain(90)], ['long', plain(330)]]) for (const first of [() => t.cmd('toggleToolbox'), () => t.cmd('textWidth', 70)]) {
+    for (const [name, text] of [['short', plain(90)], ['long', plain(330)]]) for (const first of [() => t.cmd('toggleToolbox'), () => t.cmd('foldToolbox'), () => t.cmd('textWidth', 70)]) {
       await size(t, 1500)
       await t.cmd('textWidth', 85)
-      await t.page.evaluate(() => window.__app.patch({ sidebarVisible: true, toolboxVisible: true }))
+      await t.page.evaluate(() => window.__app.patch({ sidebarVisible: true, toolboxShown: true, toolboxOpen: true }))
       await load(t, text)
       await measured(t)
       await go(t, 40, 5)
@@ -91,7 +91,7 @@ await suite('staying', { files: { 'a.md': '空', ...make('r') }, open: 'a.md', s
     }
   },
   'while the edge of the side bar or window is dragged within a long list': async (t) => {
-    await t.page.evaluate(() => window.__app.patch({ sidebarVisible: true, toolboxVisible: false, toolboxStrip: false }))
+    await t.page.evaluate(() => window.__app.patch({ sidebarVisible: true, toolboxShown: false }))
     const rest = plain(200).slice(5)
     for (const [name, big] of [['list', Array.from({ length: 160 }, (_, i) => `- 第 ${i} 项，${some.repeat(4 + i % 9)}`).join('\n')], ['quote', Array.from({ length: 80 }, (_, i) => `> 引文 ${i}，${some.repeat(4 + i % 9)}`).join('\n>\n')]]) {
       await size(t, 1300)

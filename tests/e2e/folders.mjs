@@ -152,8 +152,9 @@ const steps = [
     assert.equal(read('甲.md'), now)
     assert.deepEqual([tree('asset'), tree('image_md')], [['甲/image/共-1.svg', '甲/image/共.svg', '甲/image/旧.svg', '甲/image/甲-1-x.svg', '甲/image/码.svg', '甲/other/t.vcd'].sort(), ['共.svg', '甲-1-x.svg', '码.svg'].sort()])
     assert.deepEqual([await widths(), await dirty()], [[21, 22, 23, 11, 24, 21], false])
-    // Asked again, there is nothing to do.
-    await t.cmd('imagesGather')
+    // Asked again, there is nothing to do. The toolbox has it too, also in source mode.
+    await t.cmd('sourceMode'); await t.cmd('toggleToolbox')
+    await t.page.locator('#toolbox [data-id=imagesGather]').click()
     await until(() => /有 1 个文件在别的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
   }),
   () => step('earlier versions show the images where they are today', {
