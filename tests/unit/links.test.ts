@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getLocale: () => 'zh', on: () => {} }, nativeTheme: {}, shell: {} }))
-const { chaptersOf, linksIn, linksTo } = await import('../../src/main/links')
-const { outlineOf } = await import('../../src/shared/outline')
+const { linksIn, linksTo, targetsOf } = await import('../../src/main/links')
+const { chaptersOf, outlineOf } = await import('../../src/shared/outline')
 const { linkAddress, relativePath } = await import('../../src/renderer/editor/paths')
 const { parseInline } = await import('../../src/renderer/editor/inline')
 const { rank } = await import('../../src/renderer/ui/suggest')
@@ -31,7 +31,7 @@ describe('links in a text', () => {
   })
   it('stand below headings', () => {
     const { headings } = outlineOf('零\n\n# 一\n\n### 深\n\n## 二\n\n字\n\n# 三\n')
-    expect([0, 2, 3, 4, 8, 11].map((line) => chaptersOf(headings, line).join('/'))).toEqual(['', '一', '一', '一/深', '一/二', '三'])
+    expect([0, 2, 3, 4, 8, 11].map((line) => chaptersOf(headings, headings.findLastIndex((x) => x.line <= line)).join('/'))).toEqual(['', '一', '一', '一/深', '一/二', '三'])
   })
   it('do not take long with strange text', () => {
     const began = performance.now()
@@ -55,6 +55,31 @@ describe('the documents that link to one', () => {
     put('b.md', '没有了')
     utimesSync(join(root, 'b.md'), 1e9, 1e9)
     expect(await names()).toEqual(['sub\\c.md:0'])
+  })
+})
+
+describe('where the links of a document lead', () => {
+  it('is told with the heading, and what is not there', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cinnabar-links-'))
+    try {
+      mkdirSync(join(root, '深'))
+      writeFileSync(join(root, '深/B c.md'), '# 题\n\n## 1. 第二节：方法\n')
+      const doc = join(root, 'a.md')
+      const looked: string[] = []
+      const got = await targetsOf(doc, ['深/B%20c.md', '<深/B c>', '深/B c.md#1-第二节方法', '深/B c.md#没有', '深/B c.md#eq-x', '无.md#节', 'a.md', 'x.pdf', 'https://a.b/c.md', '//far/x/y.md#z'], (p) => { looked.push(p); return !p.startsWith('\\\\') })
+      const at = (name: string) => join(root, name)
+      expect(got).toEqual([
+        { path: at('深/B c.md'), there: true, part: '', partLost: false },
+        { path: at('深/B c.md'), there: true, part: '', partLost: false },
+        { path: at('深/B c.md'), there: true, part: '1. 第二节：方法', partLost: false },
+        { path: at('深/B c.md'), there: true, part: '#没有', partLost: true },
+        { path: at('深/B c.md'), there: true, part: '#eq-x', partLost: false },
+        { path: at('无.md'), there: false, part: '#节', partLost: false },
+        null, null, null,
+        // Another computer is not even asked.
+        { path: '\\\\far\\x\\y.md', there: null, part: '#z', partLost: false }
+      ])
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
 

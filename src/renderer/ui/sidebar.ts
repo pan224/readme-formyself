@@ -1,11 +1,12 @@
 /** Sidebar: file tree, article list, outline and folder search. */
-import type { FileEntry, FileSummary, LinkHit, PopupItem, SearchHit, Settings } from '../../shared/types'
+import type { FileEntry, FileSummary, LinkHit, LinkTarget, PopupItem, SearchHit, Settings } from '../../shared/types'
 import { basename, dirname, isInside } from '../editor/paths'
+import type { DocLink } from '../editor/doc-links'
 import type { Heading } from '../editor/headings'
 import { renderMath } from '../editor/render'
 import { byChapter, kindName, type Thing, type ThingKind } from '../editor/things'
 import { tr } from '../../shared/i18n'
-import { headingFor, readable } from '../../shared/outline'
+import { chaptersOf, headingFor, readable } from '../../shared/outline'
 import { debounce, h, icon, toast } from './dom'
 import { enterRows, keepingRow, walkRows } from './rows'
 
@@ -21,6 +22,12 @@ export interface SidebarHost {
   things(): Thing[]
   /** Goes to one of them, by its index. */
   showThing(index: number): void
+  /** The links that may lead to other documents. */
+  links(): DocLink[]
+  /** Goes to one of them, by its index. */
+  showLink(index: number): void
+  /** Opens what an address in the document leads to. */
+  follow(address: string): void
   /** The list of the proofreading, and whether it is in view now. */
   proof: { el: HTMLElement; setOpen(open: boolean): void; focus(): void }
   /** Where the page gets a picture from. */
@@ -34,7 +41,7 @@ export interface SidebarHost {
   /** Shows the earlier versions of a file. */
   history(path: string): void
   /** Links that lead to what has moved can follow it. */
-  follow(from: string, to: string): void
+  mendLinks(from: string, to: string): void
   /** The user has deleted this file or folder. */
   trashed(path: string): void
   focusEditor(): void
@@ -85,10 +92,16 @@ export class Sidebar {
   /** Path of the open file as of this drawing, and the same in lower case. */
   private open = ['', '']
   private searchId = 0
-  /** Below the outline: the documents that link to this one. */
+  /** Below the outline: the places that link to this document, or those in it that link to others. */
   private links = h('details', { className: 'sidebar-links', hidden: true })
   private linksId = 0
   private linksOf: string | null = null
+  private linksIn: LinkHit[] = []
+  private linksOut: (DocLink & { index: number; to: LinkTarget; chapters: string[] })[] = []
+  private side: 'in' | 'out' = localStorage.getItem('sidebar-links-side') === 'out' ? 'out' : 'in'
+  /** Where the addresses in the document lead, as far as that has been asked. */
+  private targets = new Map<string, LinkTarget | null>()
+  private targetsOf: string | null = null
   private stale = false
   private tabs: Record<'files' | 'outline' | 'proof', HTMLElement>
   private foot: HTMLElement
@@ -179,6 +192,7 @@ export class Sidebar {
   /** Files in the folder were written, but none came or went. The tree shows only names, so it stays as it is. */
   written(): void {
     const { fileView, fileSort } = this.host.settings()
+    this.targets = new Map()
     this.linksSoon()
     if (this.reading || this.mode !== 'files' || fileView !== 'tree' || fileSort === 'modified') { void this.refresh(); return }
     this.files = null
@@ -188,6 +202,7 @@ export class Sidebar {
   refresh(): Promise<void> {
     if (this.reading) return this.readAgain ??= this.reading.then(() => { this.readAgain = null; return this.refresh() })
     this.forget()
+    this.targets = new Map()
     this.linksSoon()
     if (this.mode !== 'files') return Promise.resolve()
     return this.reading = this.draw().finally(() => { this.reading = null })
@@ -197,7 +212,7 @@ export class Sidebar {
     const same = h.length === this.headings.length && h.every((x, i) => x.level === this.headings[i].level && x.id === this.headings[i].id && x.text === this.headings[i].text)
     this.headings = h
     if (!same) this.left.delete('outline')
-    if (this.mode === 'outline' && this.host.settings().sidebarVisible) this.drawOutline(same)
+    if (this.mode === 'outline' && this.host.settings().sidebarVisible) { this.drawOutline(same); void this.linksChanged() }
   }
   /** What is listed: a document need not have any of what was chosen. */
   private get listed(): Kind { return this.things.some((x) => x.kind === this.kind) ? this.kind : 'heading' }
@@ -443,29 +458,100 @@ export class Sidebar {
     const id = ++this.linksId
     const path = this.host.current()
     if (!path || this.mode !== 'outline' || !this.host.settings().sidebarVisible) return
-    const hits = await window.cinnabar.linksTo(path, this.folder && isInside(path, this.folder) ? this.folder : dirname(path))
+    const [hits] = await Promise.all([window.cinnabar.linksTo(path, this.folder && isInside(path, this.folder) ? this.folder : dirname(path)), this.readTargets(path)])
     if (id !== this.linksId || path !== this.host.current() || this.mode !== 'outline') return
+    this.linksIn = hits
     this.linksOf = path
-    this.links.hidden = !hits.length
-    const groups = [...Map.groupBy(hits, (x) => x.path)].sort(([a], [b]) => NATURAL.compare(basename(a), basename(b)))
-    this.links.replaceChildren(h('summary', null, tr('链接到本文', 'Links to this document'), h('span', { className: 'search-num' }, tr(`${groups.length} 篇 ${hits.length} 处`, `${hits.length} in ${groups.length} ${groups.length > 1 ? 'files' : 'file'}`))),
-      ...groups.flatMap(([from, list]) => [
-        h('div', { className: 'link-from', title: from, onclick: (e: MouseEvent) => this.openLink(list[0], e.ctrlKey), ondblclick: () => this.host.open(from) }, icon('file'), h('span', { className: 'file-name' }, basename(from).replace(/\.[^.]+$/, ''))),
-        ...list.map((x, i) => this.linkRow(x, list[i - 1]))
-      ]))
+    this.showLinks()
   }
-  /** The place in the other document: below which heading, in which words, and to which part of this one. */
-  private linkRow(x: LinkHit, before?: LinkHit): HTMLElement {
-    const chapter = x.chapters.join(' › ')
+  /** The text is another one. Before the links from outside are known nothing is shown, or the list would jump. */
+  private async linksChanged(): Promise<void> {
+    const path = this.host.current()
+    if (path && path === this.linksOf && await this.readTargets(path) && path === this.linksOf && path === this.host.current() && this.mode === 'outline') this.showLinks()
+  }
+  /** Reads the links in the document. Where an address leads is asked only once, until something in the folder changes. Says whether that is known now. */
+  private async readTargets(path: string): Promise<boolean> {
+    if (path !== this.targetsOf) { this.targets = new Map(); this.targetsOf = path }
+    const { targets } = this
+    const missing = [...new Set(this.host.links().map((x) => x.address))].filter((x) => !targets.has(x))
+    if (missing.length) {
+      const found = await window.cinnabar.linkTargets(path, missing)
+      missing.forEach((x, i) => targets.set(x, found[i]))
+    }
+    return targets === this.targets
+  }
+
+  private showLinks(): void {
+    const { headings, linksIn, targets } = this
+    this.linksOut = this.host.links().flatMap((x, index) => {
+      const to = targets.get(x.address)
+      return to ? [{ ...x, index, to, chapters: chaptersOf(headings, headings.findLastIndex((y) => y.pos < x.pos)) }] : []
+    })
+    const { linksOut } = this
+    this.links.hidden = !linksIn.length && !linksOut.length
+    // It follows the text, so mostly nothing is new.
+    const side = !linksOut.length ? 'in' : !linksIn.length ? 'out' : this.side
+    const key = JSON.stringify([side, linksIn.length, linksOut.length, side === 'in' ? [linksIn, headings.map((x) => x.text)] : linksOut.map(({ pos: _pos, offset: _offset, ...x }) => x)])
+    if (key === this.links.dataset.key) return
+    this.links.dataset.key = key
+    const tab = (which: 'in' | 'out', label: string, count: number, files: number) => count > 0 && h('button', {
+      type: 'button', className: which === side ? 'active' : '', ariaPressed: String(which === side),
+      title: which === 'in' ? tr(`${files} 篇文档里有 ${count} 处链接到本文`, `${count} in ${files} documents lead to this one`) : tr(`本文有 ${count} 处链接到 ${files} 篇文档`, `${count} in this document lead to ${files} others`),
+      onclick: (e: Event) => {
+        e.preventDefault()
+        this.links.open = which !== side || !this.links.open
+        if (which === side) return
+        this.side = which
+        localStorage.setItem('sidebar-links-side', which)
+        this.showLinks()
+        this.links.querySelector<HTMLElement>('summary .active')?.focus()
+      }
+    }, label, h('small', null, String(count)))
+    const from = this.byDocument(linksIn, (x) => x.path)
+    const to = this.byDocument(linksOut, (x) => x.to.path)
+    this.links.replaceChildren(
+      h('summary', null, tab('in', tr('链接到本文', 'Links here'), linksIn.length, from.length), tab('out', tr('本文的链接', 'Links from here'), linksOut.length, to.length)),
+      ...side === 'in' ? from.flatMap(([path, list]) => [
+        this.linkDoc(path, false, { title: path, onclick: (e: MouseEvent) => this.openLink(list[0], e.ctrlKey), ondblclick: () => this.host.open(path) }),
+        ...list.map((x, i) => this.linkIn(x, list[i - 1]))
+      ]) : to.flatMap(([path, list]) => {
+        const lost = list[0].to.there === false
+        return [
+          this.linkDoc(path, lost, { title: `${path}\n${lost ? tr('没有这个文件', 'There is no such file') : tr('单击打开', 'Click to open')}`, onclick: (e: MouseEvent) => { if (list[0].to.there) this.host.open(path, { newWindow: e.ctrlKey, temp: true }); else this.host.follow(list[0].address) }, ondblclick: () => { if (list[0].to.there) this.host.open(path) } }),
+          ...list.map((x, i) => this.linkOut(x, list[i - 1]))
+        ]
+      }))
+  }
+  private byDocument<T>(list: T[], of: (x: T) => string): [string, T[]][] {
+    return [...Map.groupBy(list, (x) => of(x).toLowerCase()).values()].map((x): [string, T[]] => [of(x[0]), x]).sort(([a], [b]) => NATURAL.compare(basename(a), basename(b)))
+  }
+  private linkDoc(path: string, lost: boolean, props: Record<string, unknown>): HTMLElement {
+    return h('div', { className: 'link-from', ...props }, icon('file'), h('span', { className: 'file-name' }, basename(path).replace(/\.[^.]+$/, '')), lost && h('span', { className: 'link-lost' }, tr('找不到', 'not found')))
+  }
+  /** A place with a link: below which heading, in which words, and to which part of the other document. */
+  private linkRow(x: SearchHit | DocLink, chapters: string[], before: string[] | undefined, part: string | false, props: Record<string, unknown>): HTMLElement {
+    return h('div', { className: 'search-hit link-hit', ...props },
+      chapters.join() !== before?.join() && h('div', { className: 'link-chapter' }, chapters.length > 1 && h('span', null, chapters.at(-2)!), chapters.length > 1 && '\u00a0›\u00a0', h('span', null, chapters.at(-1) ?? tr('开头', 'Beginning'))),
+      h('div', { className: 'link-text' }, ...this.marked(x)), part && h('div', { className: 'link-part' }, part))
+  }
+  private linkIn(x: LinkHit, before?: LinkHit): HTMLElement {
     const to = x.heading && (headingFor(this.headings, x.heading)?.text ?? '#' + readable(x.heading))
-    return h('div', {
-      className: 'search-hit link-hit', title: [basename(x.path), chapter, tr(`第 ${x.line + 1} 行`, `Line ${x.line + 1}`)].filter(Boolean).join('\n'),
+    return this.linkRow(x, x.chapters, before?.chapters, to && tr(`指向本文“${to}”`, `To “${to}” in this document`), {
+      title: [basename(x.path), x.chapters.join(' › '), tr(`第 ${x.line + 1} 行`, `Line ${x.line + 1}`)].filter(Boolean).join('\n'),
       onclick: (e: MouseEvent) => this.openLink(x, e.ctrlKey), ondblclick: () => this.host.open(x.path)
-    }, chapter !== before?.chapters.join(' › ') && h('div', { className: 'link-chapter' }, x.chapters.length > 1 && h('span', null, x.chapters.at(-2)!), x.chapters.length > 1 && '\u00a0›\u00a0', h('span', null, x.chapters.at(-1) ?? tr('开头', 'Beginning'))),
-    h('div', { className: 'link-text' }, ...this.marked(x)), to && h('div', { className: 'link-part' }, tr(`指向本文“${to}”`, `To “${to}” in this document`)))
+    })
+  }
+  private linkOut(x: typeof this.linksOut[number], before?: typeof this.linksOut[number]): HTMLElement {
+    const { part, partLost } = x.to
+    const row = this.linkRow(x, x.chapters, before?.chapters, part && (partLost ? tr(`那篇里没有“${part}”`, `It has no “${part}”`) : tr(`指向“${part}”`, `To “${part}”`)), {
+      title: [x.chapters.join(' › '), tr('单击跳到本文的这一处，Ctrl + 单击打开链接', 'Click to go to this place, Ctrl+Click to open the link')].filter(Boolean).join('\n'),
+      onclick: (e: MouseEvent) => { if (e.ctrlKey) this.host.follow(x.address); else this.host.showLink(x.index) }
+    })
+    if (partLost) row.querySelector('.link-part')!.classList.add('link-lost')
+    return row
   }
   private openLink({ path, line, source, at }: LinkHit, newWindow: boolean): void { this.host.open(path, { line, link: { source, at }, newWindow, temp: true }) }
-  private marked = (x: SearchHit) => [x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end)]
+  private marked = (x: SearchHit | DocLink) => [x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end)]
   /** A line of a document that the search has found. */
   private hit(x: SearchHit): HTMLElement {
     return h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(x.path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(x.path) }, ...this.marked(x))
@@ -501,7 +587,7 @@ export class Sidebar {
     })
     if (!r.ok && r.message) toast(r.message)
     if (r.ok && op === 'trash') this.host.trashed(path)
-    if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.follow(path, r.path)
+    if (r.ok && r.path && (op === 'rename' || op === 'move')) this.host.mendLinks(path, r.path)
     await this.refresh()
     return r.ok ? r.path ?? path : null
   }

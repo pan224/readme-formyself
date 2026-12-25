@@ -140,6 +140,17 @@ export interface LinkHit extends SearchHit {
   at: number
 }
 
+/** Where a link in a document leads. */
+export interface LinkTarget {
+  path: string
+  /** Null if nobody may look, or there was no answer. */
+  there: boolean | null
+  /** The heading in it that the address names, as it is called there, or else as the address has it. */
+  part: string
+  /** The document has no such heading. */
+  partLost: boolean
+}
+
 export interface SearchResult {
   hits: SearchHit[]
   /** How many documents were read. */
@@ -373,6 +384,8 @@ export interface Bridge {
   watchFolder(path: string | null): void
   /** The places in the documents below `folder` that link to this one. */
   linksTo(path: string, folder: string): Promise<LinkHit[]>
+  /** Where the links of a document lead, by their addresses; null for one that leads to no other document. */
+  linkTargets(path: string, addresses: string[]): Promise<(LinkTarget | null)[]>
   /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
   outlines(folder: string | null): Promise<DocOutline[]>
   /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */

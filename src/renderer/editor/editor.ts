@@ -22,6 +22,8 @@ import { collectEquations, equationAt, equationId, texOf, withRefs } from './equ
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { Margin } from './margin'
+import { nodesAt, parseInline } from './inline'
+import { collectDocLinks, type DocLink } from './doc-links'
 import { proofread, putRight, type Issue, type Rule } from './proof'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { collectThings, type Thing } from './things'
@@ -796,6 +798,18 @@ export class Editor implements LiveContext {
     }
     this.showBlock(to.pos)
   }
+  /** The links that may lead to other documents. */
+  docLinks(): DocLink[] {
+    const links = collectDocLinks(this.source && this.sourceDoc || this.view.state.doc, this.inlineOptions())
+    return this.source && this.sourceOrigin ? this.withOffsets(links, this.sourceOrigin) : links
+  }
+  /** Goes to one of them, by its index, and shows for a moment which one it is. The caret stays. */
+  showDocLink(i: number): void {
+    if (this.source && this.sourceTimer) this.readSource()
+    const to = this.docLinks()[i]
+    if (!to) return
+    if (this.source) { this.toLine(to.offset ?? 0); this.pointAtLine(to.offset ?? 0) } else this.pointAtLink(to.pos)
+  }
   private withOffsets<T extends { pos: number }>(headings: T[], origin: Origin): (T & { offset?: number })[] {
     let at = 0
     let pos = 0
@@ -913,22 +927,35 @@ export class Editor implements LiveContext {
     if (this.source) {
       this.source.dispatch({ selection: { anchor: found }, effects: CM.scrollIntoView(found, { y: 'center' }) })
       this.source.focus()
-      // The line is drawn when the view has gone there.
-      this.source.requestMeasure({ read: (v) => { const { node } = v.domAtPos(found); return (node instanceof Element ? node : node.parentElement)?.closest('.cm-line') }, write: (row) => { if (row) pointAt(row) } })
+      this.pointAtLine(found)
       return
     }
     // The caret goes to the beginning of the line: in the link it would show its signs.
     this.jumpToOffset(text.lastIndexOf('\n', found - 1) + 1)
+    this.pointAtLink(this.posOfOffset(found))
+  }
+  /** In source mode. The line is drawn when the view has gone there. */
+  private pointAtLine(offset: number): void {
+    this.source!.requestMeasure({
+      read: (v) => { const { node } = v.domAtPos(Math.min(offset, v.state.doc.length)); return (node instanceof Element ? node : node.parentElement)?.closest('.cm-line') },
+      write: (row) => { if (row) pointAt(row) }
+    })
+  }
+  private pointAtLink(pos: number): void {
     const { view } = this
-    const pos = this.posOfOffset(found)
     const $pos = view.state.doc.resolve(pos)
     this.offscreen.drawAround($pos.index(0))
-    const block = $pos.depth ? view.nodeDOM($pos.before()) : null
+    // One in a block of HTML has the place of the block.
+    const block = $pos.depth && $pos.parent.isTextblock ? view.nodeDOM($pos.before()) : view.nodeDOM(pos)
     if (!(block instanceof HTMLElement)) return
     // By its words, since the signs in front of them are hidden and have no place on the page.
-    const link = [...block.querySelectorAll('[data-href]')].find((x) => view.posAtDOM(x, 0) >= pos)
-    if (link) this.bring(link.getBoundingClientRect(), link)
-    pointAt(link ?? block)
+    // With formatting in it, it consists of several elements.
+    const from = pos - $pos.start()
+    const link = $pos.parent.isTextblock ? nodesAt(parseInline($pos.parent.textContent, this.inlineOptions()), from, from + 1).find((x) => x.from === from && (x.type === 'link' || x.type === 'html')) : undefined
+    const parts = link ? [...block.querySelectorAll('[data-href]')].filter((x) => { const at = view.posAtDOM(x, 0) - $pos.start(); return at >= link.openEnd && at < link.closeStart && x.getBoundingClientRect().width > 0 }) : []
+    if (!parts.length) parts.push(block)
+    this.bring(parts[0].getBoundingClientRect(), parts[0])
+    parts.forEach(pointAt)
   }
 
   centerCaret(): void {

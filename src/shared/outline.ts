@@ -20,6 +20,14 @@ export function headingFor<T extends { id: string; text: string }>(headings: rea
     ?? (like ? headings.find((x) => even(x.id) === like) ?? headings.find((x) => even(x.text) === like) : undefined)
 }
 
+/** The headings that something stands below, the outermost first. `index`: the last one before it. */
+export function chaptersOf(headings: readonly { level: number; text: string }[], index: number): string[] {
+  const out: string[] = []
+  let level = 7
+  for (let i = index; i >= 0 && level > 1; i--) if (headings[i].level < level) { level = headings[i].level; out.unshift(headings[i].text) }
+  return out
+}
+
 /** A piece of a line as one reads it: links as their words, without most signs. */
 export const words = (s: string): string => s.replace(/!?\[((?:[^[\]\\]|\\.)*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|~~|==|`|<[^>]*>/g, '').replace(/\\(?=[[\]()*_`])/g, '')
 

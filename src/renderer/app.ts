@@ -190,6 +190,9 @@ export class App {
       jump: (i) => this.editor.jumpToHeading(i),
       things: () => this.editor.things(),
       showThing: (i) => this.editor.showThing(i),
+      links: () => this.editor.docLinks(),
+      showLink: (i) => this.editor.showDocLink(i),
+      follow: (address) => this.openLink(address),
       src: (address) => this.editor.src(address),
       // By way of the main process, which remembers the folder for the next start.
       setFolder: (p) => window.cinnabar.openPath(p, false),
@@ -201,7 +204,7 @@ export class App {
           if (path && (samePath(path, from) || isInside(path, from))) this.setPath(tab, to + path.slice(from.length))
         }
       },
-      follow: (from, to) => void this.follow(from, to).catch((e: Error) => { console.error(e); toast(e.message) }),
+      mendLinks: (from, to) => void this.follow(from, to).catch((e: Error) => { console.error(e); toast(e.message) }),
       trashed: (path) => void this.inTurn(async () => {
         for (const tab of this.tabs.filter((t) => t.file.path && (samePath(t.file.path, path) || isInside(t.file.path, path)))) {
           // Unsaved text is nowhere else.
