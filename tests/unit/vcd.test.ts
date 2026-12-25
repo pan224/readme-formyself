@@ -132,6 +132,11 @@ describe('what simulators write', () => {
     expect((await f.view([0, 1, 2], 50, 4)).clock).toBe(2)
     // Unless somebody wants it.
     expect((await f.view([0], 50, 4, 0)).step).toBe(100)
+    // On a board the clock is hardly ever among the signals, and whatever is regular there is something else, unless it is called one.
+    let cap = '$timescale 1ps $end $var reg 1 a busy $end $var reg 1 b sck $end $var reg 1 c _TRIGGER $end $var reg 1 d _WINDOW $end $var reg 1 e _GAP $end $enddefinitions $end\n'
+    for (let t = 0; t < 4000; t++) cap += `#${t}\n${t % 100 === 0 ? '1a\n' : t % 100 === 50 ? '0a\n' : ''}${t % 8 === 0 ? '1b\n' : t % 8 === 4 ? '0b\n' : ''}`
+    const board = await file(cap)
+    expect([(await board.view([0], 50, 4)).clock, (await board.view([0, 1], 50, 4)).clock]).toEqual([-2, 1])
   })
   it('can come from a board, where samples are counted', async () => {
     const capture = `$timescale 1ps $end $scope module dut $end $var reg 4 " data [3:0] $end $var reg 1 $ _TRIGGER $end $var reg 1 % _WINDOW $end $var reg 1 & _GAP $end $upscope $end $enddefinitions $end

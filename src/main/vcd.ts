@@ -182,11 +182,11 @@ export function cycleOf(rises: number[], pauses = false): number {
 
 /** What clocks are called: clk, clock, sck, adc_ck, mck1; not ack or lock. */
 const NAMED = /cl(?:oc)?k|(?:^|_)[a-z]?(?<!a)ck(?![a-z])/i
-/** A pulse now and then can be as regular as a clock, but is much shorter than the time between. */
-function isEven(c: Changes, at: number, cycle: number): boolean {
+/** What a design does again and again can be as regular as a clock, but is hardly ever high for half of the time. */
+function isEven(c: Changes, at: number, cycle: number, off: number): boolean {
   const rise = risesFrom(c, at, 1)[0]
   const high = (c.times[lastBefore(c, rise) + 1] - rise) / cycle
-  return high > 0.2 && high < 0.8
+  return Math.abs(high - 0.5) < off
 }
 
 export class VcdFile {
@@ -290,7 +290,7 @@ export class VcdFile {
     const { signals, second } = this.header
     const cycle = (i: number) => (i < 0 ? 0 : cycleOf(risesFrom(all[i], at, 17), clock !== undefined))
     const byName = ids.map((id, i) => ({ i, named: NAMED.test(signals[id].name) })).filter(({ i }) => all[i].bits).sort((a, b) => Number(b.named) - Number(a.named))
-    const own = clock === undefined ? byName.find(({ i }) => cycle(i) && isEven(all[i], at, cycle(i)))?.i ?? -1 : ids.indexOf(clock)
+    const own = clock === undefined ? byName.find(({ i, named }) => cycle(i) && (named || !this.ila) && isEven(all[i], at, cycle(i), named ? 0.3 : 0.1))?.i ?? -1 : ids.indexOf(clock)
     let step = cycle(own)
     let from = at
     const single = !step && (clock === -2 || clock === undefined && this.ila)
