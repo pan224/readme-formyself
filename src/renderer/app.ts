@@ -24,7 +24,8 @@ import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } 
 import { isSourceBlock, n, schema } from './editor/schema'
 import { formatSource } from './editor/source-format'
 import type { Align } from './editor/tags'
-import reference from './guide.md?raw'
+import quickStart from './guide.md?raw'
+import reference from './reference.md?raw'
 import { $, ask, debounce, fade, h, icon, themeLink, toast } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
@@ -77,7 +78,8 @@ interface Tab {
   folder: string | null
   /** Where its file was before it was moved, also while it was out of view. */
   movedFrom: string | null
-  guide?: boolean
+  /** The name of one of the texts in the help menu. */
+  guide?: string
 }
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
 const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
@@ -734,8 +736,9 @@ export class App {
    * Opens a document in a tab of its own, to the right of the one in view. It takes the place of `instead`, otherwise
    * of an empty text without a name and, with `temp`, of the one that was clicked before; not so with `beside`.
    */
-  private async add(fresh: Fresh, o: { id?: string; temp?: boolean; over?: boolean; to?: Spot; beside?: boolean; instead?: Tab } = {}): Promise<Tab> {
+  private async add(fresh: Fresh, o: { id?: string; temp?: boolean; over?: boolean; to?: Spot; beside?: boolean; instead?: Tab; guide?: string } = {}): Promise<Tab> {
     const tab = this.makeTab(fresh, o.id, o.temp)
+    tab.guide = o.guide
     await this.leave()
     const { left, file, unsaved } = this.tab
     const text = left!.sheet.source?.state.doc.length ?? left!.sheet.state.doc.content.size - 2
@@ -1343,8 +1346,8 @@ export class App {
         closed: () => { this.themePanel = null; this.editor.focus() }
       })
     },
-    quickStart: () => this.showGuide(),
-    markdownReference: () => this.showGuide()
+    quickStart: () => this.showGuide(tr('快速上手', 'Quick Start'), quickStart),
+    markdownReference: () => this.showGuide(tr('Markdown 语法参考', 'Markdown Reference'), reference)
   }
 
   /** A menu command that a code editor implements itself: sends it the shortcut it listens for. */
@@ -1474,11 +1477,11 @@ export class App {
     return r.ok ? r.path! : null
   }
 
-  private showGuide(): Promise<void> {
+  private showGuide(name: string, text: string): Promise<void> {
     return this.inTurn(async () => {
-      const open = this.tabs.find((t) => t.guide && !this.isUnsaved(t))
+      const open = this.tabs.find((t) => t.guide === name && !this.isUnsaved(t))
       if (open) { await this.showNow(open); return }
-      (await this.add({ file: null, text: reference })).guide = true
+      await this.add({ file: null, text }, { guide: name })
       refreshTocs()
     })
   }
@@ -1546,7 +1549,7 @@ export class App {
   }
 }
 
-const nameOf = ({ file: { path } }: Tab): string => (path ? basename(path) : tr('未命名', 'Untitled') + '.md')
+const nameOf = ({ file: { path }, guide }: Tab): string => (path ? basename(path) : (guide ?? tr('未命名', 'Untitled')) + '.md')
 
 /** Formatting is the same whether it is written in signs or as a tag. */
 const tagged = (...tags: string[]) => (x: InlineNode) => x.type === 'html' && tags.includes(x.value!)

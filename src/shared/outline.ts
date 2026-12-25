@@ -4,6 +4,19 @@ import type { DocOutline } from './types'
 /** What a heading is called in an address, as on GitHub. */
 export const slug = (text: string): string => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
 
+/** GitHub makes a dash of every space, so a sign between two leaves two of them: `a--b`. */
+const even = (s: string): string => slug(s).replace(/-+/g, '-')
+
+/** The heading that an address leads to, the part of it after `#`: by its name here or elsewhere, or by its words. */
+export function headingFor<T extends { id: string; text: string }>(headings: readonly T[], address: string): T | undefined {
+  let want = address
+  try { want = decodeURIComponent(address) } catch { /* a plain percent sign */ }
+  want = want.toLowerCase()
+  const like = even(want)
+  return headings.find((x) => x.id === want) ?? headings.find((x) => x.text.toLowerCase() === want)
+    ?? (like ? headings.find((x) => even(x.id) === like) ?? headings.find((x) => even(x.text) === like) : undefined)
+}
+
 /** A piece of a line as one reads it: links as their words, without most signs. */
 export const words = (s: string): string => s.replace(/!?\[((?:[^[\]\\]|\\.)*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|~~|==|`|<[^>]*>/g, '').replace(/\\(?=[[\]()*_`])/g, '')
 

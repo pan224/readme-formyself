@@ -100,7 +100,7 @@
 /* A colour the author gave holds for bold words and links in it too, whatever colour the theme has for those. */
 #write :is(span, font):is([style^="color:"], [style*="; color:"]) :is(strong, em, b, i, a) { color: inherit; }
 :where(#write) .md-diagram, :where(#write) .md-has-preview:where(:not(.md-htmlblock)) .md-preview { text-align: center; }
-:where(#write) .md-diagram svg, :where(#write) .md-preview svg { max-width: 100%; height: auto; }
+:where(#write) .md-diagram svg, :where(#write) .md-preview svg:not(:where(.katex *)) { max-width: 100%; height: auto; }
 /* What Mermaid leaves to the page; it works out its other colours from these. */
 :is(.md-diagram, .md-preview) svg[id^=mermaid] { letter-spacing: normal; font-variant: normal; text-autospace: no-autospace; text-spacing-trim: space-all; }
 svg[data-paper] {
@@ -111,7 +111,13 @@ svg[data-paper] {
   --mermaid-erEdgeLabelColor: var(--text-color); --mermaid-classEdgeLabelColor: var(--text-color);
   --mermaid-noteBkgColor: var(--mark-bg-color); --mermaid-noteBorderColor: color-mix(in srgb, var(--mark-bg-color) 70%, var(--text-color)); --mermaid-noteTextColor: var(--text-color);
   --mermaid-altSectionBkgColor: var(--bg-color); --mermaid-gridColor: var(--table-border-color); --mermaid-strokeWidth: 1.2px; --mermaid-dropShadow: none;
+  --mermaid-pie1: color-mix(in srgb, var(--alert-note) 42%, var(--bg-color)); --mermaid-pieStroke1: var(--bg-color); --mermaid-pie2: color-mix(in srgb, var(--alert-tip) 42%, var(--bg-color)); --mermaid-pieStroke2: var(--bg-color);
+  --mermaid-pie3: color-mix(in srgb, var(--alert-warning) 42%, var(--bg-color)); --mermaid-pieStroke3: var(--bg-color); --mermaid-pie4: color-mix(in srgb, var(--alert-important) 42%, var(--bg-color)); --mermaid-pieStroke4: var(--bg-color);
+  --mermaid-pie5: color-mix(in srgb, var(--alert-caution) 42%, var(--bg-color)); --mermaid-pieStroke5: var(--bg-color); --mermaid-pie6: color-mix(in srgb, var(--primary-color) 42%, var(--bg-color)); --mermaid-pieStroke6: var(--bg-color);
+  --mermaid-pieOuterStrokeColor: var(--bg-color);
 }
+/* Written on each of them, a colour for every person. */
+svg[data-paper] rect.actor { fill: var(--code-bg-color); stroke: var(--mermaid-primaryBorderColor); }
 :where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; container-type: inline-size; }
 :where(#write) table { width: 100%; border-collapse: collapse; border-spacing: 0; word-break: initial; text-align: left; }
 :where(#write) table th, :where(#write) table td { padding: 6px 13px; border: solid var(--table-border-color); border-width: var(--table-edges); }

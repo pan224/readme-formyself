@@ -25,7 +25,7 @@ import { Margin } from './margin'
 import { proofread, type Issue } from './proof'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { collectThings, type Thing } from './things'
-import { slug } from '../../shared/outline'
+import { headingFor } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
@@ -814,14 +814,14 @@ export class Editor implements LiveContext {
   }
 
   jumpTo(id: string): boolean {
+    if (this.sourceTimer) this.readSource()
+    const { headings } = this
+    const h = headingFor(headings, id)
+    if (h) { this.jumpToHeading(headings.indexOf(h)); return true }
+    if (this.source) return false
     let want = id
     try { want = decodeURIComponent(id) } catch { /* a plain percent sign */ }
     want = want.toLowerCase()
-    if (this.sourceTimer) this.readSource()
-    const { headings } = this
-    const h = headings.find((x) => x.id === want) ?? headings.find((x) => x.text.toLowerCase() === want) ?? headings.find((x) => slug(want) && slug(x.text) === slug(want))
-    if (h) { this.jumpToHeading(headings.indexOf(h)); return true }
-    if (this.source) return false
     const to = [...equationsOf(this.view.state).labels].find(([label]) => equationId(label).toLowerCase() === want)
     if (to) this.showBlock(to[1].pos)
     return !!to

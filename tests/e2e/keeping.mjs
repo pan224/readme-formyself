@@ -182,7 +182,7 @@ await step('a tab moves to its window with its text, whatever its file is like',
   }, at('b.md'))
   const page = await moveOut()
   assert.equal(await page.evaluate(() => window.__app.editor.getText()), files['b.md'])
-  await t.page.evaluate(() => window.__app.showGuide())
+  await t.cmd('quickStart')
   await until(() => window.__app.tab.guide)
   const guide = await moveOut()
   assert.ok(await guide.evaluate(() => window.__app.editor.getText().length > 500))

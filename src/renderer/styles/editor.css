@@ -33,7 +33,7 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 .margin-footnote { padding-left: 15px; color: var(--meta-content-color); font: 13px/1.7 var(--ui-font); }
 .margin-footnote.on { color: var(--text-color); }
 .margin-footnote > b { position: absolute; left: 0; top: -2px; font-size: 10.5px; }
-.margin-footnote :is(img, svg) { max-width: 100%; }
+.margin-footnote :is(img, svg:not(.katex *)) { max-width: 100%; }
 .margin-footnote a { color: inherit; cursor: pointer; }
 .on-focus-mode #margin > :not(.now, .on) { opacity: .28; transition: opacity .15s; }
 .md-tip-remark { color: var(--remark); font: 15.5px/1.62 var(--remark-font); white-space: pre-line; }

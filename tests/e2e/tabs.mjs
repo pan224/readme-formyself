@@ -349,9 +349,12 @@ await step('one empty text is enough: the next file takes its place, also when s
   await until(() => document.querySelectorAll('.tab').length === 2)
   await t.press('Control+Tab')
   await shows('b.md')
+  // Each of the two texts of the help menu has one tab, and is not opened twice.
   await t.cmd('markdownReference')
-  await until(() => window.__app.tab.guide)
-  assert.equal(await t.page.evaluate(() => window.__app.tabs.length), 2)
+  await shows('Markdown 语法参考.md')
+  await t.cmd('quickStart')
+  await shows('快速上手.md')
+  assert.equal(await t.page.evaluate(() => window.__app.tabs.length), 3)
 })
 await step('after a crash the unsaved texts come back, each in a tab', { drafts: { '1.json': { id: '1', path: null, content: '没有名字\n', time: 1 }, '2.json': { id: '2', path: null, content: '第二篇\n', time: 2 } } }, async () => {
   await shows('a.md')

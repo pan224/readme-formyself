@@ -115,7 +115,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     const back = async () => { await openFile(t, 'notes/来处.md') }
     const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
     writeFileSync(at(t, 'notes/长文.md'), `# 长文\n\n${long(60)}\n## 1. 第二节：方法\n\n${long(60)}\n## 尾 声\n\n${long(60)}`)
-    writeFileSync(at(t, 'notes/来处.md'), '[一](长文.md#1-第二节方法)\n\n[二](长文#%E5%B0%BE-%E5%A3%B0)\n\n[三](长文.md#没有这一节)\n\n[四](#原处)\n\n[五](来处.md#原处)\n\n' + long(60) + '\n## 原处\n')
+    writeFileSync(at(t, 'notes/来处.md'), '[一](长文.md#1--第二节方法)\n\n[二](长文#%E5%B0%BE-%E5%A3%B0)\n\n[三](长文.md#没有这一节)\n\n[四](#原处)\n\n[五](来处.md#原处)\n\n' + long(60) + '\n## 原处\n')
     await back()
     // Not open yet.
     await follow(0)

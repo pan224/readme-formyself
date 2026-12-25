@@ -54,6 +54,18 @@ Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在�
 
 想自己做主题，在“偏好设置 → 外观”打开主题文件夹，放入 `.css` 文件即可。
 
+## 让 AI 写出合用的文档
+
+[skills/cinnabar-markdown](skills/cinnabar-markdown) 是一个 skill：告诉 AI 这个编辑器认得哪些写法、哪些习惯写法在这里会出错，并带一个检查程序。把这个文件夹拷到 `%USERPROFILE%\.claude\skills\` 里，Claude Code 写 Markdown 时就会自己用上；别的 AI 工具，把 `SKILL.md` 的内容给它看也一样。
+
+检查程序也能单独用，只需要 Node.js，不联网，也不改文件：
+
+```sh
+node skills/cinnabar-markdown/scripts/check.mjs 文档.md
+```
+
+所有写法见软件里的“帮助 → Markdown 语法参考”，或者[同一份文件](skills/cinnabar-markdown/references/syntax.md)。
+
 ## 从源代码运行
 
 需要 Windows 和 [Node.js](https://nodejs.org) 22.12 以上。

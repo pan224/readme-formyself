@@ -1,12 +1,10 @@
-# Cinnabar 快速上手 Quick Start
+# Cinnabar 快速上手
 
 [toc]
 
 ## 边写边看
 
-输入 Markdown，它会立刻变成排版后的样子。把光标移进 **加粗**、*斜体*、~~删除线~~、`代码` 或 [链接](https://commonmark.org)，就能看到并修改它的源码。
-
-Type Markdown and it renders in place. Move the caret into a styled span to edit its source. Press `Ctrl+/` for source mode.
+输入 Markdown，它会立刻变成排版后的样子。把光标移进 **加粗**、*斜体*、~~删除线~~、`代码` 或 [链接](https://commonmark.org)，就能看到并修改它的源码。按 `Ctrl+/` 看整篇的源码。
 
 ## 块元素
 
@@ -76,6 +74,6 @@ graph LR
 
 ***
 
-输入 `[[` 可以链接到同一文件夹里的其他文档，按住 <kbd>Ctrl</kbd> 点击打开。写错了想找回以前的内容，点开侧边栏最下面的 **历史版本**。更多选项见 **文件 → 偏好设置**。
+输入 `[[` 可以链接到同一文件夹里的其他文档，按住 <kbd>Ctrl</kbd> 点击打开。写错了想找回以前的内容，点开侧边栏最下面的 **历史版本**。所有写法见 **帮助 → Markdown 语法参考**，更多选项见 **文件 → 偏好设置**。
 
 [^1]: 把鼠标移到脚注标记上可以预览。

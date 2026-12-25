@@ -13,6 +13,7 @@ import { mapSources } from '../../shared/sources'
 import { DIAGRAMS } from './diagrams'
 import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
+import { headingFor } from '../../shared/outline'
 
 export interface HtmlOptions {
   inline: InlineOptions
@@ -59,6 +60,8 @@ const safeHref = (href: string) => (/^(?:javascript|vbscript|data):/i.test(href.
 
 interface InlineContext {
   footnotes: string[]
+  /** Where links within the document may lead. */
+  headings?: Heading[]
   /** For the picture that is all of the paragraph. */
   caption?: string | null
   /** Sets HTML made here aside while the author's HTML around it is cleaned. */
@@ -108,7 +111,9 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         insideLink = true
         const label = inner(x)
         insideLink = false
-        return `<a href="${escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
+        // Written for another program, or by the words of the heading: a browser needs its exact name.
+        const to = x.href!.startsWith('#') && ctx.headings ? headingFor(ctx.headings, x.href!.slice(1)) : undefined
+        return `<a href="${to ? '#' + to.id : escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
       }
       case 'image':
         return picture(`<img src="${escapeHtml(o.src(x.href!))}" alt="${flat(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${flat(x.title)}"` : ''} />`, x.href!)
@@ -234,7 +239,7 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   })
   const kept: string[] = []
   const keep = (html: string) => (split ? `<span data-keep="${kept.push(html) - 1}"></span>` : html)
-  const ctx: InlineContext = { footnotes: [], keep }
+  const ctx: InlineContext = { footnotes: [], headings, keep }
   let figure = 0
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null

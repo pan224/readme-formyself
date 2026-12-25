@@ -57,7 +57,7 @@ await suite('safety', { open: 'a.md', files }, {
   },
   'the guide lets go of the file that was open': async (t) => {
     await t.cmd('quickStart')
-    await t.page.waitForFunction(() => window.__app.name === '未命名.md')
+    await t.page.waitForFunction(() => window.__app.name === '快速上手.md')
     writeFileSync(join(t.work, 'saved-as.md'), '与指南无关\n')
     await t.page.waitForTimeout(450)
     assert.doesNotMatch(await t.text(), /与指南无关/)

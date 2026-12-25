@@ -35,6 +35,16 @@ await suite('equations', { open: 'a.md', files: { 'a.md': MD }, env: { CINNABAR_
     await until(t, { tags: ['(1)', '(2)(3)'], refs, errors: 0 })
     assert.equal(await t.text(), MD)
   },
+  'have roots, arrows and braces, which KaTeX draws as pictures': async (t) => {
+    const signs = ['\\sqrt{\\pi}', '\\ce{A -> B}', '\\overbrace{a+b}', '\\widehat{abc}', '\\overrightarrow{AB}']
+    await t.load(signs.map((x) => `${block(x)}$\\displaystyle ${x}$\n\n`).join(''))
+    await t.page.waitForFunction((n) => document.querySelectorAll('#write .katex').length === n, signs.length * 2)
+    const heights = (where) => t.page.evaluate((s) => [...document.querySelectorAll(s)].map((x) => [...x.querySelectorAll('svg')].map((y) => Math.round(y.getBoundingClientRect().height * 10 / parseFloat(getComputedStyle(x).fontSize)))), where)
+    const own = await heights('#write .md-math-block .katex')
+    assert.ok(own.every((x) => x.length && x.every((h) => h > 1)), JSON.stringify(own))
+    assert.deepEqual(own, await heights('#write p .katex'))
+    await t.load(MD)
+  },
   'lead to the formula, and show it under the pointer': async (t) => {
     await t.load(MD.replace('E=mc^2', () => 'E=mc^2\n$$\n\n' + '文字\n\n'.repeat(60) + '$$\nf \\label{far}\n$$\n\n' + '文字\n\n'.repeat(60) + '$$\ng') + '\n见 \\eqref{far}。\n')
     await t.page.evaluate(() => document.getElementById('content').scrollTo(0, 0))

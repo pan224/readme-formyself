@@ -73,7 +73,11 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
       } finally { host.remove() }
     } else {
       const { default: mermaid } = await import('mermaid')
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: DIAGRAM_FONT, suppressErrorRendering: true })
+      mermaid.initialize({
+        startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: DIAGRAM_FONT, suppressErrorRendering: true,
+        // As wide as the text is. It would take the whole screen, and be shrunk with its letters.
+        gantt: { useWidth: 720 }
+      })
       svg = (await mermaid.render(`mermaid-${++serial}`, lang === 'sequence' ? sequenceToMermaid(code) : code)).svg
       // Drawn in the colours of the page (content.css), unless the author has chosen others.
       if (!/\btheme(?:Variables|CSS)?["']?\s*:/.test(code)) svg = svg.replace('<svg ', '<svg data-paper ')

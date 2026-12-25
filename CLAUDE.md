@@ -22,6 +22,7 @@ npm run dist                                  # NSIS installer in release/, and 
 node tests/installer/registry.mjs             # what the installer writes to the registry, in a key of its own
 node tests/installer/pages.mjs                # that an update by the installer needs no click; installs nothing
 node tests/installer/soft.mjs release/<version>   # update of a copy of a packaged app without the installer
+npm run skill                                 # the parts of skills/cinnabar-markdown that come from the editor; add -- --install to put it into ~/.claude/skills
 npx electron build/make-icons.mjs             # icon.ico, icon.png and document.ico from the SVG files in build/
 ```
 
@@ -38,6 +39,8 @@ Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there
 
 - `editor/live.ts` turns it into decorations that style the text and hide the markers, except in the span the caret touches. It is frozen during IME composition and mouse drags; redrawing then breaks both.
 - `editor/html.ts` turns it into HTML for export, clipboard and previews.
+
+A link to a heading is resolved by `headingFor` (`shared/outline.ts`), on the page, in exports and in the checker: names as GitHub writes them count as well.
 
 Links by reference and notes depend on the rest of the document: `collectRefs` in `live.ts` gathers `refs` and `notes`, and `[^x]` without a note of that name is text. New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only; below `DEEPEST` levels a bullet is text, because the library would drop the rest of the document), `schema.ts`, `serialize.ts` and `html.ts`.
 
@@ -117,6 +120,12 @@ Of a comment (`<!-- … -->`) only a ring stays in the text; its words, and the 
 ### Proofreading
 
 `editor/proof.ts` (pure, once per block) finds what is wrong with the punctuation, the spaces, the brackets and the words of a Chinese text; `ui/proof.ts` is the list in the side bar, `proof-marks.ts` underlines the same in the text. The rules read `Prose`: the text without its signs, a formula or code being one `OBJECT`, with the place of each letter in the Markdown. An issue without `edits` can only be ignored, and none is changed but by the user, one at a time. A rule that is wrong often is worse than none: try a new one on real documents, and put what it must leave alone in `tests/unit/proof.test.ts`. An issue is remembered as ignored by its words and those around it (`id`), because places change.
+
+### The reference, the checker and the skill
+
+`renderer/reference.md` is the syntax reference of the help menu and shows every kind of block and inline text; `tests/unit/check.test.ts` fails if one is missing, so new syntax goes there too. `guide.md` is the short introduction beside it.
+
+`src/check` finds what would not come out in a document as its author meant it, for programs that write Markdown without seeing it: with the parser of the editor, KaTeX and the rules of proofreading, and pure (files are asked for through `Disk`). It says "error" only where the reader would see something broken, and a rule that is wrong often does not belong there either; try a new one on real documents. `npm run skill` makes one file of it for `skills/cinnabar-markdown`, whose `SKILL.md` is written by hand and holds what differs from Markdown elsewhere. A test notices when the copies in the skill are older than the source, also after an update of a library that is in the bundle.
 
 ### Links between documents
 
