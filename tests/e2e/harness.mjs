@@ -42,7 +42,11 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   const errors = []
   const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
   app.on('window', watch)
-  await app.evaluate(({ app: a, clipboard, dialog }) => {
+  await app.evaluate(({ app: a, clipboard, dialog, BrowserWindow }) => {
+    // The pointer of the computer may lie where the windows are. When one of them comes to cover another, the page would hear that the mouse has left.
+    const alone = (w) => w.setIgnoreMouseEvents(true)
+    BrowserWindow.getAllWindows().forEach(alone)
+    a.on('browser-window-created', (_e, w) => alone(w))
     // The clipboard of the computer belongs to whoever sits at it, and is shared with the suites beside this one.
     let items = []
     Object.assign(clipboard, {
