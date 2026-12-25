@@ -346,10 +346,11 @@ export type SaveResult =
 
 /** The API the preload script exposes as `window.cinnabar`. */
 /** A file of a simulator (`main/vcd.ts`). Times are in units of `second` seconds. */
-export interface VcdInfo { name: string; second: number; /** The first and the last moment. */ start: number; end: number; /** In bytes. */ size: number; signals: { name: string; scope: string; width: number }[] }
+export interface VcdInfo { name: string; second: number; /** The first and the last moment. */ start: number; end: number; /** In bytes. */ size: number; /** What was captured on a board, by the samples: `second` means nothing then. `trigger` is where to look first. */ ila: boolean; trigger: number | null; signals: { name: string; scope: string; width: number; /** Not one of the design. */ hidden?: boolean }[] }
 /** What a signal is at the beginning, and what it becomes when. */
 export interface VcdTrace { id: number; name: string; width: number; real: boolean; start: string; changes: [time: number, value: string][]; /** More often than anybody could see, so not all of it is here. */ many?: boolean }
-export interface VcdView { from: number; /** The length of a cell. */ step: number; cells: number; second: number; clock: number; traces: VcdTrace[]; /** There is more after this, but too much of it. */ until: number | null }
+export interface VcdMoment { at: number; kind: 'trigger' | 'pause' }
+export interface VcdView { from: number; /** The length of a cell. */ step: number; cells: number; second: number; clock: number; traces: VcdTrace[]; /** In a capture, what is worth a line. */ moments: VcdMoment[]; /** There is more after this, but too much of it. */ until: number | null }
 
 export interface Bridge {
   init(): Promise<InitialState>
@@ -431,8 +432,8 @@ export interface Bridge {
   openVcd(): Promise<VcdInfo | string | null>
   vcdView(ids: number[], at: number, cells: number, clock?: number): Promise<VcdView>
   vcdNext(id: number, at: number, way: 1 | -1): Promise<number | null>
-  /** Puts the file of the signals beside the document, where its pictures are: all of it, or all signals between two moments, called after what is drawn, which begins `at`. */
-  keepVcd(req: { docPath: string; copyTo: string | null; part: { at: number; from: number; to: number } | null }): Promise<{ ok: boolean; path?: string; message?: string }>
+  /** Puts the file of the signals beside the document, where its pictures are: all of it, or all signals between two moments, whose name ends with `called`. */
+  keepVcd(req: { docPath: string; copyTo: string | null; part: { called: string; from: number; to: number } | null }): Promise<{ ok: boolean; path?: string; message?: string }>
   closeVcd(): void
   /** `original` in the answer is set when the image was copied to the image folder under a name made from `place`; `waits` when that has to happen once the document has a path. */
   importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean; place?: ImagePlace }): Promise<{ ok: boolean; src?: string; original?: string; waits?: boolean; message?: string }>

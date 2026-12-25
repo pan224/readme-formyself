@@ -4,12 +4,14 @@ import { homedir } from 'node:os'
 import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { VcdFile } from './vcd'
+import { promisify } from 'node:util'
+import { inflateRaw } from 'node:zlib'
+import { readZip } from './docx'
+import { OF_ILA, VcdFile } from './vcd'
 import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings, VcdInfo } from '../shared/types'
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
-import { spell } from '../shared/time'
 import { exportDoc, importDoc, printDoc } from './exporter'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
@@ -41,6 +43,12 @@ const skills = new Skills(home ?? join(app.getPath('userData'), 'home'), app.get
 let menuTimer: NodeJS.Timeout | undefined
 /** The file of a simulator that a window is just taking signals from. */
 const simulations = new WeakMap<Win, VcdFile>()
+const dropSimulation = (w: Win) => {
+  const file = simulations.get(w)
+  simulations.delete(w)
+  // Unpacked for as long as it is needed.
+  if (file && file.path !== file.original) void unlink(file.path).catch(() => {})
+}
 const refreshMenu = () => {
   clearTimeout(menuTimer)
   menuTimer = setTimeout(() => void buildMenu(dispatch), 30)
@@ -441,15 +449,28 @@ function registerIpc(): void {
     properties: ['openFile', 'multiSelections'], filters: [{ name: tr('图片', 'Images'), extensions: IMAGE_EXT }]
   })).filePaths)
   handle('open-vcd', async (w): Promise<VcdInfo | string | null> => {
-    const [path] = (await dialog.showOpenDialog(w.win, { properties: ['openFile'], filters: [{ name: tr('仿真波形（VCD）', 'Simulation (VCD)'), extensions: ['vcd'] }] })).filePaths
+    const [path] = (await dialog.showOpenDialog(w.win, { properties: ['openFile'], filters: [{ name: tr('仿真或 ILA 的波形', 'Waveforms of a simulation or an ILA'), extensions: ['vcd', 'ila'] }] })).filePaths
     if (!path) return null
+    let packed: string | null = null
     try {
-      const file = await new VcdFile(path).open()
+      if (/\.ila$/i.test(path)) {
+        // An archive, with the signals as every simulator writes them in it.
+        const entry = readZip(await readFile(path))?.find((x) => x.name.toString() === 'waveform.vcd')
+        if (!entry) return tr('这个 ILA 文件里没有波形', 'There are no signals in this ILA file')
+        packed = join(app.getPath('temp'), `cinnabar-${randomUUID()}.vcd`)
+        await writeFile(packed, entry.method ? await promisify(inflateRaw)(entry.packed, { maxOutputLength: 2 ** 30 }) : entry.packed, { flag: 'wx' })
+      }
+      const file = await new VcdFile(packed ?? path, path).open()
       const { signals, second } = file.header
       if (!signals.length) return tr('这个文件里没有信号', 'There are no signals in this file')
+      const { ila } = file
+      const trigger = (await file.moments()).find((m) => m.kind === 'trigger')?.at ?? null
+      dropSimulation(w)
       simulations.set(w, file)
-      return { name: basename(path), second, start: file.start, end: file.end, size: file.size, signals: signals.map(({ name, scope, width }) => ({ name, scope, width })) }
-    } catch (e) { return (e as NodeJS.ErrnoException).code ? reason(e) : tr('这不是仿真波形（VCD）文件', 'This is not a VCD file') }
+      if (packed) w.win.once('closed', () => dropSimulation(w))
+      packed = null
+      return { name: basename(path), second, start: file.start, end: file.end, size: (await stat(path)).size, ila, trigger, signals: signals.map(({ name, scope, width }) => ({ name, scope, width, ...(ila && OF_ILA.includes(name) ? { hidden: true } : {}) })) }
+    } catch (e) { return (e as NodeJS.ErrnoException).code?.startsWith('E') ? reason(e) : tr('这不是波形文件（VCD 或 ILA）', 'This is no VCD or ILA file') } finally { if (packed) await unlink(packed).catch(() => {}) }
   })
   // It may have been deleted or be on a disk that is gone.
   handle('vcd-view', (w, ...args: Parameters<Bridge['vcdView']>) => simulations.get(w)?.view(...args).catch((e) => { throw new Error(reason(e)) }))
@@ -457,15 +478,14 @@ function registerIpc(): void {
   handle('keep-vcd', async (w, { docPath, copyTo, part }: Parameters<Bridge['keepVcd']>[0]): ReturnType<Bridge['keepVcd']> => {
     const file = simulations.get(w)
     if (!file) return { ok: false }
-    if (!part) return keepBeside(docPath, copyTo, file.path).then((path) => ({ ok: true, path }), (e) => ({ ok: false, message: reason(e) }))
-    const { value, unit } = spell(part.at * file.header.second)
+    if (!part) return keepBeside(docPath, copyTo, file.original).then((path) => ({ ok: true, path }), (e) => ({ ok: false, message: reason(e) }))
     const temporary = join(app.getPath('temp'), `cinnabar-${randomUUID()}.vcd`)
     try {
       await file.cut(part.from, part.to, temporary)
-      return { ok: true, path: await keepBeside(docPath, copyTo, temporary, `${parse(file.path).name}-${value}${unit}.vcd`) }
+      return { ok: true, path: await keepBeside(docPath, copyTo, temporary, `${parse(file.original).name}-${part.called.replace(/[^\w.]/g, '')}.vcd`) }
     } catch (e) { return { ok: false, message: reason(e) } } finally { await unlink(temporary).catch(() => {}) }
   })
-  on('close-vcd', (w) => simulations.delete(w))
+  on('close-vcd', dropSimulation)
   handle('import-image', (_w, req) => importImage(req))
   /** The names as they stand in the text; spaces and brackets are written so that they need no brackets around them. */
   const noteNames = (docPath: string, moves: ImageMove[]) => {

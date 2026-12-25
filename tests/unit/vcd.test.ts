@@ -6,7 +6,7 @@ import { cycleOf, readHeader, VcdFile, VcdReader } from '../../src/main/vcd'
 import { readWave, waveIssues } from '../../src/renderer/editor/wave-source'
 import { timeline, timingIssues } from '../../src/renderer/editor/wave-time'
 import { valueText, waveFrom } from '../../src/renderer/editor/wave-vcd'
-import { spell } from '../../src/shared/time'
+import { readClock, readTime, spell } from '../../src/shared/time'
 import { vcdIn, vcdRemark } from '../../src/shared/vcd-name'
 
 const folder = mkdtempSync(join(tmpdir(), 'cinnabar-vcd-'))
@@ -123,6 +123,31 @@ describe('what simulators write', () => {
     expect((await file(HEAD)).end).toBe(0)
     expect((await (await file(HEAD)).view([0, 1], 0, 4)).traces.map((t) => [t.start, t.changes])).toEqual([['x', []], ['x', []]])
   })
+  it('takes a clock for one, and no pulse that comes as regularly', async () => {
+    let body = ''
+    for (let t = 0; t < 4000; t++) body += `#${t}\n${t % 100 === 0 ? '1a\n' : t % 100 === 1 ? '0a\n' : ''}${t % 8 === 0 ? '1b\n1c\n' : t % 8 === 4 ? '0b\n0c\n' : ''}`
+    const f = await file(`$timescale 1ns $end $var wire 1 a heartbeat $end $var wire 1 b toggles $end $var wire 1 c adc_ck $end $enddefinitions $end\n${body}`)
+    expect((await f.view([0], 50, 4)).clock).toBe(-1)
+    expect((await f.view([0, 1], 50, 4)).clock).toBe(1)
+    expect((await f.view([0, 1, 2], 50, 4)).clock).toBe(2)
+    // Unless somebody wants it.
+    expect((await f.view([0], 50, 4, 0)).step).toBe(100)
+  })
+  it('can come from a board, where samples are counted', async () => {
+    const capture = `$timescale 1ps $end $scope module dut $end $var reg 4 " data [3:0] $end $var reg 1 $ _TRIGGER $end $var reg 1 % _WINDOW $end $var reg 1 & _GAP $end $upscope $end $enddefinitions $end
+#0 $dumpvars b10 " 0$ 1% 0& $end #20 b11 " 1$ #23 b100 " #30 0$ 0% 1& #31 0& #40 1$`
+    const f = await file(capture)
+    expect(f.ila).toBe(true)
+    expect(await f.moments()).toEqual([{ at: 20, kind: 'trigger' }, { at: 30, kind: 'pause' }, { at: 40, kind: 'trigger' }])
+    const v = await f.view([0], 16, 8)
+    expect([v.from, v.step, v.clock, v.moments]).toEqual([16, 1, -2, [{ at: 20, kind: 'trigger' }]])
+    // Nobody knows how long a sample is, until somebody says so.
+    expect(waveFrom({ ...v, second: 0 }, 'hex')).toBe('{ signal: [\n  { name: "data[3:0]", wave: "=...=..=", data: ["2", "3", "4"] }\n], highlight: [{ from: 4, text: "触发" }], head: { tick: 0 } }')
+    expect(waveFrom({ ...v, second: 1e-8 }, 'hex')).toContain('highlight: [{ from: "40ns", text: "触发" }], config: { cycle: "10ns" }, head: { time: true } }')
+    expect([...waveIssues(readWave(waveFrom({ ...v, second: 0 }, 'hex')), true), ...timingIssues(readWave(waveFrom({ ...v, second: 0 }, 'hex')))]).toEqual([])
+    const other = await file(HEAD + '#0 1! #5 0!')
+    expect([other.ila, await other.moments()]).toEqual([false, []])
+  })
   it('has clocks, and what only looks like one', () => {
     expect(cycleOf([0, 10, 20, 30])).toBe(10)
     expect(cycleOf([0, 10, 20.1, 30])).toBeCloseTo(10, 0)
@@ -146,7 +171,7 @@ describe('a diagram of it', () => {
   const trace = (id: number, width: number, start: string, ...changes: [number, string][]) => ({ id, name: 'abcdefgh'[id], width, real: false, start, changes })
   const clock = (from: number, period: number, to: number, high = period / 2) => { const out: [number, string][] = []; for (let t = from; t < to; t += period) out.push([t, '1'], [t + high, '0']); return out.filter(([t]) => t > 0 && t < to) }
   it('writes each signal in the shortest way', () => {
-    const code = waveFrom({ from: 0, step: 10, cells: 8, second: 1e-9, clock: 3, until: null, traces: [
+    const code = waveFrom({ from: 0, step: 10, cells: 8, second: 1e-9, clock: 3, until: null, moments: [], traces: [
       trace(0, 1, '0', [10, '1'], [30, '0']), trace(1, 8, 'x', [20, '1'], [40, '10'], [40.001, '10']), trace(2, 4, '1', [5, '10'], [10, '11'], [15, 'zzzz']), trace(3, 1, '1', ...clock(0, 10, 80)),
       trace(4, 1, '0', [11, '1'], [31, '0']), trace(5, 1, '0', [13.5, '1']), trace(6, 1, '1', ...clock(0, 25, 80, 5)), trace(7, 1, '0', ...clock(5, 10, 80))
     ] }, 'hex', 'tb.vcd')
@@ -164,11 +189,18 @@ describe('a diagram of it', () => {
     const w = readWave(code)
     expect([...waveIssues(w, true), ...timingIssues(w), timeline(w).to]).toEqual([8])
   })
+  it('understands how somebody writes a time, and a clock', () => {
+    expect(['100MHz', '100 mhz', '100', '100M', '10ns', '10 NS', '0.1GHz', '100000 kHz', '100000000Hz'].map((x) => readClock(x)! * 1e9).map((x) => Number(x.toPrecision(9)))).toEqual(Array(9).fill(10))
+    for (const x of ['', '0', '-5', '100兆', 'MHz', '1e3', '0MHz', '10 m']) expect(readClock(x), x).toBe(x === '10 m' ? 1e-7 : null)
+    expect([readTime('2.5 ms', 'ns'), readTime('40', 'us'), readTime('x', 'ns')].map((x) => x && Number(x.toPrecision(9)))).toEqual([2.5e-3, 4e-5, null])
+  })
   it('says which file it comes from', () => {
     const line = vcdRemark('image_md/a b.vcd', '985 ns')
     expect(line).toBe('image_md/a b.vcd，从 985 ns 起')
     expect(vcdIn(`// ${line}\n{ signal: [] }`)).toEqual({ path: 'image_md/a b.vcd', at: 3 })
     expect(vcdIn('// x/tb.vcd, from 5 ns\n{}')?.path).toBe('x/tb.vcd')
+    expect(vcdRemark('x.ila', 35)).toBe('x.ila，从第 35 个采样点起')
+    for (const line of [vcdRemark('x.ila', 35), vcdRemark('x.ila', '5 us', '100MHz')]) expect(vcdIn(`// ${line}\n{}`)?.path).toBe('x.ila')
     for (const other of ['{ signal: [] }', '// see tb.vcd\n{}', '{}\n// tb.vcd，从 5 ns 起', '']) expect(vcdIn(other)).toBeNull()
   })
   it('shows what the simulator has seen, for signals of any kind', async () => {
@@ -192,7 +224,8 @@ describe('a diagram of it', () => {
       const at = rnd(period * 40)
       const cells = 1 + rnd(18)
       const v = await f.view([0, 1, 2, 3, 4, 5], at, cells, rnd(4) ? 0 : -1)
-      const code = waveFrom(v, 'bin')
+      // As from a simulation, or without anybody knowing the time.
+      const code = waveFrom(rnd(3) ? v : { ...v, second: 0 }, 'bin')
       const drawn = timeline(readWave(code))
       expect(drawn.to, code).toBe(cells)
       const all = await f.load([0, 1, 2, 3, 4, 5])

@@ -1,4 +1,5 @@
 /** Makes a timing diagram (`wave-time.ts`) of what a simulator has written. Pure. */
+import { tr } from '../../shared/i18n'
 import { clean, spell, UNITS } from '../../shared/time'
 import type { VcdTrace, VcdView } from '../../shared/types'
 
@@ -38,16 +39,20 @@ function clockIn(t: VcdTrace, from: number, to: number): { period: number; rise:
   return { period, rise: rises[0], duty: high / period }
 }
 
-/** `remark` says where it comes from, in a line of its own that is not drawn. */
-export function waveFrom({ from, step, second, traces, clock, cells }: VcdView, radix: Radix, remark = ''): string {
+/**
+ * `remark` says where it comes from, in a line of its own that is not drawn. With `second` 0 nobody knows how long a unit of time is,
+ * and cells are counted. `mark` is a moment that gets a line.
+ */
+export function waveFrom({ from, step, second, traces, clock, cells, moments }: VcdView, radix: Radix, remark = '', mark: number | null = null): string {
   const cycle = spell(step * second)
   const size = UNITS.find(([u]) => u === cycle.unit)![1]
-  const inUnit = (ticks: number) => clean(ticks * second / size)
+  const inUnit = (ticks: number) => clean(second ? ticks * second / size : ticks / step)
+  const long = (ticks: number) => (second ? `"${written(ticks * second)}"` : String(inUnit(ticks)))
   const rows = traces.map((t) => {
     const one = t.width === 1 && !t.real
     const parts: string[] = []
     const say = (wave: string, ...more: string[]) => { parts.push(`wave: "${wave}"`, ...more) }
-    const own = clockIn(t, from, from + step * cells)
+    let own = clockIn(t, from, from + step * cells)
     if (own) {
       const { period, duty } = own
       const near = (a: number, b: number) => Math.abs(a - b) < period * 1e-4
@@ -57,8 +62,9 @@ export function waveFrom({ from, step, second, traces, clock, cells }: VcdView, 
       const plain = even && Math.abs(period - step) < step * 1e-4
       if (plain && starts) say('p'.padEnd(cells, '.'))
       else if (plain && near(late, period / 2)) say('n'.padEnd(cells, '.'))
-      else say('p', `freq: "${written(period * second)}"`, ...(starts ? [] : [`shift: "${written(late * second)}"`]), ...(even ? [] : [`duty: ${clean(duty * 100, 5)}`]))
-      return { t, parts }
+      else if (!second) own = null
+      else say('p', `freq: "${written(period * second)}"`, ...(starts ? [] : [`shift: ${long(late)}`]), ...(even ? [] : [`duty: ${clean(duty * 100, 5)}`]))
+      if (own) return { t, parts }
     }
     // Its states, one after the other, without those that come out the same.
     const states = [{ at: 0, state: stateOf(t.start, one), value: t.start }]
@@ -77,7 +83,7 @@ export function waveFrom({ from, step, second, traces, clock, cells }: VcdView, 
     const shift = late.length > 1 ? late[0] % 1 : 0
     if (fits(1)) say(letters(1))
     else if (fits(2)) say(letters(2), 'ddr: true')
-    else if (shift > 1e-3 && fits(1, shift)) say(letters(1, shift), `shift: "${written(shift * step * second)}"`)
+    else if (shift > 1e-3 && fits(1, shift)) say(letters(1, shift), `shift: ${long(shift * step)}`)
     else say(states.map((s) => s.state).join(''), `times: [${late.map((x) => inUnit(x * step)).join(', ')}]`)
     const data = states.filter((s) => s.state === '=').map((s) => valueText(s.value, t.width, radix, t.real))
     if (data.length) parts.push(`data: ${JSON.stringify(data).replaceAll('","', '", "')}`)
@@ -88,6 +94,8 @@ export function waveFrom({ from, step, second, traces, clock, cells }: VcdView, 
   const wide = Math.max(...names.map((n) => n.length))
   // How long it is can be seen from a signal with a letter for each cell, unless one with times goes on for longer.
   const has = (key: string) => (row: { parts: string[] }) => row.parts[1]?.startsWith(key) ?? false
-  const bounds = rows.some(has('times')) || rows.every(has('freq')) ? `, hbounds: [0, ${cells}]` : ''
-  return `${remark && `// ${remark}\n`}{ signal: [\n${rows.map(({ parts }, i) => `  { name: ${names[i].padEnd(wide)} ${parts.join(', ')} }`).join(',\n')}\n], config: { cycle: "${cycle.value}${cycle.unit}"${bounds} }, head: { time: true } }`
+  const bounds = rows.some(has('times')) || rows.every(has('freq')) ? `hbounds: [0, ${cells}]` : ''
+  const config = [second && `cycle: "${cycle.value}${cycle.unit}"`, bounds].filter(Boolean).join(', ')
+  const lines = [...moments.map(({ at, kind }) => `{ from: ${long(at - from)}, text: "${kind === 'trigger' ? tr('触发', 'Trigger') : tr('不连续', 'Pause')}" }`), ...(mark === null ? [] : [`{ from: ${(mark - from) / step * (second ? cycle.value : 1)} }`])]
+  return `${remark && `// ${remark}\n`}{ signal: [\n${rows.map(({ parts }, i) => `  { name: ${names[i].padEnd(wide)} ${parts.join(', ')} }`).join(',\n')}\n]${lines.length ? `, highlight: [${lines.join(', ')}]` : ''}${config && `, config: { ${config} }`}, head: { ${second ? 'time: true' : 'tick: 0'} } }`
 }

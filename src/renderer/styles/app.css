@@ -478,12 +478,15 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .vcd-drawing svg { display: block; max-width: 100%; height: auto; margin: auto; }
 .vcd-fields { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
 .md-dialog .vcd-fields label, .vcd-jump { display: flex; align-items: center; gap: 7px; margin: 0; }
-.md-dialog .vcd-fields .vcd-start { width: 130px; }
+.md-dialog .vcd-fields .vcd-start { width: 108px; }
+.md-dialog .vcd-fields .vcd-rate { width: 82px; }
+.vcd-rate[aria-invalid=true] { border-color: #c0392b; }
 .md-dialog .vcd-fields [type=number] { width: 56px; }
 /* It belongs to the button beside it. */
 .md-dialog .md-dialog-buttons label { gap: 7px; margin: 0 8px 0 0; }
 .vcd .md-dialog-buttons label span { flex: none; }
-.vcd select { max-width: 170px; padding: 5px 6px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
+.vcd-fields select { max-width: 134px; }
+.vcd select { padding: 5px 6px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
 .vcd-jump button { width: 28px; height: 28px; padding: 0; font: inherit; font-size: 16px; line-height: 1; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }
 .vcd-jump button:hover { background: var(--item-hover-bg-color); }
 .vcd-jump button:disabled { opacity: .45; cursor: default; }

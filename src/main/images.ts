@@ -17,7 +17,7 @@ import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 type Result = Awaited<ReturnType<Bridge['importImage']>>
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'apng', 'tif', 'tiff']
 /** What lies in the folder of the pictures because a document names it. */
-const belongs = (name: string) => [...IMAGE_EXT, 'vcd'].includes(extname(name).slice(1).toLowerCase())
+const belongs = (name: string) => [...IMAGE_EXT, 'vcd', 'ila'].includes(extname(name).slice(1).toLowerCase())
 const isRemote = (s: string) => /^https?:/i.test(s)
 const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? reason(e) : String(e) })
 

@@ -100,7 +100,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('对齐', 'Alignment'), [cmd('align', tr('靠左', 'Left'), 'left'), cmd('align', tr('居中', 'Centre'), 'center'), cmd('align', tr('靠右', 'Right'), 'right')]), sep,
       cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')),
       ...(settings.wavedrom || settings.mermaid ? [sub(tr('图表', 'Diagram'), [
-        ...(settings.wavedrom ? [cmd('diagram', tr('时序图', 'Timing Diagram'), 'wave'), cmd('diagram', tr('带时间参数的时序图', 'Timing Diagram with Limits'), 'timing'), cmd('importVcd', tr('从仿真波形导入（VCD）…', 'From a Simulation (VCD)…')), cmd('diagram', tr('寄存器图', 'Register'), 'register')] : []),
+        ...(settings.wavedrom ? [cmd('diagram', tr('时序图', 'Timing Diagram'), 'wave'), cmd('diagram', tr('带时间参数的时序图', 'Timing Diagram with Limits'), 'timing'), cmd('importVcd', tr('导入波形（VCD、ILA）…', 'Import Waveforms (VCD, ILA)…')), cmd('diagram', tr('寄存器图', 'Register'), 'register')] : []),
         ...(settings.mermaid ? [cmd('diagram', tr('流程图', 'Flowchart'), 'flow')] : [])
       ])] : []), sep,
       sub(tr('提示框', 'Alert'), ([['note', '备注'], ['tip', '提示'], ['important', '重要'], ['warning', '警告'], ['caution', '注意']] as const)

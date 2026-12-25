@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { assert, output, suite } from './harness.mjs'
 
 const fence = (code, lang = 'wavedrom') => '```' + lang + '\n' + code + '\n```\n'
@@ -128,7 +129,7 @@ await suite('waves', {}, {
     await t.press('Control+z')
     assert.equal(await t.text(), '前\n')
     const labels = await menu(t)
-    for (const x of ['图表', '时序图', '带时间参数的时序图', '从仿真波形导入（VCD）…', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
+    for (const x of ['图表', '时序图', '带时间参数的时序图', '导入波形（VCD、ILA）…', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
     await t.cmd('diagram', 'timing')
     await drawn(t, 1)
     assert.equal(await t.page.locator('#write svg.w-timed').count(), 1)
@@ -145,7 +146,7 @@ await suite('waves', {}, {
     const text = await t.text()
     await choose(null); await t.cmd('importVcd')
     await choose('no.vcd'); await t.cmd('importVcd')
-    await wait(t, () => /这不是仿真波形/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    await wait(t, () => /这不是波形文件/.test(document.querySelector('.md-toast')?.textContent ?? ''))
     assert.equal(await t.page.locator('.vcd').count(), 0)
     await choose('tb.vcd'); void t.cmd('importVcd')
     // Those of the first module are chosen, and the clock is found.
@@ -243,6 +244,64 @@ await suite('waves', {}, {
     for (let i = 0; i < 60 && gone.length < 2; i++) { await t.page.waitForTimeout(50); gone = await t.app.evaluate(() => globalThis.trashed.map((p) => p.split(/[\\/]/).pop()).sort()) }
     assert.deepEqual(gone, ['tb-1.vcd', 'tb-5ns.vcd'])
   },
+  'what an ILA has captured gets its time from its clock': async (t) => {
+    const { writeZip } = await import('../../src/main/docx.ts')
+    const entry = (name, text) => { const data = Buffer.from(text); const packed = deflateRawSync(data); return { name: Buffer.from(name), flags: 0, method: 8, time: 0, crc: crc32(data), size: data.length, packed } }
+    const vcd = '$timescale\n\t1ps\n$end\n$scope module dut $end\n$var reg 1 ! valid $end\n$var reg 8 " data [7:0] $end\n$var reg 1 $ _TRIGGER $end\n$var reg 1 % _WINDOW $end\n$var reg 1 & _GAP $end\n$upscope $end\n$enddefinitions $end\n#0\n$dumpvars\n0!\nb0 "\n0$\n1%\n0&\n$end\n#512\n1!\nb10100101 "\n1$\n#515\n0!\n#900\n1!\n'
+    writeFileSync(join(t.work, 'cap.ila'), writeZip([entry('probes.ltx', 'x'), entry('waveform.vcd', vcd)]))
+    writeFileSync(join(t.work, 'none.ila'), writeZip([entry('probes.ltx', 'x')]))
+    writeFileSync(join(t.work, 'board.md'), '# 板子\n')
+    const choose = (name) => t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, join(t.work, name))
+    const said = (what) => wait(t, (w) => document.querySelector('.vcd [role=status]')?.textContent.includes(w), what)
+    await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, 'board.md'))
+    await wait(t, () => /board/.test(window.__app.file.path ?? ''))
+    await t.press('Control+End')
+    await choose('none.ila'); await t.cmd('importVcd')
+    await wait(t, () => /没有波形/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    // It begins at the trigger, and does not claim to know a time. What Vivado has added is no signal.
+    await choose('cap.ila'); void t.cmd('importVcd')
+    await said('一格 1 个采样点。填上采样时钟')
+    assert.deepEqual(await t.page.locator('.vcd-names label').allTextContents(), ['valid', 'data[7:0]'])
+    assert.deepEqual([await t.page.locator('.vcd-start').inputValue(), await t.page.evaluate(() => document.activeElement.className)], ['508', 'vcd-rate'])
+    assert.match(await t.page.locator('.vcd-drawing svg').textContent(), /触发/)
+    assert.ok(!/ns|ps/.test(await t.page.locator('.vcd-drawing svg').textContent()))
+    await t.type('很快')
+    await said('100MHz 或 10ns')
+    assert.ok(await t.page.locator('.vcd .primary').isDisabled())
+    await t.page.locator('.vcd-rate').fill('100MHz')
+    await said('一格 10 ns（1 个采样点），最后的变化在 9 us')
+    await t.shot('waves-ila')
+    await t.page.locator('.vcd-fields [type=number]').fill('8')
+    await wait(t, () => /80 ns/.test(document.querySelector('.vcd-drawing svg').textContent))
+    await t.press('Enter')
+    await wait(t, () => !document.querySelector('.vcd'))
+    assert.equal(await t.text(), `# 板子
+
+\`\`\`wavedrom
+// image_md/cap.ila，从 5.08 us 起，采样时钟 100MHz
+{ signal: [
+  { name: "valid",     wave: "0...1..0" },
+  { name: "data[7:0]", wave: "=...=...", data: ["00", "A5"] }
+], highlight: [{ from: "40ns", text: "触发" }], config: { cycle: "10ns" }, head: { time: true } }
+\`\`\`
+`)
+    assert.deepEqual(readFileSync(join(t.work, 'image_md', 'cap.ila')), readFileSync(join(t.work, 'cap.ila')))
+    // The same probes again: the clock is known. What is cut out is a capture as well.
+    await t.press('Control+End'); void t.cmd('importVcd')
+    await said('一格 10 ns')
+    await t.page.getByLabel('波形留底').selectOption('part')
+    await t.page.locator('.vcd .primary').click()
+    await wait(t, () => !document.querySelector('.vcd'))
+    assert.match(await t.text(), /\/\/ image_md\/cap-5\.08us\.vcd，从 5\.08 us 起，采样时钟 100MHz/)
+    await choose('image_md/cap-5.08us.vcd'); void t.cmd('importVcd')
+    await said('一格 10 ns')
+    assert.equal(await t.page.locator('.vcd-start').inputValue(), '5.08 us')
+    await t.press('Escape')
+    // Nothing that was unpacked is left behind.
+    const temp = await t.app.evaluate(({ app }) => app.getPath('temp'))
+    for (let i = 0; i < 40 && readdirSync(temp).some((x) => /^cinnabar-[-\da-f]{36}\.vcd$/.test(x)); i++) await t.page.waitForTimeout(50)
+    assert.deepEqual(readdirSync(temp).filter((x) => /^cinnabar-[-\da-f]{36}\.vcd$/.test(x)), [])
+  },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))
     await drawn(t, 1)
@@ -257,7 +316,7 @@ await suite('waves', {}, {
     await t.page.getByText('图表', { exact: true }).hover()
     await t.page.getByText('流程图', { exact: true }).waitFor()
     assert.equal(await t.page.getByText('时序图', { exact: true }).filter({ visible: true }).count(), 0)
-    assert.equal(await t.page.getByText('仿真波形', { exact: true }).filter({ visible: true }).count(), 0)
+    assert.equal(await t.page.getByText('导入波形', { exact: true }).filter({ visible: true }).count(), 0)
     await t.press('Escape'); await t.press('Escape'); await t.press('Escape')
     assert.doesNotMatch(await t.page.evaluate(() => window.__app.exportHtml('html')), /class="md-wave/)
     await set(t, { wavedrom: true })

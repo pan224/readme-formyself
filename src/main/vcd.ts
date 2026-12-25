@@ -1,10 +1,13 @@
 /** Reads what simulators write (VCD, IEEE 1364): the signals first, and the changes of those that somebody has chosen. Such files can have hundreds of megabytes, so they are read in pieces. */
 import { createReadStream } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
-import type { VcdTrace, VcdView } from '../shared/types'
+import type { VcdMoment, VcdTrace, VcdView } from '../shared/types'
 
 export interface VcdSignal { name: string; scope: string; width: number; real: boolean; /** What it is called in the file. Several can be one and the same. */ code: string }
 export interface VcdHeader { signals: VcdSignal[]; /** Of one unit of time, in seconds. */ second: number }
+
+/** Signals of its own that Vivado adds to what an ILA has captured. In such a file a unit of time is one sample, whatever it says. */
+export const OF_ILA = ['_TRIGGER', '_WINDOW', '_GAP']
 
 const UNITS: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, ns: 1e-9, ps: 1e-12, fs: 1e-15 }
 
@@ -177,6 +180,15 @@ export function cycleOf(rises: number[], pauses = false): number {
   return usual > 0 && pauses ? usual : usual > 0 && gaps[0] > usual * 0.98 && gaps.at(-1)! < usual * 1.02 ? usual : 0
 }
 
+/** What clocks are called: clk, clock, sck, adc_ck, mck1; not ack or lock. */
+const NAMED = /cl(?:oc)?k|(?:^|_)[a-z]?(?<!a)ck(?![a-z])/i
+/** A pulse now and then can be as regular as a clock, but is much shorter than the time between. */
+function isEven(c: Changes, at: number, cycle: number): boolean {
+  const rise = risesFrom(c, at, 1)[0]
+  const high = (c.times[lastBefore(c, rise) + 1] - rise) / cycle
+  return high > 0.2 && high < 0.8
+}
+
 export class VcdFile {
   header!: VcdHeader
   /** The first and the last moment in it. One that was recorded in the middle of a simulation does not begin with 0. */
@@ -190,7 +202,26 @@ export class VcdFile {
   private readonly known = new Map<string, Changes>()
   private busy: Promise<unknown> = Promise.resolve()
   readonly path: string
-  constructor(path: string) { this.path = path }
+  /** The file that somebody has chosen, if this one was packed in it. */
+  readonly original: string
+  constructor(path: string, original = path) { this.path = path; this.original = original }
+  /** Where the signals are that Vivado adds; none if this is no capture. */
+  private get added(): number[] {
+    const at = OF_ILA.map((name) => this.header.signals.findIndex((s) => s.name === name && s.width === 1))
+    return at.includes(-1) ? [] : at
+  }
+  get ila(): boolean { return this.added.length > 0 }
+
+  /** The trigger, and where a capture goes on after a pause that nobody has recorded. */
+  async moments(from = -Infinity, to = Infinity): Promise<VcdMoment[]> {
+    if (!this.ila) return []
+    const [trigger, ...pauses] = await this.load(this.added)
+    const out: VcdMoment[] = []
+    for (let i = 0; i < trigger.count; i++) if (trigger.bits![i] === 49) out.push({ at: trigger.times[i], kind: 'trigger' })
+    // Another window begins, or there is a gap.
+    pauses.forEach((p, k) => { for (let i = 1; i < p.count; i++) if ((!k || p.bits![i] === 49) && !out.some((m) => m.kind === 'pause' && m.at === p.times[i])) out.push({ at: p.times[i], kind: 'pause' }) })
+    return out.filter((m) => m.at >= from && m.at < to).sort((a, b) => a.at - b.at)
+  }
 
   async open(): Promise<this> {
     const file = await open(this.path)
@@ -251,17 +282,20 @@ export class VcdFile {
 
   /**
    * What these signals do in `cells` cycles from the last edge of the clock before `at`. `clock` is one of them, or -1 for none;
-   * without it the most likely one is taken. Without any the time goes in even steps.
+   * without it the most likely one is taken. Without any the time goes in even steps. -2: a cell is one unit of time, which is what
+   * a capture without a clock among its signals is best shown by.
    */
   async view(ids: number[], at: number, cells: number, clock?: number): Promise<VcdView> {
     const all = await this.load(ids)
     const { signals, second } = this.header
     const cycle = (i: number) => (i < 0 ? 0 : cycleOf(risesFrom(all[i], at, 17), clock !== undefined))
-    const byName = ids.map((id, i) => ({ i, named: /cl(?:oc)?k/i.test(signals[id].name) })).filter(({ i }) => all[i].bits).sort((a, b) => Number(b.named) - Number(a.named))
-    const own = clock === undefined ? byName.find(({ i }) => cycle(i))?.i ?? -1 : ids.indexOf(clock)
+    const byName = ids.map((id, i) => ({ i, named: NAMED.test(signals[id].name) })).filter(({ i }) => all[i].bits).sort((a, b) => Number(b.named) - Number(a.named))
+    const own = clock === undefined ? byName.find(({ i }) => cycle(i) && isEven(all[i], at, cycle(i)))?.i ?? -1 : ids.indexOf(clock)
     let step = cycle(own)
     let from = at
+    const single = !step && (clock === -2 || clock === undefined && this.ila)
     if (step) from = risesFrom(all[own], at, 1)[0]
+    else if (single) step = 1
     else {
       // As long as it takes for something to happen a few times, in a round number.
       const next = all.flatMap((c) => { const i = lastBefore(c, at) + 1; return Array.from({ length: 8 }, (_v, k) => c.times[i + k]).slice(0, Math.max(0, c.count - i)) }).sort((a, b) => a - b)
@@ -277,7 +311,7 @@ export class VcdFile {
       const s = signals[ids[k]]
       return { id: ids[k], name: s.name, width: s.width, real: s.real, start: valueAt(c, first), changes, many: changes.length > DRAWN }
     })
-    return { from, step, cells, second, clock: own < 0 || !cycle(own) ? -1 : ids[own], traces, until: Number.isFinite(this.until) ? this.until : null }
+    return { from, step, cells, second, clock: single ? -2 : own < 0 || !cycle(own) ? -1 : ids[own], traces, moments: await this.moments(from, to), until: Number.isFinite(this.until) ? this.until : null }
   }
 
   /** Writes a file of its own with all signals between two moments, which are as in this one. */
