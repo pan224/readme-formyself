@@ -37,21 +37,70 @@ export function ownFolders(s: Settings, copyTo: string | null, docStem: string):
   return [folder, folderBeside(folder), ...(usual ? [OLD_FOLDER] : [])]
 }
 
-/** Whether a text may name a file in any way: as it is, in a URL, escaped, or in HTML. Says yes when in doubt. */
-export function mayMention(text: string): (name: string) => boolean {
+/**
+ * Whether a text may name a file in any way: as it is, in a URL, escaped, or in HTML. Says yes when in doubt. `any` is
+ * `oneOf` the names (`nameSought`) that will be asked about.
+ */
+export function mayMention(text: string, any?: (text: string) => boolean): (name: string) => boolean {
   const decoded = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
   const all = [text, decoded, decoded.replace(/&amp;/gi, '&'), decoded.replace(/\\([!-/:-@[-`{-~])/g, '$1')].join('\n').normalize().toLowerCase()
+  if (any && !any(all)) return () => false
   return (name) => all.includes(name.normalize().toLowerCase())
+}
+
+const parts = (p: string) => p.replace(/\\/g, '/').split('/').filter((x) => x && x !== '.')
+/** The name of a file as `leadsTo` and `mayMention` look for it in a text. */
+export const nameSought = (path: string): string => parts(path.normalize().toLowerCase()).at(-1) ?? ''
+/**
+ * Whether one of these words is in a text, found by going through it once. For hundreds of file names that are looked for
+ * in every document of a folder: most documents have none of them, which is known then without asking for each.
+ */
+export function oneOf(words: string[]): (text: string) => boolean {
+  const all = [...new Set(words)].filter(Boolean)
+  if (!all.length) return () => false
+  const sign = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Names of files end in few ways. So only the places where such an ending stands are looked at, and there the names
+  // of each length that could end at it: that takes the same time for three thousand names as for three.
+  const byEnd = new Map<string, { names: Set<string>; lengths: Set<number> }>()
+  for (const w of all) {
+    const end = w.slice(Math.max(0, w.lastIndexOf('.')))
+    const group = byEnd.get(end) ?? { names: new Set(), lengths: new Set() }
+    byEnd.set(end, group)
+    group.names.add(w)
+    group.lengths.add(w.length)
+  }
+  const ends = [...byEnd.keys()]
+  try {
+    if (ends.some((end) => end[0] !== '.') || ends.length > 30) {
+      const any = new RegExp(all.map(sign).join('|'))
+      return (text) => any.test(text)
+    }
+    const where = new RegExp(`(?=${ends.map(sign).join('|')})`, 'g')
+    return (text) => {
+      where.lastIndex = 0
+      for (let m; (m = where.exec(text)); where.lastIndex = m.index + 1) {
+        // All of them, because one ending can begin with another.
+        for (const end of ends) {
+          if (!text.startsWith(end, m.index)) continue
+          const { names, lengths } = byEnd.get(end)!
+          const stop = m.index + end.length
+          for (const length of lengths) if (stop >= length && names.has(text.slice(stop - length, stop))) return true
+        }
+      }
+      return false
+    }
+  } catch { return () => true /* too many for one expression */ }
 }
 
 /**
  * Whether a text in the folder `dir` leads to a file, given by its full path: in other folders there can be files of the
- * same name. Any way of writing the address counts, wherever it stands, so it says yes when in doubt.
+ * same name. Any way of writing the address counts, wherever it stands, so it says yes when in doubt. `any` is `oneOf` the
+ * names (`nameSought`) of all files that will be asked about.
  */
-export function leadsTo(text: string, dir: string): (path: string) => boolean {
-  const parts = (p: string) => p.replace(/\\/g, '/').split('/').filter((x) => x && x !== '.')
+export function leadsTo(text: string, dir: string, any?: (text: string) => boolean): (path: string) => boolean {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
   const all = [...new Set([plain, plain.replace(/&amp;/gi, '&'), plain.replace(/\\([!-/:-@[-`{-~])/g, '$1')])].map((t) => t.normalize().toLowerCase())
+  if (any && !all.some(any)) return () => false
   const here = parts(dir.normalize().toLowerCase())
   const resolved = (address: string) => {
     const a = parts(address.replace(/^file:\/*(?=[a-z]:)/, '').replace(/^file:/, ''))
@@ -76,10 +125,14 @@ export function leadsTo(text: string, dir: string): (path: string) => boolean {
   }
 }
 
-/** Counts how often a document names a file, as it is or percent-encoded. A longer name that ends the same is another file. */
-export function mentionCounter(text: string): (name: string) => number {
+/**
+ * Counts how often a document names a file, as it is or percent-encoded. A longer name that ends the same is another file.
+ * `any` is `oneOf` the names, in capitals, that will be asked about: where there is none of them, nothing else is counted either.
+ */
+export function mentionCounter(text: string, any?: (text: string) => boolean): (name: string) => number {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
   // Hundreds of names are looked for in every document of a folder, mostly in vain. In capitals, whatever `i` takes for the same is the same.
   const capitals = plain.toUpperCase()
+  if (any && !any(capitals)) return () => 0
   return (name) => !capitals.includes(name.toUpperCase()) ? 0 : plain.match(new RegExp(`(?<![^\\s\\\\/(<"'=])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'))?.length ?? 0
 }

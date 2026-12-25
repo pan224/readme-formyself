@@ -154,7 +154,7 @@ export class App {
     this.editor = new Editor($('content'), $('source'), {
       settings: () => this.settings,
       docPath: () => this.file.path,
-      docKey: () => this.file.path?.toLowerCase() ?? this.tab.id,
+      docKey: () => docKey(this.tab),
       docId: () => this.tab.id,
       dark: () => this.themeDark,
       onChange: (doc) => this.onChange(doc),
@@ -822,6 +822,7 @@ export class App {
       await this.enter(rest.reduce((a, b) => (b.used > a.used ? b : a)))
     } else { this.tabs = rest; this.drawTabs() }
     this.forget(tab, true)
+    this.editor.letGo(docKey(tab))
     return true
   }
 
@@ -1650,6 +1651,8 @@ export class App {
   }
 }
 
+/** By which the editor remembers the view of a document. */
+const docKey = ({ file: { path }, id }: Tab): string => path?.toLowerCase() ?? id
 const nameOf = ({ file: { path }, guide }: Tab): string => (path ? basename(path) : (guide ?? tr('未命名', 'Untitled')) + '.md')
 
 /** Formatting is the same whether it is written in signs or as a tag. */

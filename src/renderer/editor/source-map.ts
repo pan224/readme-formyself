@@ -10,8 +10,22 @@ interface Line {
   at: number
 }
 
-/** The lines of all texts in a block. They stand in the Markdown in the same order and as they are, with markers between them. */
+const known = new WeakMap<PMNode, { src: string; lines: Line[] }>()
+/** Remembered with the block: a list of links asks once for each of them, and looking takes as long as the list is. */
 function lines(block: PMNode, src: string): Line[] {
+  let it = known.get(block)
+  if (!it || it.src !== src) known.set(block, it = { src, lines: findLines(block, src) })
+  return it.lines
+}
+/** The last line for which `test` is true; it is so for all lines before that one. */
+function lastLine(all: Line[], test: (l: Line) => boolean): Line | undefined {
+  let [from, to] = [0, all.length]
+  while (from < to) { const mid = (from + to) >> 1; if (test(all[mid])) from = mid + 1; else to = mid }
+  return all[from - 1]
+}
+
+/** The lines of all texts in a block. They stand in the Markdown in the same order and as they are, with markers between them. */
+function findLines(block: PMNode, src: string): Line[] {
   const out: Line[] = []
   let cursor = 0
   let missed = 0
@@ -45,6 +59,6 @@ export function posInBlock(block: PMNode, src: string, offset: number): number {
 
 /** The reverse of `posInBlock`. */
 export function offsetInBlock(block: PMNode, src: string, pos: number): number {
-  const line = lines(block, src).findLast((l) => l.pos <= pos)
+  const line = lastLine(lines(block, src), (l) => l.pos <= pos)
   return line ? line.at + Math.min(line.text.length, pos - line.pos) : 0
 }

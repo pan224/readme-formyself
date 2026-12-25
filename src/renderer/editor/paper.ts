@@ -96,6 +96,14 @@ export function groundOf(url: string): Promise<Ground | null> {
   return answer
 }
 
+/** A file that has another name or place now is the same picture: nobody has to load it once more to look at it. */
+export function sameGround(from: string, to: string): void {
+  const ground = known.get(from)
+  if (ground === undefined || !canLook(to)) return
+  known.set(to, ground)
+  asked.set(to, Promise.resolve(ground))
+}
+
 /** Whether the author has said how the picture mixes with the page. That is also how a single one is left out. */
 export const saysHow = (style: string | undefined): boolean => /(?:^|[;\s])mix-blend-mode\s*:/i.test(style ?? '')
 

@@ -18,7 +18,7 @@ import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { addressesIn, linksTo, outlines, previewOf, targetsOf } from './links'
 import { addressesAfter, movedLinks, newAddresses, withFiles } from './moved'
-import { arrangeImages, carryImages, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameBack, renameFolder, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
+import { arrangeImages, carryImages, dropNew, dropOld, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameBack, renameFolder, settleGathered, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { Skills } from './skill'
@@ -264,6 +264,8 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
     if (doc.encoding !== file.encoding) doc.encoding = null
     attach(w, doc, file)
     refreshMenu()
+    // Only now may pictures that came to the folder of the document leave where they were.
+    await settleGathered(path).catch(console.error)
     return { ok: true, file }
   } catch (e) {
     // The text belongs to its own file as before.
@@ -420,8 +422,10 @@ function registerIpc(): void {
     // One that gets another name takes the folder that is called after it.
     const folder = op === 'rename' && arg && isMarkdown(path) ? await namedFolderOf(path, join(dirname(path), arg), w.folder).catch(() => null) : null
     const held = op === 'rename' || op === 'move' || op === 'trash' ? release(path) : { files: [], folders: [] }
+    // They are there before it comes, and leave after it has gone: it leads to them even if the app ends in between.
+    const along = images ? await moveAlong(images.moves, path, [], true) : []
     const r = await fileOp(op, path, arg)
-    const along = r.ok && images ? await moveAlong(images.moves, path) : []
+    if (!r.ok) await dropNew(along, join(arg ?? '', basename(path)))
     if (r.ok && r.path && (op === 'rename' || op === 'move')) { void history.moved(path, r.path).catch(console.error); void moveDrafts(path, r.path) }
     // Keep every window pointing at its file and folder when they or a parent folder moved.
     for (const { w: x, doc } of held.files) {
@@ -437,9 +441,15 @@ function registerIpc(): void {
     }
     const moves = r.ok && r.path && folder ? await renameFolder(folder, path) : []
     try {
-      if (moves.length) await followFiles(r.path!, moves)
+      if (moves.length) {
+        await followFiles(r.path!, moves)
+        if (!folder!.whole) await dropOld(folder!.files, path)
+      }
       // They are where they were, as seen from the document. That is of no help to addresses that begin with a drive.
-      if (along.length) await followFiles(r.path!, along)
+      if (r.ok && along.length) {
+        await followFiles(r.path!, along)
+        await dropOld(along, path)
+      }
     } catch (e) {
       console.error(e)
       if (moves.length) await renameBack(folder!, r.path!).catch(console.error)

@@ -323,13 +323,13 @@ export function release(path: string): { files: { w: Win; doc: Doc }[]; folders:
   return { files, folders }
 }
 
-export async function watchFolder(w: Win, path: string | null): Promise<void> {
+export async function watchFolder(w: Win, path: string | null, again = false): Promise<void> {
   w.folderWatcher?.close()
   w.folderWatcher = null
   const id = ++w.watching
   w.folder = path
   if (!path) return
-  rememberFolder(path)
+  if (!again) rememberFolder(path)
   let timer: NodeJS.Timeout | undefined
   /** Whether something came or went, as opposed to a file that was merely written. */
   let moved = false
@@ -346,6 +346,20 @@ export async function watchFolder(w: Win, path: string | null): Promise<void> {
     })
     w.folderWatcher.on('error', () => w.folderWatcher?.close())
   } catch { /* see watchFile */ }
+}
+
+/**
+ * Runs `work`, which brings many files to other places, while no side bar watches the folders they are in. For every file
+ * that comes into a folder the watcher asks Windows for its name in full, on the thread that everything else waits for:
+ * a millisecond or two each, more than the move itself. The side bars read their folders again at the end.
+ */
+export async function unwatched<T>(paths: string[], work: () => Promise<T>): Promise<T> {
+  const held = allWins().filter((w) => w.folderWatcher && paths.some((p) => within(p, w.folder!)))
+  for (const w of held) { w.folderWatcher?.close(); w.folderWatcher = null; w.watching++ }
+  try { return await work() } finally {
+    // Unless another folder is shown by now, which is watched already.
+    for (const w of held) if (!w.win.isDestroyed() && !w.folderWatcher) { void watchFolder(w, w.folder, true); tell(w, 'folder-changed', true) }
+  }
 }
 
 interface Opening { from?: Win; newWindow?: boolean; heading?: string }

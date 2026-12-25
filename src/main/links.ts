@@ -75,7 +75,9 @@ async function look(path: string): Promise<Known | null> {
   const { content } = decode(buf)
   const outline = { path, ...outlineOf(content) }
   const links = linksIn(content, dirname(path)).map((x) => ({ ...x, chapters: chaptersOf(outline.headings, outline.headings.findLastIndex((h) => h.line <= x.line)) }))
-  const now = { mtime: info.mtimeMs, size: info.size, links, outline, addresses: addressesIn(content) }
+  // These are pieces cut out of the text, and a piece keeps its whole text in memory for as long as it is in use itself.
+  // Written anew, they are all that stays of a document.
+  const now: Known = { mtime: info.mtimeMs, size: info.size, ...structuredClone({ links, outline, addresses: addressesIn(content) }) }
   if (read.size > 50_000) read.clear()
   read.set(path, now)
   return now

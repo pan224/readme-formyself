@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chapterFinder, imageRefs, sectionNumbers } from '../../src/renderer/editor/image-refs'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { localFile, resolveSrc } from '../../src/renderer/editor/paths'
-import { chapterName, imageFolder, ownFolders, imageName, leadsTo, mayMention, mentionCounter, parseImageName } from '../../src/shared/image-names'
+import { chapterName, imageFolder, ownFolders, imageName, leadsTo, mayMention, mentionCounter, nameSought, oneOf, parseImageName } from '../../src/shared/image-names'
 import { defaultSettings, migrateSettings, sanitizeSettings } from '../../src/shared/settings'
 
 const opts = { refs: new Map() } as unknown as Parameters<typeof imageRefs>[1]
@@ -124,5 +124,28 @@ describe('a file may be mentioned', () => {
     expect(used('<img src="a b_(1)&amp;c.png">')).toBe(true)
     expect(used('![](<a b\\_\\(1\\)&c.png>)')).toBe(true)
     expect(used('a b_(2)&c.png 100% %zz')).toBe(false)
+  })
+  it('and one look at a text for all names says the same as a look for each', () => {
+    let seed = Number(process.env.FUZZ_SEED ?? 7)
+    const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const pick = <T>(list: T[]): T => list[random(list.length)]
+    // Endings that begin with another, names without one, and letters that mean something in a pattern.
+    const ends = ['.png', '.jp', '.jpg', '.jpeg', '.tar.gz', '.gz', '', '.p']
+    const word = () => Array.from({ length: 1 + random(4) }, () => pick(['a', 'b', '图', '.', '(', '+', ' ', '1'])).join('')
+    for (let round = 0; round < 300; round++) {
+      const names = Array.from({ length: 1 + random(6) }, () => word() + pick(ends)).filter(Boolean)
+      const text = Array.from({ length: random(12) }, () => pick([word(), pick(names), pick(names).slice(1), pick(ends), '\n'])).join(pick(['', ' ', '/']))
+      expect([names, text, oneOf(names)(text)]).toEqual([names, text, names.some((n) => text.includes(n))])
+    }
+    const many = Array.from({ length: 40 }, (_, i) => `a.x${i}`)
+    expect([oneOf(many)('b a.x39'), oneOf(many)('b a.x4'), oneOf(many)('b a.x'), oneOf([])('a')]).toEqual([true, true, false, false])
+    expect([oneOf(['a.jp', 'b.jpg'])('x b.jpg'), oneOf(['b.jpg', 'a.jp'])('x a.jpg'), oneOf(['a.p', 'b.png'])('b.png'), oneOf(['a.png', 'b.p'])('b.png'), oneOf(['a.jp', 'b.jpg'])('x c.jpg a.jq')]).toEqual([true, true, true, true, false])
+    // With it nothing is found that was not found without it, and nothing is missed.
+    for (const text of ['![](image_md/A%20b_%281%29&C.PNG)', '<img src="a b_(1)&amp;c.png">', '![](<a b\\_\\(1\\)&c.png>)', 'a b_(2)&c.png 100% %zz', '']) {
+      for (const names of [['a b_(1)&c.png'], ['x.png', 'A B_(1)&C.png'], ['x.png']]) {
+        const any = oneOf(names.map(nameSought))
+        expect(names.map(mayMention(text, any))).toEqual(names.map(mayMention(text)))
+      }
+    }
   })
 })

@@ -1,5 +1,5 @@
 /** The folder that is called after a document, for its images and other files: it goes where the document goes. */
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, start } from './harness.mjs'
 
@@ -242,6 +242,40 @@ const steps = [
     assert.equal((await t.asks(0, () => t.cmd('imagesGather'))).message, '把 1 个图片和波形文件移到 asset/丙？')
     await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
     assert.deepEqual([read('丙.md'), tree('asset/丙'), existsSync(at('画/五.svg')), existsSync(at('画')), await widths()], ['![](asset/丙/image/五.svg)\n', ['image/五.svg'], false, true, [35]])
+  }),
+  () => step('whenever the app ends, the document leads to files that are there, and what was cut short can be done again', {
+    files: { '甲.md': '# 甲\n\n![](asset/甲/image/一.svg)\n\n![](asset/甲/image/二.svg)\n', '乙.md': '# 乙\n\n![](image/三.svg)\n\n![](image/四.svg)\n', 'asset/甲/image/一.svg': svg(11), 'asset/甲/image/二.svg': svg(12), 'image/三.svg': svg(13), 'image/四.svg': svg(14), '新/丁.md': '丁\n' }, open: '甲.md'
+  }, async () => {
+    // What is there at the moment when a document gets its new place or its new text.
+    await t.app.evaluate(() => {
+      const need = process.mainModule.require
+      const [fs, all] = [need('node:fs'), need('node:fs/promises')]
+      globalThis.seen = []
+      const look = (path) => { if (/[甲乙]\.md$/.test(path)) globalThis.seen.push(globalThis.watched.map((p) => fs.existsSync(p))) }
+      for (const name of ['rename', 'writeFile', 'open']) { const real = all[name]; all[name] = (path, ...more) => { if (name !== 'open' || /[wr]\+|w/.test(String(more[0]))) look(String(path)); return real(path, ...more) } }
+      need('node:module').syncBuiltinESMExports()
+    })
+    const watch = (...paths) => t.app.evaluate((_e, list) => { globalThis.seen = []; globalThis.watched = list }, paths.map((p) => at(p)))
+    const seen = () => t.app.evaluate(() => globalThis.seen)
+    // Half of them have been given their new names already.
+    mkdirSync(at('新/asset/甲/image'), { recursive: true }); linkSync(at('asset/甲/image/一.svg'), at('新/asset/甲/image/一.svg'))
+    await watch('asset/甲/image/一.svg', 'asset/甲/image/二.svg', '新/asset/甲/image/一.svg', '新/asset/甲/image/二.svg')
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('甲.md'), at('新')]); await settled()
+    assert.deepEqual((await seen())[0], [true, true, true, true])
+    assert.deepEqual([tree('新'), existsSync(at('asset')), await widths()], [['asset/甲/image/一.svg', 'asset/甲/image/二.svg', '丁.md', '甲.md'].sort(), false, [11, 12]])
+    await show('乙.md')
+    mkdirSync(at('asset/乙/image'), { recursive: true }); linkSync(at('image/三.svg'), at('asset/乙/image/三.svg'))
+    await watch('image/三.svg', 'image/四.svg', 'asset/乙/image/三.svg', 'asset/乙/image/四.svg')
+    await t.answer(0)
+    assert.ok(await t.page.evaluate(() => window.__app.save({ gather: true })))
+    assert.ok((await seen()).length)
+    assert.ok((await seen()).every((x) => x.every(Boolean)))
+    assert.deepEqual([read('乙.md'), tree('asset'), tree('image'), await widths()], ['# 乙\n\n![](asset/乙/image/三.svg)\n\n![](asset/乙/image/四.svg)\n', ['乙/image/三.svg', '乙/image/四.svg'], [], [13, 14]])
+    // A document of that name is there already: nothing has moved.
+    writeFileSync(at('新/乙.md'), '别的\n')
+    await t.answer(0)
+    await t.page.evaluate(([p, d]) => window.__app.sidebar.op('move', p, d), [at('乙.md'), at('新')]); await settled()
+    assert.deepEqual([tree('asset'), existsSync(at('新/asset/乙')), await widths()], [['乙/image/三.svg', '乙/image/四.svg'], false, [13, 14]])
   }),
   () => step('what is only linked to stays where it is', {
     files: {

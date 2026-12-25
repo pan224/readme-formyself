@@ -217,7 +217,9 @@ export class Editor implements LiveContext {
       dispatchTransaction: (tr) => {
         const before = view.state
         const state = before.apply(tr)
-        view.updateState(state)
+        const many = view === this.view && this.offscreen?.coming(state.doc, before.doc)
+        buildLong(!!many, () => view.updateState(state))
+        if (many) this.offscreen.built()
         // Something that was still under way when its document was left.
         if (view !== this.view) return
         const changed = !state.doc.eq(before.doc)
@@ -680,6 +682,12 @@ export class Editor implements LiveContext {
     old.updateState(old.state)
     this.kept.set(left, old)
     for (const [oldest, view] of this.kept) { if (this.kept.size <= KEPT) break; this.kept.delete(oldest); view.destroy() }
+  }
+
+  /** The document was closed. Its view, tens of megabytes of a long one, would otherwise stay until as many others have been opened. */
+  letGo(key: string): void {
+    this.kept.get(key)?.destroy()
+    this.kept.delete(key)
   }
 
   /** Applies new text as one undoable edit, touching only the blocks that differ. With `stay` the reader stays where they are, although all between the first and the last change is new on the page. */

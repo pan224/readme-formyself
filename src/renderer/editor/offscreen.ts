@@ -13,8 +13,12 @@ import { complete } from './later'
 import { n } from './schema'
 
 const LONG = 15_000
+/** From so many new blocks on, those out of view are drawn later, as when a document is opened. */
+const MANY = 60
 /** For how long after turning the wheel or typing no block is drawn ahead, in milliseconds. */
 const PAUSE = 300
+/** While more blocks than this are selected nothing is drawn ahead. */
+const MUCH = 100
 /** Text flows around such a block, into the ones after it; each of those would become a box of its own. */
 const FLOATS = /\balign\s*=\s*["']?(?:left|right)|\bfloat\s*:/i
 export const isLong = (doc: PMNode): boolean => doc.content.size > LONG && !doc.children.some((c) => c.type === n.html_block && FLOATS.test(c.textContent))
@@ -79,6 +83,8 @@ export class Offscreen {
   private aim: Element | null = null
   /** Source mode was on when there was something to measure. */
   private paused = false
+  /** Much was selected then, see `muchSelected`. */
+  private waits = false
   /** When the reader last turned the wheel or typed. */
   private used = 0
   private resized: ResizeObserver
@@ -108,6 +114,7 @@ export class Offscreen {
       this.completeView()
       this.settle()
     })
+    document.addEventListener('selectionchange', () => { if (this.waits && !this.muchSelected) this.measureSoon(false) })
     container.style.overflowAnchor = 'none'
     container.addEventListener('wheel', () => { this.aim = null }, { capture: true, passive: true })
     // What comes next may change the text or the window: whatever is first in view then is to stay.
@@ -243,11 +250,12 @@ export class Offscreen {
     // Where to be in it is still to be said.
     this.held = null
   }
-  /** After a long document was built: completes what is in view, and the blocks that are always drawn. */
+  /** After a long document was built: completes what is in view, the blocks that are always drawn, and those that will not be measured again. */
   built(): void {
     if (!this.long) return
     for (const el of this.dom.children) {
-      if (el.tagName === 'BLOCKQUOTE') { for (const x of el.children) if (!x.matches(SKIPPED)) complete(x) } else if (!el.matches(SKIPPED)) complete(el)
+      if (this.isKnown(el)) complete(el)
+      else if (el.tagName === 'BLOCKQUOTE') { for (const x of el.children) if (!x.matches(SKIPPED)) complete(x) } else if (!el.matches(SKIPPED)) complete(el)
     }
     this.completeView()
   }
@@ -265,6 +273,17 @@ export class Offscreen {
       for (let i = from; i < to; i++) some = complete(all[i]) || some
       if (!some) return
     }
+  }
+  /**
+   * To be called before an edit is shown. If it brings many blocks, as pasting a long text or undoing does, they are built
+   * as in a document that is opened, with `buildLong` and `built`; then this returns true.
+   */
+  coming(doc: PMNode, before: PMNode): boolean {
+    if (doc === before || !isLong(doc) || changed(doc, before) < MANY) return false
+    // Before the blocks are there: if all of them are selected, the browser takes seconds to leave them out afterwards.
+    if (!this.long) this.show(doc)
+    else { this.waiting = true; this.measureSoon(false) }
+    return true
   }
   /** After an edit. */
   edited(doc: PMNode, before: PMNode): void {
@@ -315,6 +334,22 @@ export class Offscreen {
     this.settle()
   }
 
+  /**
+   * Whether all of the document is selected, or much of it, as after undoing a change of all. The browser draws the whole
+   * selection in every frame then, so that each step here holds up the page for a third of a second.
+   */
+  private get muchSelected(): boolean {
+    const s = document.getSelection()
+    if (!s || s.isCollapsed) return false
+    const all: Node[] = [...this.dom.childNodes]
+    const index = (node: Node | null, offset: number): number => {
+      if (node === this.dom) return offset
+      while (node && node.parentNode !== this.dom) node = node.parentNode
+      return node ? all.indexOf(node) : -1
+    }
+    const [a, b] = [index(s.anchorNode, s.anchorOffset), index(s.focusNode, s.focusOffset)]
+    return a >= 0 && b >= 0 && Math.abs(a - b) > MUCH
+  }
   private isKnown(el: Element): boolean { const node = nodeOf(el); return !!node && this.known.get(el) === node }
   /** `measuring`: only what is not known yet, and nothing in view, because a block that changes over may lose or win a fraction of a pixel. */
   private draw(from: number, to: number, measuring = false): void {
@@ -344,7 +379,7 @@ export class Offscreen {
     this.run++
     this.step = []
     this.exact = !this.long
-    this.paused = false
+    this.paused = this.waits = false
     if (!this.held) this.hold()
     if (this.long) this.timer = window.setTimeout(() => { this.next = 0; this.batch = 40; this.measure(this.run) }, 250)
   }
@@ -364,6 +399,7 @@ export class Offscreen {
       this.steady(() => this.draw(0, 0, true))
       return
     }
+    if (this.muchSelected) { this.waits = true; return }
     const start = performance.now()
     // Each step holds up the page, so they wait while somebody turns the wheel or types.
     const wait = this.used + PAUSE - start
@@ -372,7 +408,8 @@ export class Offscreen {
     this.step = [...blocks].slice(this.next, this.next + this.batch)
     this.next += this.batch
     // Every step has a fixed cost too, which grows with the document, so very small ones would take long in all.
-    this.batch = Math.max(40, Math.round(this.batch * Math.min(3, 25 / Math.max(1, performance.now() - start))))
+    // Its time is taken afterwards: a code editor gets its colours only when this function has returned, which takes longer than the rest.
+    setTimeout(() => { this.batch = Math.max(12, Math.round(this.batch * Math.min(3, 25 / Math.max(1, performance.now() - start)))) })
     // The browser notes the heights at the end of the frame.
     requestAnimationFrame(() => requestIdleCallback(() => this.measure(run), { timeout: 500 }))
   }

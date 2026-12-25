@@ -6,7 +6,7 @@ import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
 import { hasInline, n } from '../editor/schema'
-import { knownGround, saysHow } from '../editor/paper'
+import { knownGround, sameGround, saysHow } from '../editor/paper'
 import { isName } from '../editor/picture'
 import { altOf as wordsOf, asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAlt, withAttrs, withStyle, type Img } from '../editor/tags'
 import { addressKey, mapAddresses, type Around } from '../../shared/addresses'
@@ -214,11 +214,14 @@ export class ImageActions {
   async gather(): Promise<(() => Promise<void>) | null> {
     const docPath = this.docPath()
     if (!docPath || this.editor.composing) return null
-    const refs = this.editor.imageRefs().filter((r) => this.file(r.src))
+    const refs = this.editor.imageRefs().flatMap((r) => { const path = this.file(r.src); return path ? [{ ...r, path }] : [] })
+    /** How often each file is shown or linked to. Counted once: with hundreds of pictures, asking for every pair took half a second. */
+    const times = new Map<string, number>()
+    for (const r of refs) times.set(r.path.toLowerCase(), (times.get(r.path.toLowerCase()) ?? 0) + 1)
     const mentions = mentionCounter(this.editor.getText())
     // Only what is shown here belongs to the document: a link leads to something of its own, mostly another document.
     // One that is also named in code or in words is still looked for where it was.
-    const items = refs.filter((r) => r.kind !== 'link').map((r) => ({ src: r.src, fixed: mentions(basename(this.file(r.src)!)) !== refs.filter((x) => this.file(x.src)!.toLowerCase() === this.file(r.src)!.toLowerCase()).length }))
+    const items = refs.filter((r) => r.kind !== 'link').map((r) => ({ src: r.src, fixed: mentions(basename(r.path)) !== times.get(r.path.toLowerCase()) }))
     const { moves, message } = await window.cinnabar.gatherImages({ docPath, copyTo: this.copyTo, items })
     if (message || moves.length) toast(message ?? tr(`${moves.length} 个文件已放进本文档的文件夹`, `${moves.length} files are in the folder of the document now`))
     if (!moves.length) return null
@@ -239,7 +242,10 @@ export class ImageActions {
     const own = list.map((m) => this.managed.get(m.key))
     for (const m of list) this.managed.delete(m.key)
     list.forEach((m, i) => { if (own[i]) this.managed.set(m.path.toLowerCase(), { original: own[i].original, src: m.to.replace(/^<(.*)>$/, '$1') }) })
+    const shownAs = moves.map((m) => this.editor.src(m.from))
     for (const k of new Set(list.flatMap((m) => [m.key, m.path.toLowerCase()]))) versions.set(k, (versions.get(k) ?? 0) + 1)
+    // What is known about how they look goes along, or each would be read and decoded once more for it.
+    moves.forEach((m, i) => sameGround(shownAs[i], this.editor.src(m.to.replace(/^<(.*)>$/, '$1'))))
     // Loaded in advance, the pictures change over without the page jumping. Only those in view have to be ready for painting, which takes far longer.
     const held: HTMLImageElement[] = []
     const ready = Promise.all(list.filter((m) => !/\.(?:vcd|ila)$/i.test(m.path)).sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
