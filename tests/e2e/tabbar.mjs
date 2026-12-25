@@ -25,7 +25,7 @@ await suite('tabbar', steps('unified'), {
     assert.ok(tabs.right <= bar.right - 138 - 40, `${tabs.right} of ${bar.right}`)
     assert.equal(await t.page.locator('.titlebar-title').isVisible(), false)
     // All the room there is, or 200 pixels for each.
-    assert.ok(Math.abs(tabs.width - Math.min(601, bar.right - 138 - 48 - tabs.left)) < 2, `${tabs.width} wide`)
+    assert.ok(Math.abs(tabs.width - Math.min(601, bar.right - 138 - 42 - tabs.left)) < 2, `${tabs.width} wide`)
     await t.shot('tabbar')
   },
   'folds the menus into one button when there are too many tabs for the window': async (t) => {
