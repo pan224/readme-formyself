@@ -1,6 +1,7 @@
+import { EditorState } from 'prosemirror-state'
 import { describe, expect, it } from 'vitest'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
-import { proofread, type Issue } from '../../src/renderer/editor/proof'
+import { proofread, putRight, type Issue } from '../../src/renderer/editor/proof'
 
 const opts = { math: true, sub: true, sup: true, highlight: true, refs: new Map() } as Parameters<typeof proofread>[1]
 const all = (md: string, choice?: Map<string, string>) => proofread(parseMarkdown(md).doc, opts, choice)
@@ -88,5 +89,50 @@ describe('places', () => {
     expect(fixed('转义\\(见下\\)了')).toBe('转义（见下）了')
     // Nothing is changed across signs of Markdown.
     expect(all('这是**的**的结果').map((x) => x.edits.length)).toEqual([0])
+  })
+})
+
+describe('all of a kind at once', () => {
+  const put = (md: string, rule: Issue['rule'], ignored: (x: Issue) => boolean = () => false, choice = new Map<string, string>()) => {
+    const { doc } = parseMarkdown(md)
+    const tr = EditorState.create({ doc }).tr
+    const done = putRight(tr, rule, opts, choice, ignored)
+    return { ...done, text: tr.doc.textBetween(0, tr.doc.content.size, '\n'), doc: tr.doc }
+  }
+  it('changes that kind and no other', () => {
+    const md = '# 滤波,说明\n\n**测量**的结果,大约10ms，他说"很好",走了.\n\n- 第一,`a,b`\n- 第二,完\n\n| 甲,乙 |\n| --- |\n| 丙,丁 |\n'
+    expect(put(md, 'punct')).toMatchObject({ count: 8, text: '滤波，说明\n**测量**的结果，大约10ms，他说"很好"，走了。\n第一，`a,b`\n第二，完\n甲，乙\n丙，丁' })
+    expect(put(md, 'quote')).toMatchObject({ count: 1, text: expect.stringContaining('大约10ms，他说“很好”,走了.') })
+    expect(put(md, 'space')).toMatchObject({ count: 1, text: expect.stringContaining('大约10 ms，他说"很好"') })
+    expect(put('没有问题。', 'punct').count).toBe(0)
+  })
+  it('leaves nothing over where two meet', () => {
+    for (const md of ['（见图 1）, 然后 ,再来', '甲(乙,丙), 丁 (戊: 己) , 庚...', '一,,二 ,, 三。 。四', 'ＡＢ,ＣＤ: 完']) {
+      const { doc, count } = put(md, 'punct')
+      expect(count).toBeGreaterThan(0)
+      expect(proofread(doc, opts).filter((x) => x.rule === 'punct' && x.edits.length), md).toEqual([])
+    }
+  })
+  it('spares what was ignored, also when the words around it change', () => {
+    const md = '甲,乙,丙,丁\n'
+    const [, second] = all(md)
+    const { text, count, ignored, doc } = put(md, 'punct', (x) => x.id === second.id)
+    expect([text, count]).toEqual(['甲，乙,丙，丁', 2])
+    // It has another name now, by which it goes on being ignored.
+    expect(ignored).toEqual(proofread(doc, opts).map((x) => x.id))
+    expect(ignored).toHaveLength(1)
+    expect(ignored[0]).not.toBe(second.id)
+  })
+  it('takes the usual spelling only where it is clearly that', () => {
+    expect(put('用 IMU 测，用 IMU 算，用 imu 看。', 'term').text).toBe('用 IMU 测，用 IMU 算，用 IMU 看。')
+    const even = '用 IMU 测，用 imu 看。'
+    expect(all(even)).toHaveLength(1)
+    expect(put(even, 'term').count).toBe(0)
+    // Unless somebody has decided, or everybody knows.
+    expect(put(even, 'term', undefined, new Map([['imu', 'imu']])).text).toBe('用 imu 测，用 imu 看。')
+    expect(put('用 github 看，用 GitHub 存。阀值偏高。', 'term').text).toBe('用 GitHub 看，用 GitHub 存。阈值偏高。')
+  })
+  it('does not take words of an English sentence for terms', () => {
+    for (const md of ['原文：“The mean of the phase” 和 the 的用法', '写的是“it is very good”，IT 部门', '用 Mac 登录，MAC 地址不变', '“We measure it”，而 we 指作者', '“a range measurement”，Measurement 一栏']) expect(all(md), md).toEqual([])
   })
 })

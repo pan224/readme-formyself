@@ -2,16 +2,19 @@
  * What somebody would mark who reads a technical text in Chinese for the last time: punctuation of the other script,
  * numbers that stick to their unit, words written twice, brackets without their other half, and one word in several
  * spellings. Only prose is read, not code, formulas or addresses. Pure, without a browser, and nothing leaves the
- * computer. It only finds; whether something is changed is for the author to say, so a rule may be wrong at times, but
- * one that is wrong often is worse than none.
+ * computer. It only finds; whether something is changed is for the author to say, one by one or all of a kind at once, so
+ * a rule may be wrong at times, but one that is wrong often is worse than none.
  */
 import type { Node as PMNode } from 'prosemirror-model'
+import type { Transaction } from 'prosemirror-state'
 import { tr } from '../../shared/i18n'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 
 export type Rule = 'punct' | 'quote' | 'space' | 'repeat' | 'pair' | 'term'
 export const RULES: Rule[] = ['punct', 'quote', 'space', 'repeat', 'pair', 'term']
+/** Those that can be put right all at once. The others need somebody to read what is around them. */
+export const AT_ONCE: Rule[] = ['punct', 'quote', 'term', 'space']
 export interface Edit { from: number; to: number; text: string }
 export interface Issue {
   rule: Rule
@@ -29,7 +32,11 @@ export interface Issue {
   id: string
   /** For a word in several spellings: which one, and how often each is there. */
   term?: { key: string; forms: [string, number][] }
+  /** The other spelling is hardly more frequent, so both may be meant: not to be changed together with the others. */
+  unsure?: true
 }
+/** What is put right when all of its kind are. */
+export const atOnce = (x: Issue): boolean => AT_ONCE.includes(x.rule) && x.edits.length > 0 && !x.unsure
 
 /** The text as it is read, with the place of each letter in the Markdown. */
 interface Prose { text: string; at: number[]; end: number[] }
@@ -191,6 +198,9 @@ const PROPER = new Map(['GitHub', 'GitLab', 'JavaScript', 'TypeScript', 'Markdow
 const UNIT_WORDS = new Set(UNITS.map((x) => x.toLowerCase()))
 function keyOf(word: string): string { return word.toLowerCase().replaceAll('-', '') }
 
+/** Words of a sentence in English, and two that are not one: a Mac has a MAC address. */
+const NO_TERM = new Set('a an the it is in on of to we one with and or for by from as at if this that are be not can no so our its mac'.split(' '))
+
 interface Word { key: string; text: string; from: number; to: number; prose: Prose; base: number }
 /** The words that could be spelled in another way elsewhere. Letters count only within Chinese, where they are terms. */
 function wordsOf(prose: Prose, base: number, out: Word[]): void {
@@ -199,7 +209,9 @@ function wordsOf(prose: Prose, base: number, out: Word[]): void {
   if (!HAN.test(text)) return
   for (const m of text.matchAll(/(?<![A-Za-z0-9_./\\@#$%&~-])[A-Za-z][A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9_\\/@(]|\.[A-Za-z0-9])/g)) {
     const [word, from, to] = [m[0], m.index, m.index + m[0].length]
-    if (UNIT_WORDS.has(word.toLowerCase())) continue
+    if (UNIT_WORDS.has(word.toLowerCase()) || NO_TERM.has(word.toLowerCase())) continue
+    // At the edge of an English sentence that is quoted.
+    if (/^ +[A-Za-z][\w-]*,? +[a-z]/.test(text.slice(to, to + 40)) || /[a-z],? +[A-Za-z][\w-]* +$/.test(text.slice(Math.max(0, from - 40), from))) continue
     const [before, after] = [text.slice(0, from).trimEnd().at(-1), text.slice(to).trimStart()[0]]
     if (!isZh(before) && !isZh(after)) continue
     // Any word has a capital at the beginning of a sentence.
@@ -274,13 +286,43 @@ export function proofread(doc: PMNode, opts: InlineOptions, choice: ReadonlyMap<
     if (forms.size < 2) continue
     const capitals = (s: string) => s.replace(/[^A-Z]/g, '').length
     const list = [...forms].sort(([a, x], [b, y]) => y - x || capitals(b) - capitals(a) || FORMS.findIndex((f) => f[0] === b) - FORMS.findIndex((f) => f[0] === a))
-    const right = [choice.get(key), PROPER.get(key)].find((x) => x && forms.has(x)) ?? list[0][0]
+    const known = [choice.get(key), PROPER.get(key)].find((x) => x && forms.has(x))
+    const right = known ?? list[0][0]
     for (const { word: { text, from, to, prose, base }, offset } of all) {
       if (text === right) continue
       const [a, b] = [base + offset + prose.at[from], base + offset + prose.end[to - 1]]
       const [before, after] = context(prose, from, to)
-      out.push({ rule: 'term', from: a, to: b, edits: b - a === to - from ? [{ from: a, to: b, text: right }] : [], text, now: right, why: tr('同一个词有几种写法：', 'One word in several spellings: ') + list.map(([x, n]) => `${x} ${n}`).join(tr('，', ', ')), before, after, id: `term|${key}|${text}`, term: { key, forms: list } })
+      out.push({ rule: 'term', from: a, to: b, edits: b - a === to - from ? [{ from: a, to: b, text: right }] : [], text, now: right, why: tr('同一个词有几种写法：', 'One word in several spellings: ') + list.map(([x, n]) => `${x} ${n}`).join(tr('，', ', ')), before, after, id: `term|${key}|${text}`, term: { key, forms: list }, ...(known || forms.get(right)! >= 2 * forms.get(text)! ? {} : { unsure: true as const }) })
     }
   }
   return out.sort((a, b) => a.from - b.from || a.to - b.to)
+}
+
+const meet = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to
+
+/**
+ * Puts right all of one kind, except what somebody has ignored. Returns how many there were, and what is ignored by its
+ * new name: that is made of the words around it, and those may have changed.
+ */
+export function putRight(tr: Transaction, rule: Rule, opts: InlineOptions, choice: ReadonlyMap<string, string>, ignored: (x: Issue) => boolean): { count: number; ignored: string[] } {
+  let kept = proofread(tr.doc, opts, choice).filter(ignored).map(({ rule, from, to }) => ({ rule, from, to }))
+  const left = (x: Issue) => ignored(x) || kept.some((k) => k.rule === x.rule && meet(k, x))
+  let count = 0
+  // Of two that meet, the second is seen again once the first is done. That ends by itself; the limit is for a rule that goes
+  // in circles. Of words there is one round only, as each change makes the usual spelling more usual.
+  for (let round = 0; round < (rule === 'term' ? 1 : 5); round++) {
+    let end = -1
+    const now = proofread(tr.doc, opts, choice).filter((x) => {
+      if (x.rule !== rule || !atOnce(x) || x.from < end || left(x)) return false
+      end = x.to
+      return true
+    })
+    if (!now.length) break
+    count += now.length
+    const step = tr.mapping.maps.length
+    for (const e of now.flatMap((x) => x.edits).sort((a, b) => b.from - a.from)) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
+    const moved = tr.mapping.slice(step)
+    kept = kept.map((k) => ({ ...k, from: moved.map(k.from, 1), to: moved.map(k.to, -1) }))
+  }
+  return { count, ignored: count ? proofread(tr.doc, opts, choice).filter((x) => !ignored(x) && left(x)).map((x) => x.id) : [] }
 }

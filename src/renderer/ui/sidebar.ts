@@ -3,7 +3,7 @@ import type { FileEntry, FileSummary, PopupItem, SearchHit, Settings } from '../
 import { basename, dirname, isInside } from '../editor/paths'
 import type { Heading } from '../editor/headings'
 import { renderMath } from '../editor/render'
-import type { Thing, ThingKind } from '../editor/things'
+import { byChapter, kindName, type Thing, type ThingKind } from '../editor/things'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon, toast } from './dom'
 import { enterRows, keepingRow, walkRows } from './rows'
@@ -396,34 +396,33 @@ export class Sidebar {
   }
 
   private drawThings(kind: ThingKind): void {
-    // Tasks say little without the chapter they are from.
-    let chapter = -1
+    // They say little without the chapter they are from, and it gives them their names: the first figure of this one.
+    let last = -1
     const rows: HTMLElement[] = []
-    const key = (x: Thing, i: number) => `${kind} ${i} ${x.number} ${x.text} ${x.src ?? ''}`
     const before = new Map(this.shown.view === kind ? this.shown.nodes.map((x) => [x.dataset.key, x]) : [])
     const row = (id: string, make: () => HTMLElement) => { const el = before.get(id) ?? make(); el.dataset.key = id; rows.push(el) }
-    this.things.forEach((x, i) => {
-      if (x.kind !== kind) return
-      if (kind === 'task') {
-        const c = this.headings.findLastIndex((y) => y.pos < x.pos)
-        if (c >= 0 && c !== chapter) row(`chapter ${c} ${this.headings[c].text}`, () => h('div', { className: 'article-group' }, this.headings[c].text))
-        chapter = c
-      }
-      row(key(x, i), () => this.thingRow(x, i))
-    })
+    for (const { thing: x, index: i, chapter, nth } of byChapter(this.things, kind, this.headings)) {
+      const text = this.headings[chapter]?.text ?? ''
+      if (chapter !== last) row(`chapter ${chapter} ${text}`, () => h('div', { className: 'article-group', title: text }, text || '\u00a0'))
+      last = chapter
+      row(`${kind} ${i} ${nth} ${x.number} ${x.text} ${x.src ?? ''} ${text}`, () => this.thingRow(x, i, nth, text))
+    }
     this.fill(kind, rows)
   }
-  private thingRow(x: Thing, i: number): HTMLElement {
-    const text = h('span', { className: 'file-name' }, x.text || tr('（空）', '(empty)'))
-    const number = x.number && h('span', { className: 'thing-number' }, x.number)
-    const row = (...parts: Parameters<typeof h>[2][]) => h('div', { className: `outline-item thing thing-${x.kind}`, title: [x.number, x.text].filter(Boolean).join('　'), data: { i: String(i) }, onclick: () => this.host.showThing(i) }, ...parts)
+  private thingRow(x: Thing, i: number, nth: number, chapter: string): HTMLElement {
+    const text = h('span', { className: 'file-name' }, x.text || (x.kind === 'task' ? tr('（空）', '(empty)') : ''))
+    const called = kindName(x.kind) && `${kindName(x.kind)} ${nth}`
+    // Beside it the number that it has in the text, if that is another one.
+    const other = x.number.replace(/\s/g, '') === called.replace(/\s/g, '') ? '' : x.kind === 'formula' || !x.number ? x.number : tr(`文中${x.number}`, `${x.number} in the text`)
+    const name = h('span', { className: 'thing-name' }, h('span', null, called), other && h('span', { className: 'thing-number' }, other))
+    const row = (...parts: Parameters<typeof h>[2][]) => h('div', { className: `outline-item thing thing-${x.kind}`, title: [[chapter, called].filter(Boolean).join(' '), x.text, other].filter(Boolean).join('　'), data: { i: String(i) }, onclick: () => this.host.showThing(i) }, ...parts)
     if (x.kind === 'figure') {
       const small = x.src !== undefined && h('img', { loading: 'lazy', src: this.host.src(x.src), alt: '', ondragstart: (e: Event) => e.preventDefault(), onerror: () => small && small.replaceWith(icon('image')) })
-      return row(h('span', { className: 'thing-picture' }, small || icon('diagram')), h('span', { className: 'thing-text' }, number, text))
+      return row(h('span', { className: 'thing-picture' }, small || icon('diagram')), h('span', { className: 'thing-text' }, name, text))
     }
     if (x.kind === 'task') return row(h('span', { className: 'thing-box' }), text)
-    if (x.kind === 'table') return row(icon('table'), text)
-    const el = row(h('span', { className: 'thing-math' }, text), number)
+    if (x.kind === 'table') return row(icon('table'), h('span', { className: 'thing-text' }, name, text))
+    const el = row(h('span', { className: 'thing-text' }, name, h('span', { className: 'thing-math' }, text)))
     el.dataset.tex = x.tex
     this.drawing.observe(el)
     return el

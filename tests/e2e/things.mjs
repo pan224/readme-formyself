@@ -27,18 +27,20 @@ await suite('things', { open: 'a.md', files: { 'a.md': MD, 'b.md': '# 只有标�
     assert.deepEqual(await kinds(t), ['标题*', '图3', '表1', '公式3', '待办2'])
     assert.deepEqual(await rows(t), ['滤波', '模型', '实现'])
     await choose(t, '图')
-    assert.deepEqual(await rows(t), ['图 1 滤波前后', '没有.png', '采样、滤波'])
+    assert.deepEqual(await rows(t), ['§滤波', '图 1 滤波前后', '图 2 没有.png', '§实现', '图 1 采样、滤波'])
     await wait(t, () => document.querySelector('.thing-picture img')?.naturalWidth === 120 && document.querySelectorAll('.thing-picture .icon').length === 2)
     await t.shot('things-figures')
     await choose(t, '公式')
     await wait(t, () => document.querySelectorAll('.thing-math .katex').length === 2)
     assert.equal(await t.page.evaluate(() => [...document.querySelectorAll('.thing-number')].map((x) => x.textContent).join()), '(1),(2)–(3)')
-    assert.equal((await rows(t))[2], '\\bad{')
+    const formulas = await rows(t)
+    assert.deepEqual([formulas.length, formulas[0], formulas[3]], [4, '§模型', '公式 3 \\bad{'])
+    assert.deepEqual(formulas.slice(1, 3).map((x) => x.slice(0, 4)), ['公式 1', '公式 2'])
     await t.shot('things-formulas')
     await choose(t, '待办')
     assert.deepEqual(await rows(t), ['§模型', '补一条曲线', '§实现', '量一下 延迟'])
     await choose(t, '表')
-    assert.deepEqual(await rows(t), ['表 1 噪声参数'])
+    assert.deepEqual(await rows(t), ['§模型', '表 1 噪声参数'])
   },
   'lead to their place': async (t) => {
     const at = () => t.page.evaluate(() => window.__app.editor.view.state.selection.from)
@@ -99,6 +101,25 @@ await suite('things', { open: 'a.md', files: { 'a.md': MD, 'b.md': '# 只有标�
     await t.page.locator('.thing').last().click()
     assert.equal(await line(), text.findIndex((x) => x.includes('量一下')) + 4)
     await t.cmd('sourceMode')
+  },
+  'are counted within their chapter, beside the number in the text': async (t) => {
+    const table = (title) => `${title}\n\n| 参数 | 值 |\n| --- | --- |\n| Q | 1 |\n\n`
+    await t.load(`![总览](a.png)\n\n# 滤波\n\n![滤波前后](a.png)\n\n![图 9-2 旧的编号](a.png)\n\n${table('表 1 噪声参数')}# 模型\n\n![框图](a.png)\n\n${table('表 2 时间参数')}${table('字')}$$\na=b \\label{x}\n$$\n\n$$\nc=d\n$$\n`)
+    await choose(t, '图')
+    await wait(t, () => document.querySelectorAll('.thing-figure').length === 4)
+    assert.deepEqual(await rows(t), ['图 1 总览', '§滤波', '图 1 文中图 2 滤波前后', '图 2 文中图 9-2 旧的编号', '§模型', '图 1 文中图 3 框图'])
+    assert.equal(await t.page.locator('.thing').last().getAttribute('title'), '模型 图 1　框图　文中图 3')
+    await wait(t, () => [...document.querySelectorAll('.thing-picture img')].every((x) => x.naturalWidth))
+    await t.shot('things-chapters')
+    await choose(t, '表')
+    assert.deepEqual(await rows(t), ['§滤波', '表 1 噪声参数', '§模型', '表 1 文中表 2 时间参数', '表 2 参数、值'])
+    await t.shot('things-tables')
+    // One that has no number in the text has a name here all the same.
+    await choose(t, '公式')
+    await wait(t, () => document.querySelectorAll('.thing-math .katex').length === 2)
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('.thing-name')].map((x) => [...x.children].map((y) => y.textContent).join(' '))), ['公式 1 (1)', '公式 2'])
+    await t.shot('things-numbered')
+    await t.load(MD)
   },
   'can be reached by keyboard': async (t) => {
     await t.page.locator('.outline-kinds button').first().focus()

@@ -178,6 +178,7 @@ export class App {
       mark: (issues, now) => this.editor.markIssues(issues, now),
       show: (x) => this.editor.showPlace(x.from),
       apply: (x) => this.editor.change(x.edits),
+      applyAll: (rule, choice, ignored) => this.editor.putRight(rule, choice, ignored),
       leave: () => this.editor.focus()
     })
     this.sidebar = new Sidebar($('sidebar'), {

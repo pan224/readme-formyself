@@ -44,7 +44,9 @@ async function place(ways: Record<string, Way>) {
       if (breaks && i > from + 50_000) { res.destroy(); return }
       const data = Buffer.from(file.subarray(i, Math.min(to, i + 16384)))
       if (way.wrong) data[7] ^= 1
-      res.write(data)
+      // What only waits here when somebody hangs up has not been sent.
+      if (!res.write(data)) await new Promise<void>((r) => { const go = () => { res.off('drain', go).off('close', go); r() }; res.on('drain', go).on('close', go) })
+      if (res.destroyed) return
       sent[id] = (sent[id] ?? 0) + data.length
       // Beyond `crowd` connections all of them together get slower.
       const speed = way.speed && way.crowd && open[id] > way.crowd ? (way.speed * way.crowd * way.crowd) / open[id] ** 2 : way.speed

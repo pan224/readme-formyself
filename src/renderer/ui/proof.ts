@@ -1,7 +1,7 @@
-/** Proofreading: a list in the side bar of what `editor/proof.ts` has found, to be put right or left alone one by one. */
+/** Proofreading: a list in the side bar of what `editor/proof.ts` has found, to be put right or left alone one by one, or all of a kind at once. */
 import { tr } from '../../shared/i18n'
-import { RULES, type Issue, type Rule } from '../editor/proof'
-import { h } from './dom'
+import { AT_ONCE, atOnce, RULES, type Issue, type Rule } from '../editor/proof'
+import { h, toast } from './dom'
 
 export interface ProofHost {
   /** Which document is in view. */
@@ -13,6 +13,8 @@ export interface ProofHost {
   /** Brings one into view. */
   show(issue: Issue): void
   apply(issue: Issue): void
+  /** Puts right all of a kind but those that are ignored, and says by which names they are to be known now. */
+  applyAll(rule: Rule, choice: ReadonlyMap<string, string>, ignored: (issue: Issue) => boolean): { count: number; ignored: string[]; undo: () => boolean }
   /** Back to the text. */
   leave(): void
 }
@@ -34,6 +36,7 @@ export class ProofPanel {
   readonly el = h('div', { className: 'proof' })
   private head = h('div', { className: 'proof-head', role: 'status' })
   private kinds = h('div', { className: 'outline-kinds proof-kinds' })
+  private atOnce = h('div', { className: 'proof-all', role: 'group', ariaLabel: tr('一键改正', 'Change all at once') })
   private list = h('div', { className: 'proof-list' })
   private foot = h('div', { className: 'proof-foot' })
   private all: Issue[] = []
@@ -47,7 +50,7 @@ export class ProofPanel {
   private words = kept<[string, string][]>('proof-words', [])
 
   constructor(private host: ProofHost) {
-    this.el.append(this.head, this.kinds, this.list, this.foot)
+    this.el.append(this.head, this.kinds, this.atOnce, this.list, this.foot)
     this.list.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return
       const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
@@ -81,7 +84,7 @@ export class ProofPanel {
     if (!found) {
       this.all = this.shown = []
       this.head.textContent = tr('回到页面后接着校对', 'Goes on when you are back on the page')
-      for (const x of [this.kinds, this.list, this.foot]) x.replaceChildren()
+      for (const x of [this.kinds, this.atOnce, this.list, this.foot]) x.replaceChildren()
       return
     }
     const ignored = new Set(this.ignored.value)
@@ -111,6 +114,16 @@ export class ProofPanel {
     this.host.apply(x)
     this.next(x)
   }
+  private fixAll(rule: Rule): void {
+    const known = new Set(this.ignored.value)
+    const { count, ignored, undo } = this.host.applyAll(rule, new Map(this.words.value), (x) => known.has(x.id))
+    if (ignored.length) { this.ignored.value = [...new Set([...this.ignored.value, ...ignored])].slice(-KEEP); this.ignored.save() }
+    this.now = null
+    this.refresh()
+    this.focus()
+    const left = this.all.filter((x) => x.rule === rule).length
+    if (count) toast(tr(`改正了 ${count} 处${name(rule)}`, `${count} changed: ${name(rule).toLowerCase()}`) + (left ? tr(`，还有 ${left} 处要你来定`, `; ${left} left for you to decide`) : ''), { label: tr('撤销', 'Undo'), run: () => { if (undo()) this.refresh(); else toast(tr('之后又改过文档了，请回到那篇文档按 Ctrl+Z 逐步撤销', 'The text has changed since. Go back to it and press Ctrl+Z step by step')) } }, 9000)
+  }
   private ignore(): void {
     const x = this.current()
     if (!x) return
@@ -137,6 +150,10 @@ export class ProofPanel {
     const kind = (rule: Rule | null, label: string) => h('button', { type: 'button', className: rule === this.rule ? 'active' : '', ariaPressed: String(rule === this.rule), onclick: () => { this.rule = rule; this.now = null; this.refresh() } }, label, h('small', null, String(count(rule))))
     const rules = RULES.filter(count)
     this.kinds.replaceChildren(...(rules.length > 1 ? [kind(null, tr('全部', 'All')), ...rules.map((r) => kind(r, name(r)))] : []))
+    const many = AT_ONCE.map((rule) => ({ rule, count: all.filter((x) => x.rule === rule && atOnce(x)).length })).filter((x) => x.count && (!this.rule || x.rule === this.rule))
+    this.atOnce.replaceChildren(...(many.length ? [h('span', null, tr('一键改正', 'Change all')), ...many.map(({ rule, count }) => h('button', {
+      type: 'button', data: { rule }, title: tr(`把这 ${count} 处${name(rule)}一起改正，可以撤销`, `Changes all ${count} at once; can be undone`), onclick: () => this.fixAll(rule)
+    }, name(rule), h('small', null, String(count))))] : []))
     this.list.replaceChildren(...shown.map((x) => this.row(x, x === now)))
     if (count(this.rule) > shown.length) this.list.append(h('p', null, tr(`还有 ${count(this.rule) - shown.length} 处，看完上面的再列出来。`, `${count(this.rule) - shown.length} more will be listed when these are done.`)))
     if (!all.length) this.list.append(h('p', null, tr('检查了标点、引号、数字和单位之间的空格、重复的字、成对的括号，以及同一个词的不同写法。全部在本机完成。', 'Punctuation, quotes, spaces between numbers and units, repeated words, brackets, and words in several spellings were checked, all on this computer.')))

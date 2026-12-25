@@ -1,4 +1,4 @@
-/** Proofreading: what is found stands in a list and in the text, and is changed only one by one. */
+/** Proofreading: what is found stands in a list and in the text, and is changed one by one, or all of a kind. */
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
@@ -76,6 +76,51 @@ await suite('proof', { open: 'a.md', files: { 'a.md': MD, 'b.md': '第二篇,只
     await t.page.locator('.proof-do button', { hasText: '统一成 imu' }).click()
     await until(t, () => document.querySelectorAll('.proof-kinds button').length && [...document.querySelectorAll('.proof-kinds button')].at(-1).textContent === '用词2')
     assert.deepEqual((await rows(t)).filter((x) => /imu/i.test(x)).map((x) => x.replace('*', '')), ['-IMU +imu', '-IMU +imu'])
+  },
+  'all of a kind can be changed at once': async (t) => {
+    const buttons = () => t.page.evaluate(() => [...document.querySelectorAll('.proof-all button')].map((x) => x.textContent))
+    const put = (name) => t.page.locator('.proof-all button', { hasText: name }).click()
+    const md = '# 滤波,说明\n\n**测量**的结果大约10ms, 用 IMU 和 imu 测量,见 `a,b` 和 IMU。\n\n原样  保留的   一段\n\n甲,乙,丙\n\n' + '第一,第二。\n\n'.repeat(230) + '他说"很好"的的确确,走了（没有。'
+    await t.load(md)
+    await until(t, () => document.querySelector('.proof-all button')?.textContent === '标点236')
+    // The other spelling was preferred before.
+    assert.deepEqual(await buttons(), ['标点236', '引号1', '用词2', '空格1'])
+    await t.shot('proof-all')
+    // One is left alone.
+    await t.page.locator('.proof-row').nth(6).click()
+    assert.equal((await rows(t))[6], '-, +，*')
+    await t.press('Delete')
+    await until(t, () => document.querySelector('.proof-all button').textContent === '标点235')
+    const top = () => t.page.evaluate(() => document.getElementById('content').scrollTop)
+    const before = await top()
+    await put('标点')
+    await until(t, () => document.querySelector('.md-toast')?.textContent.startsWith('改正了 235 处标点'))
+    // All of them, not only those that are listed, and nothing else.
+    const fixed = md.replaceAll('第一,', '第一，').replace('波,说', '波，说').replace('ms, 用', 'ms，用').replace('量,见', '量，见').replace('确,走', '确，走').replace('乙,丙', '乙，丙')
+    assert.equal((await t.text()).trimEnd(), fixed)
+    assert.ok(Math.abs(await top() - before) < 2)
+    assert.deepEqual(await buttons(), ['引号1', '用词2', '空格1'])
+    // What was left alone goes on being so, though the words around it are others now.
+    assert.ok(!(await kinds(t)).join().includes('标点'))
+    await put('引号')
+    await until(t, () => document.querySelector('.md-toast')?.textContent.startsWith('改正了 1 处引号'))
+    assert.equal((await t.text()).trimEnd(), fixed.replace('"很好"', '“很好”'))
+    await t.page.locator('.md-toast button', { hasText: '撤销' }).click()
+    await until(t, () => [...document.querySelectorAll('.proof-all button')].some((x) => x.textContent === '引号1'))
+    assert.equal((await t.text()).trimEnd(), fixed)
+    // One step back each.
+    await t.cmd('undo')
+    assert.equal((await t.text()).trimEnd(), md)
+    // In the view of a kind there is only its own button.
+    await t.page.locator('.proof-kinds button', { hasText: '空格' }).click()
+    assert.deepEqual(await buttons(), ['空格1'])
+    await put('空格')
+    await until(t, () => document.querySelector('.md-toast')?.textContent.startsWith('改正了 1 处空格'))
+    // Too late for the button in the message.
+    await t.page.evaluate(() => { const { view } = window.__app.editor; view.dispatch(view.state.tr.insertText('新', 1)) })
+    await t.page.locator('.md-toast button', { hasText: '撤销' }).click()
+    await until(t, () => document.querySelector('.md-toast')?.textContent.startsWith('之后又改过'))
+    assert.match(await t.text(), /^# 新滤波,说明\n\n.*大约10 ms, 用/)
   },
   'belongs to the document in view': async (t) => {
     const go = (name) => t.page.evaluate((p) => window.__app.openPath(p), join(t.work, name))

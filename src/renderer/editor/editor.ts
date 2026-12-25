@@ -8,7 +8,7 @@ import { Compartment, EditorState as CMState, Transaction as CMTransaction } fro
 import { EditorView as CM, keymap as cmKeymap } from '@codemirror/view'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
-import { closeHistory, history } from 'prosemirror-history'
+import { closeHistory, history, undo } from 'prosemirror-history'
 import { Fragment, type Node as PMNode } from 'prosemirror-model'
 import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
@@ -22,7 +22,7 @@ import { collectEquations, equationAt, equationId, texOf, withRefs } from './equ
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { Margin } from './margin'
-import { proofread, type Issue } from './proof'
+import { proofread, putRight, type Issue, type Rule } from './proof'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { collectThings, type Thing } from './things'
 import { headingFor } from '../../shared/outline'
@@ -741,6 +741,17 @@ export class Editor implements LiveContext {
     for (const e of [...edits].sort((a, b) => b.from - a.from)) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
     this.view.dispatch(tr)
     this.view.dispatch(closeHistory(this.view.state.tr))
+  }
+  /** Puts right all of a kind that proofreading finds, in one step for undoing. `undo` says no once the text has changed again. */
+  putRight(rule: Rule, choice: ReadonlyMap<string, string>, ignored: (x: Issue) => boolean): { count: number; ignored: string[]; undo: () => boolean } {
+    const tr = closeHistory(this.view.state.tr)
+    const done = putRight(tr, rule, this.inlineOptions(), choice, ignored)
+    if (done.count) {
+      this.keepPlace(() => this.view.dispatch(tr))
+      this.view.dispatch(closeHistory(this.view.state.tr))
+    }
+    const { doc } = this.view.state
+    return { ...done, undo: () => this.view.state.doc === doc && !this.source && !this.peeking && undo(this.view.state, this.view.dispatch) }
   }
   /** Brings a place in the text into view, unless it is there. The caret stays where it is, since it would show the signs around it. */
   showPlace(pos: number): void {

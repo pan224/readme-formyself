@@ -23,6 +23,19 @@ export interface Thing {
   /** A formula as KaTeX is to draw it. */
   tex?: string
 }
+/** What it is called in the list of its kind. */
+export const kindName = (kind: ThingKind): string => ({ figure: figureWord(), table: tr('表', 'Table'), formula: tr('公式', 'Formula'), task: '' })[kind]
+/** Those of one kind with their place in `things`, the heading they stand below (-1: before the first), and the how manyth they are there. */
+export function byChapter(things: readonly Thing[], kind: ThingKind, headings: readonly { pos: number }[]): { thing: Thing; index: number; chapter: number; nth: number }[] {
+  let [chapter, nth] = [-1, 0]
+  return things.flatMap((thing, index) => {
+    if (thing.kind !== kind) return []
+    const c = headings.findLastIndex((x) => x.pos < thing.pos)
+    nth = c === chapter ? nth + 1 : 1
+    chapter = c
+    return [{ thing, index, chapter, nth }]
+  })
+}
 export interface ThingOptions { captions: boolean; diagrams: boolean; equations: Equations }
 
 type Found = Omit<Thing, 'pos' | 'number'> & { at: number; numbered?: boolean; diagram?: boolean }
@@ -40,6 +53,8 @@ function aboutDiagram(code: string): string {
   return [...new Set(words)].slice(0, 4).join(tr('、', ', '))
 }
 
+/** A number that the author has written in front of a title. */
+const OWN_NUMBER = /^((?:附?[图表]|figure|fig\.|table)\s*(?:[A-Z]?\d+(?:[-–.]\d+)*|[一二三四五六七八九十]+|[A-Z](?![a-z])))(?:[\s:：.、—-]+(.*))?$/i
 const TABLE_TITLE = /^(?:附?表|table)\s*[\d一二三四五六七八九十A-Z]/i
 /** The pictures, tables and so on in one top-level block, counted from its start. */
 const inBlock = perBlock((block, opts) => {
@@ -99,7 +114,8 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       // In the order of the document, so that those of one chapter are together.
       formulas(pos + at)
       if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text
-      out.push({ ...x, pos: pos + at, number: o.captions && numbered ? `${figureWord()} ${++figures}` : '' })
+      const own = OWN_NUMBER.exec(x.text)
+      out.push({ ...x, pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
     }
     before = block
   })
