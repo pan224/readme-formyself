@@ -120,7 +120,7 @@ After a rename or move in the side bar, `App.follow` asks `main/moved.ts` which 
 
 ### Table columns
 
-`editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (cells of the first row) and `--fill` and `--words` (that row, not the figure: every element below inherits them and would be restyled at a letter); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`.
+`editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (cells of the first row) and `--fill` and `--words` (that row, not the figure: every element below inherits them and would be restyled at a letter); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`. Numbers in a column aligned to the right meet at the point because each is followed by the places it lacks, unseen (`decimalTails`, `data-tail`), which is exact in every font.
 
 ### Images
 

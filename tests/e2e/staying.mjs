@@ -126,7 +126,7 @@ await suite('staying', { files: { 'a.md': '空', ...make('r') }, open: 'a.md', s
       await go(t, 60, 6)
       await settle(t)
       const before = await top(t)
-      for (const z of ['zoomOut', 'zoomOut', 'zoomIn', 'zoomIn', 'zoomIn', 'zoomOut']) { await t.cmd(z); await t.page.waitForTimeout(250); same(before, await top(t), `${n} paragraphs, ${z}`) }
+      for (const z of ['zoomOut', 'zoomOut', 'zoomIn', 'zoomIn', 'zoomIn', 'zoomOut']) { await t.cmd(z); await t.page.waitForTimeout(250); await settle(t); same(before, await top(t), `${n} paragraphs, ${z}`) }
     }
     await t.page.evaluate(() => window.__app.patch({ zoom: 1 }))
   },

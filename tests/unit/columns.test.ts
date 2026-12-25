@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cellWidth, columnStyles, textWidth } from '../../src/renderer/editor/columns'
+import { cellWidth, columnStyles, decimalTails, textWidth } from '../../src/renderer/editor/columns'
 import { parseInline } from '../../src/renderer/editor/inline'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 
@@ -80,5 +80,24 @@ describe('width of columns', () => {
   it('shares equally when all are long', () => {
     const { widths } = promised(`| a | b |\n|---|---|\n| ${'长'.repeat(40)} | ${'长'.repeat(90)} |`, 440)
     expect(widths.map((w) => Math.round(w * 16))).toEqual([192, 192])
+  })
+})
+
+describe('numbers in a column', () => {
+  const tails = (values: string[], align = '---:') => decimalTails(parseMarkdown(`| 值 |\n| ${align} |\n${values.map((v) => `| ${v} |\n`).join('')}`).doc.child(0), (c) => parseInline(c.textContent, opts))[0].map((x) => x ?? null)
+  it('meet at the decimal point', () => {
+    expect(tails(['0.0038', '2.1', '175', '1', '9.80665'])).toEqual(['0', '0000', '.00000', '.00000', ''])
+    expect(tails(['−12.5', '**3**', '+1,024.25', '≈ 7.5'])).toEqual(['0', '.00', '', '0'])
+    expect(tails(['12.5%', '8%', '—'])).toEqual(['', '.0', null])
+    expect(tails(['¥12.50', '¥8', '', ''])).toEqual(['', '.00', null, null])
+  })
+  it('stay as they are where that would say nothing or be wrong', () => {
+    for (const x of [['1', '22', '333'], ['1.5', '2.5'], ['1.5'], ['1.5 V', '20 mV'], ['1.5', '文字', '其他', '10'], ['$1.5$', '$10$'], ['`1.5`', '`10`'], ['2024.1.5', '1.25']]) expect(tails(x)).toEqual([])
+    expect(tails(['1.5', '10'], ':--')).toEqual([])
+    expect(tails(['1.5', '10'], ':-:')).toEqual([])
+  })
+  it('have room for what they lack', () => {
+    const w = (values: string[]) => Number(/--w:([\d.]+)em/.exec(styles(`| 值 |\n| ---: |\n${values.map((v) => `| ${v} |\n`).join('')}`).columns[0])![1])
+    expect(w(['0.0000038', '1234567'])).toBeGreaterThan(w(['0.0038', '1234567']) + 1.5)
   })
 })

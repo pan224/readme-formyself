@@ -287,7 +287,8 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
         const rows = node.children.map((row, r) => `<tr${!r && columns ? ` style="${columns.row}"` : ''}>${row.children.map((c, i) => {
           const tag = r === 0 ? 'th' : 'td'
           const style = [c.attrs.align && `text-align:${c.attrs.align}`, !r && columns?.columns[i]].filter(Boolean).join(';')
-          return `<${tag}${style ? ` style="${style}"` : ''}>${inline(c.child(0))}</${tag}>`
+          const tail = r ? columns?.tails[i]?.[r - 1] : undefined
+          return `<${tag}${style ? ` style="${style}"` : ''}${tail === undefined ? '' : ` data-tail="${tail}"`}>${inline(c.child(0))}</${tag}>`
         }).join('')}</tr>\n`)
         const table = `<table>\n<thead>\n${rows[0]}</thead>\n<tbody>\n${rows.slice(1).join('')}</tbody>\n</table>`
         return o.convert ? table + '\n' : `<figure class="md-table-fig">${table}</figure>\n`

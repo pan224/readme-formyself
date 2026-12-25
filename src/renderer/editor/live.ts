@@ -550,11 +550,19 @@ export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; a
 const columnsKey = new PluginKey<DecorationSet>('table-columns')
 
 /** Keeps the column widths of tables in step with their text. Belongs after the live preview, whose parse trees it uses. */
+/** In longer tables, which are data rather than something to read, the numbers are not aligned at the point: it takes a decoration for each. */
+const ROWS = 400
+
 export function tableColumns(ctx: LiveContext, more?: (cell: PMNode) => string): Plugin<DecorationSet> {
   const forTable = (table: PMNode, pos: number, state: EditorState): Decoration[] => {
-    const { row, columns } = columnStyles(table, (cell) => treeAt(state, cell, ctx), more)
-    const out = [Decoration.node(pos + 1, pos + 1 + table.child(0).nodeSize, { style: row })]
-    table.child(0).forEach((cell, at, i) => { out.push(Decoration.node(pos + 2 + at, pos + 2 + at + cell.nodeSize, { style: columns[i] })) })
+    const { row, columns, tails } = columnStyles(table, (cell) => treeAt(state, cell, ctx), more)
+    const add = (from: number, node: PMNode, name: string, value: string) => out.push(Decoration.node(from, from + node.nodeSize, { [name]: value }, { is: value }))
+    const out: Decoration[] = []
+    add(pos + 1, table.child(0), 'style', row)
+    table.child(0).forEach((cell, at, i) => add(pos + 2 + at, cell, 'style', columns[i]))
+    if (table.childCount <= ROWS && tails.some((x) => x.length)) {
+      table.forEach((r, at, i) => { if (i) r.forEach((cell, x, k) => { const tail = tails[k]?.[i - 1]; if (tail !== undefined) add(pos + 3 + at + x, cell.child(0), 'data-tail', tail) }) })
+    }
     return out
   }
   const full = (state: EditorState) => {
@@ -587,8 +595,12 @@ export function tableColumns(ctx: LiveContext, more?: (cell: PMNode) => string):
         })
         if (meta) look(state.selection.from, state.selection.to)
         for (const [pos, table] of tables) {
-          deco = deco.remove(deco.find(pos, pos + table.nodeSize).filter((d) => d.from >= pos && d.to <= pos + table.nodeSize))
-          deco = deco.add(state.doc, forTable(table, pos, state))
+          // Only what differs: a table can have thousands of cells.
+          const name = (d: Decoration) => `${d.from} ${d.to} ${d.spec.is}`
+          const want = new Map(forTable(table, pos, state).map((d) => [name(d), d]))
+          const gone = deco.find(pos, pos + table.nodeSize).filter((d) => d.from >= pos && d.to <= pos + table.nodeSize && !want.delete(name(d)))
+          if (gone.length) deco = deco.remove(gone)
+          if (want.size) deco = deco.add(state.doc, [...want.values()])
         }
         return deco
       }

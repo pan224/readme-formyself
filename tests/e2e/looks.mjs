@@ -94,6 +94,36 @@ await suite('looks', { files: { 'diagrams.md': diagrams, 'math.md': '行内 $a_1
     assert.equal(lefts.size, 1, 'nothing moves sideways: ' + [...lefts].join(', '))
     await prefs.close()
   },
+  'numbers meet at the decimal point, here and in exported pages': async (t) => {
+    const md = '| 量 | 取值 |\n| --- | ---: |\n| 甲 | 0.0038 |\n| 乙 | 2.1 |\n| 丙 | **175** |\n| 丁 | 9.80665 |\n| 戊 | — |\n'
+    await t.load(md)
+    /** How far the points are from the edge of their cell, and whether each number is in one line. */
+    const points = `(() => [...document.querySelectorAll('#write td:nth-child(2)')].map((td) => {
+      const walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT)
+      let at = null
+      for (let x; (x = walk.nextNode());) { if (!x.data.trim()) continue; const r = document.createRange(), i = x.data.indexOf('.'); r.setStart(x, i < 0 ? 0 : i); r.setEnd(x, i < 0 ? x.length : i + 1); const b = r.getBoundingClientRect(); if (!b.width) continue; at = i < 0 ? b.right : b.left; if (r.getClientRects().length > 1) at = NaN }
+      return Math.round((td.getBoundingClientRect().right - at) * 2) / 2
+    }))()`
+    for (const id of ['sujian', 'dengxia', 'xuetao']) {
+      await theme(t, id)
+      await t.page.waitForTimeout(120)
+      const [a, b, , d, dash] = await t.page.evaluate(points)
+      const whole = (await t.page.evaluate(points))[2]
+      for (const x of [b, whole, d]) assert.ok(Math.abs(x - a) <= 1, `${id}: ${[a, b, whole, d]}`)
+      assert.ok(a > dash + 20, `${id}: ${a} ${dash}`)
+      const file = join(t.work, 'numbers.html')
+      writeFileSync(file, await t.page.evaluate(() => window.__app.exportHtml('html')))
+      const there = await t.app.evaluate(async ({ BrowserWindow }, [f, m]) => { const w = new BrowserWindow({ width: 1100, height: 800, show: false }); await w.loadFile(f); const r = await w.webContents.executeJavaScript(m); w.destroy(); return r }, [file, points])
+      for (const x of there.slice(1, 4)) assert.ok(Math.abs(x - there[0]) <= 1, `${id}, exported: ${there}`)
+    }
+    // While a number is being written the others make room for it.
+    await t.caret('2.1', 3)
+    await t.type('234567')
+    const now = await t.page.evaluate(points)
+    for (const x of now.slice(1, 4)) assert.ok(Math.abs(x - now[0]) <= 1, String(now))
+    assert.match(await t.text(), /\| +2\.1234567 \|/)
+    await theme(t, 'sujian')
+  },
   'a number that has changed in a table stays in one piece in an earlier version': async (t) => {
     writeFileSync(join(t.work, 'table.md'), '# 表\n\n| 名称 | 数值 | 说明 |\n| --- | --- | --- |\n| 甲 | 1024.55 | 这里是一段比较长的说明文字，会把别的列挤得很窄，一直写到这一行放不下为止，再多写一点才好 |\n')
     await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 700))

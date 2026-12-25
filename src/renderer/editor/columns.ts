@@ -9,7 +9,7 @@
  * every element inherits a variable: with 2000 rows a letter that changed one restyled 34,000 elements, a quarter of a second.
  */
 import type { Node as PMNode } from 'prosemirror-model'
-import { parseAttrs, type InlineNode } from './inline'
+import { inlineText, parseAttrs, type InlineNode } from './inline'
 
 /** Cells longer than this (in em) are prose, which may wrap: about 16 Chinese characters or 30 letters. */
 const PHRASE = 16
@@ -98,19 +98,53 @@ function pictureWidth(nodes: InlineNode[]): number {
   return Math.max(0, ...nodes.map((x) => (x.type === 'htmltag' && x.value === 'img' ? (Number(/^\s*([\d.]+)(?:px)?\s*$/.exec(parseAttrs(x.attrs).width ?? '')?.[1]) || 0) / 16 : pictureWidth(x.children))))
 }
 
+/** A number with a sign, a currency and a unit, as far as there are any. */
+const NUMBER = /^([+\-−±~≈<>≤≥]?\s*[¥￥$€£]?\s*(?:\d{1,3}(?:[, ]\d{3})+|\d+))(\.\d+)?\s*(%|‰|[a-zA-Zµμ°℃℉Ω%/²³]{0,6})$/
+const numbers = new WeakMap<PMNode, { tree: InlineNode[]; found: { places: string; unit: string } | null }>()
+/** The part of a cell behind the decimal point, if there is nothing but a number in it. */
+function numberIn(node: PMNode, tree: InlineNode[]): { places: string; unit: string } | null {
+  let hit = numbers.get(node)
+  if (hit?.tree !== tree) {
+    const other = (list: InlineNode[]): boolean => list.some((x) => x.type === 'math' || x.type === 'code' || x.type === 'image' || x.type === 'sub' || x.type === 'sup' || other(x.children))
+    const m = node.childCount && !other(tree) ? NUMBER.exec(inlineText(node.textContent, tree).trim()) : null
+    numbers.set(node, hit = { tree, found: m && { places: m[2] ?? '', unit: m[3] } })
+  }
+  return hit!.found
+}
+/**
+ * The numbers of a column that is aligned to the right meet at the decimal point. For that each cell is followed by the
+ * places it lacks, which are not seen (content.css). By column and row, without the head; undefined where nothing is done.
+ */
+export function decimalTails(table: PMNode, tree: (cell: PMNode) => InlineNode[]): (string | undefined)[][] {
+  const out: (string | undefined)[][] = []
+  table.child(0).forEach((head, _o, i) => {
+    out[i] = []
+    if (head.attrs.align !== 'right') return
+    const column = table.children.slice(1).map((row) => { const node = row.maybeChild(i)?.child(0); return node ? numberIn(node, tree(node)) : null })
+    const found = column.filter((x) => x !== null)
+    const most = found.reduce((a, x) => (x.places.length > a.length ? x.places : a), '')
+    // Different units would move the numbers, and a few numbers between words are no column of numbers.
+    if (!most || found.length < 2 || found.length < .6 * column.filter((_x, r) => table.child(r + 1).maybeChild(i)?.textContent.trim()).length) return
+    if (found.every((x) => x.places.length === most.length) || found.some((x) => x.unit !== found[0].unit)) return
+    out[i] = column.map((x) => (x ? (x.places ? '' : '.') + '0'.repeat(most.length - Math.max(1, x.places.length)) : undefined))
+  })
+  return out
+}
+
 const cells = new WeakMap<PMNode, { tree: InlineNode[]; line: number; word: number; picture: number }>()
 
 /** The variables for a table and those for each of its columns, as CSS. `more`: what a cell shows besides its text. */
-export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[], more?: (cell: PMNode) => string): { row: string; columns: string[] } {
+export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[], more?: (cell: PMNode) => string): { row: string; columns: string[]; tails: (string | undefined)[][] } {
   const need: number[] = []
   const longest: number[] = []
+  const tails = decimalTails(table, tree)
   table.forEach((row, _o, r) => row.forEach((cell, _p, i) => {
     const node = cell.child(0)
     const t = tree(node)
     let hit = cells.get(node)
     if (hit?.tree !== t) cells.set(node, hit = { tree: t, ...cellWidth(node.textContent, t), picture: pictureWidth(t) })
     // What a cell shows besides its own text stands right behind it, within its words.
-    const extra = more ? textWidth(more(node)) : 0
+    const extra = (more ? textWidth(more(node)) : 0) + textWidth(r && tails[i]?.[r - 1] || '')
     if (extra) hit = { ...hit, line: hit.line + extra, word: hit.word + extra }
     // The first row is bold.
     const scale = r ? 1 : 1.07
@@ -141,5 +175,5 @@ export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]
   // Where not even the least fits, paper takes equal shares; the screen scrolls.
   const words = share(floor, least, (level) => `min(${level}em,(${rest})/${em.length})`)
   const fill = share(least, em, (level, taken) => `clamp(0px,(${rest} - ${taken.toFixed(1)}em)*999,${level}em)`)
-  return { row: `--words:${words};--fill:${fill}`, columns: em.map((w, i) => `--w:${w}em;--word:${least[i]}em`) }
+  return { row: `--words:${words};--fill:${fill}`, columns: em.map((w, i) => `--w:${w}em;--word:${least[i]}em`), tails }
 }
