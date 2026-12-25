@@ -101,7 +101,7 @@ export class FindBar {
     } else {
       for (const r of allMatches(view.state).slice(0, 9999)) add(r.from, view.state.selection.from)
     }
-    this.count.textContent = total ? `${Math.max(1, current)}/${total}` : tr('无结果', 'No results')
+    this.count.textContent = !total ? tr('无结果', 'No results') : current ? `${current}/${total}` : tr(`${total} 处`, `${total} found`)
     this.count.classList.toggle('none', !total)
   }
 

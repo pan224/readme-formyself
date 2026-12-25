@@ -1,6 +1,7 @@
 /* @theme 竹青 | Bamboo
    The low-contrast green many Chinese readers use to rest their eyes. Quotations hang from a jointed bamboo stem. */
 :root {
+  --alert-note: #0860c6; --alert-tip: #14612c; --alert-important: #7548c9; --alert-warning: #7a4f00; --alert-caution: #c1202b;
   --bg-color: #dce9d5; --text-color: #21301f; --side-bar-bg-color: #cfdfc7; --control-text-color: #4d6146; --control-text-hover-color: #1c2b1a;
   --active-file-bg-color: #b9d0ae; --active-file-text-color: #152413; --active-file-border-color: #2c6b3f; --item-hover-bg-color: rgba(30, 80, 40, .08); --window-border: 1px solid #bdd1b3;
   --primary-color: #24653a; --select-text-bg-color: #aacfa9; --md-char-color: #75896d; --meta-content-color: #4d6146;
@@ -14,4 +15,5 @@
 #write blockquote { position: relative; padding-left: 1.5em; border: 0; color: #36492f; }
 #write blockquote:not(.md-alert)::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 2px; background: repeating-linear-gradient(to bottom, #5b9566 0 26px, #2f6b40 26px 28px, transparent 28px 30px); }
 #write blockquote.md-alert { padding-left: 16px; border-left: 4px solid var(--alert-color); color: inherit; }
-#write .md-alert-tip { --alert-color: #14612c; } #write .md-alert-warning { --alert-color: #7a4f00; }
+/* The browser gives the numbers of lists figures of their own. */
+#write li::marker { font-variant-numeric: lining-nums tabular-nums; }

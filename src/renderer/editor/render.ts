@@ -52,6 +52,9 @@ export function sequenceToMermaid(code: string): string {
   return out.join('\n')
 }
 
+/** Named, not inherited: Mermaid measures its labels at the end of the page, and they would not fit in the font of the place where the diagram stands. */
+const DIAGRAM_FONT = '"Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+
 export function renderDiagram(lang: string, code: string, dark: boolean): Promise<string> {
   const key = `${lang}|${dark}|${code}`
   const cached = diagramCache.get(key)
@@ -71,8 +74,10 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
       } finally { host.remove() }
     } else {
       const { default: mermaid } = await import('mermaid')
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: 'inherit', suppressErrorRendering: true })
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: DIAGRAM_FONT, suppressErrorRendering: true })
       svg = (await mermaid.render(`mermaid-${++serial}`, lang === 'sequence' ? sequenceToMermaid(code) : code)).svg
+      // Drawn in the colours of the page (content.css), unless the author has chosen others.
+      if (!/\btheme(?:Variables|CSS)?["']?\s*:/.test(code)) svg = svg.replace('<svg ', '<svg data-paper ')
     }
     if (diagramCache.size > 300) diagramCache.clear()
     diagramCache.set(key, svg)

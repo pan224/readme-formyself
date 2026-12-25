@@ -113,6 +113,11 @@
 
 .ProseMirror-search-match, .cm-searchMatch { background: rgba(255, 210, 50, .42) !important; border-radius: 2px; }
 .ProseMirror-active-search-match, .cm-searchMatch-selected { background: rgba(255, 140, 30, .62) !important; border-radius: 2px; }
+/* On dark paper a veil of yellow would swallow the text, so what was found is written dark on light there. */
+.dark-paper :is(.ProseMirror-search-match, .cm-searchMatch), .dark-paper :is(.ProseMirror-search-match, .cm-searchMatch) * { color: #1a1a1a !important; }
+.dark-paper :is(.ProseMirror-search-match, .cm-searchMatch) { background: #e2c04a !important; }
+.dark-paper :is(.ProseMirror-active-search-match, .cm-searchMatch-selected), .dark-paper :is(.ProseMirror-active-search-match, .cm-searchMatch-selected) * { color: #1a1a1a !important; }
+.dark-paper :is(.ProseMirror-active-search-match, .cm-searchMatch-selected) { background: #ff9d3c !important; }
 
 /* Table tools */
 #write > .md-table-fig { margin-top: 38px; }

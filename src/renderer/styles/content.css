@@ -22,9 +22,10 @@
   --mark-bg-color: #fff2a8;
   --on-primary-color: #fff;
   --heading-font: inherit;
-  --monospace: "Cascadia Code", Consolas, "Liberation Mono", Menlo, "Microsoft YaHei Mono", monospace;
+  --monospace: "Cascadia Code", Consolas, "Liberation Mono", Menlo, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
   --kai: KaiTi, STKaiti, "Kaiti SC", serif;
   --song: "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", STZhongsong, SimSun, serif;
+  --alert-note: #0969da; --alert-tip: #1a7f37; --alert-important: #8250df; --alert-warning: #9a6700; --alert-caution: #cf222e;
   --syn-keyword: #a626a4; --syn-atom: #855a00; --syn-def: #2353bd; --syn-builtin: #08658c; --syn-type: #855a00; --syn-property: #08655f;
   --syn-string: #2f7029; --syn-link: #a34320; --syn-comment: #6b727b; --syn-meta: #5f666f; --syn-tag: #b52e24; --syn-header: #2b5fb8;
   --cjk-font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
@@ -35,6 +36,7 @@
   --active-file-bg-color: #3b4148; --active-file-text-color: #fff; --active-file-border-color: #74aee6; --item-hover-bg-color: rgba(255, 255, 255, .06); --window-border: 1px solid #1d1f21;
   --primary-color: #74aee6; --on-primary-color: #1d2024; --select-text-bg-color: #3a587b; --md-char-color: #7e848d; --meta-content-color: #9da3ac;
   --code-bg-color: #232527; --code-border-color: #3a3d42; --table-border-color: #484c52; --table-head-bg-color: #33363a; --mark-bg-color: #62521a;
+  --alert-note: #6aaef5; --alert-tip: #63c47c; --alert-important: #bb9bf7; --alert-warning: #dfb04a; --alert-caution: #f3837d;
   --syn-keyword: #c792ea; --syn-atom: #e5a96b; --syn-def: #7fb4f5; --syn-builtin: #6cc7dd; --syn-type: #e6c674; --syn-property: #7ccfc4;
   --syn-string: #a5cf8b; --syn-link: #e59a78; --syn-comment: #868d97; --syn-meta: #9aa1ab; --syn-tag: #f0868b; --syn-header: #8bbcf5;
 }
@@ -44,7 +46,7 @@
   text-autospace: normal; text-spacing-trim: trim-start;
 }
 :where(#write) :is(p, ul, ol, blockquote) { margin: .85em 0; }
-:where(#write) :is(h1, h2, h3, h4, h5, h6) { margin: 1.5em 0 .6em; font-family: var(--heading-font); font-weight: 650; line-height: 1.35; }
+:where(#write) :is(h1, h2, h3, h4, h5, h6) { margin: 1.5em 0 .6em; font-family: var(--heading-font); font-weight: 650; line-height: 1.35; text-wrap: pretty; }
 :where(#write) h1 { font-size: 2em; } :where(#write) h2 { font-size: 1.5em; } :where(#write) h3 { font-size: 1.25em; } :where(#write) h4 { font-size: 1.1em; } :where(#write) :is(h5, h6) { font-size: 1em; }
 :where(#write) > :first-child { margin-top: .4em; }
 :where(#write) blockquote { padding: 0 0 0 1.1em; border-left: 3px solid var(--table-border-color); color: var(--meta-content-color); }
@@ -68,11 +70,22 @@
 }
 :where(#write) [align] :is(.md-fences, .md-meta-block) { text-align: start; }
 :where(#write) .md-math-block { text-align: center; margin: 1em 0; overflow-x: auto; overflow-y: hidden; }
-:where(#write) .md-math-error { color: #c0392b; font: .85em var(--monospace); white-space: pre-wrap; }
+:where(#write) .md-math-error { color: light-dark(#b52e24, #f3837d); font: .85em var(--monospace); white-space: pre-wrap; }
 /* A colour the author gave holds for bold words and links in it too, whatever colour the theme has for those. */
 #write :is(span, font):is([style^="color:"], [style*="; color:"]) :is(strong, em, b, i, a) { color: inherit; }
 :where(#write) .md-diagram, :where(#write) .md-has-preview:where(:not(.md-htmlblock)) .md-preview { text-align: center; }
 :where(#write) .md-diagram svg, :where(#write) .md-preview svg { max-width: 100%; height: auto; }
+/* What Mermaid leaves to the page; it works out its other colours from these. */
+:is(.md-diagram, .md-preview) svg[id^=mermaid] { letter-spacing: normal; font-variant: normal; text-autospace: no-autospace; text-spacing-trim: space-all; }
+svg[data-paper] {
+  --mermaid-background: var(--bg-color); --mermaid-mainBkg: var(--code-bg-color); --mermaid-textColor: var(--text-color); --mermaid-primaryTextColor: var(--text-color); --mermaid-nodeTextColor: var(--text-color);
+  --mermaid-primaryBorderColor: color-mix(in srgb, var(--text-color) 62%, var(--bg-color)); --mermaid-nodeBorder: var(--mermaid-primaryBorderColor); --mermaid-lineColor: color-mix(in srgb, var(--text-color) 72%, var(--bg-color));
+  --mermaid-clusterBkg: color-mix(in srgb, var(--code-bg-color) 45%, var(--bg-color)); --mermaid-altBackground: var(--mermaid-clusterBkg); --mermaid-compositeBackground: var(--mermaid-clusterBkg); --mermaid-clusterBorder: var(--table-border-color);
+  --mermaid-compositeTitleBackground: var(--table-head-bg-color); --mermaid-titleColor: var(--text-color); --mermaid-flowchartEdgeLabelColor: var(--text-color); --mermaid-stateEdgeLabelColor: var(--text-color);
+  --mermaid-erEdgeLabelColor: var(--text-color); --mermaid-classEdgeLabelColor: var(--text-color);
+  --mermaid-noteBkgColor: var(--mark-bg-color); --mermaid-noteBorderColor: color-mix(in srgb, var(--mark-bg-color) 70%, var(--text-color)); --mermaid-noteTextColor: var(--text-color);
+  --mermaid-altSectionBkgColor: var(--bg-color); --mermaid-gridColor: var(--table-border-color); --mermaid-strokeWidth: 1.2px; --mermaid-dropShadow: none;
+}
 :where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; container-type: inline-size; }
 :where(#write) table { width: 100%; border-collapse: collapse; border-spacing: 0; word-break: initial; text-align: left; }
 :where(#write) table th, :where(#write) table td { padding: 6px 13px; border: 1px solid var(--table-border-color); }
@@ -101,11 +114,11 @@
 :where(#write) .reversefootnote { text-decoration: none; }
 
 /* GitHub-style alerts */
-:where(#write) .md-alert { --alert-color: #0969da; border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }
-:where(#write) .md-alert-tip { --alert-color: #1a7f37; }
-:where(#write) .md-alert-important { --alert-color: #8250df; }
-:where(#write) .md-alert-warning { --alert-color: #9a6700; }
-:where(#write) .md-alert-caution { --alert-color: #cf222e; }
+:where(#write) .md-alert { --alert-color: var(--alert-note); border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }
+:where(#write) .md-alert-tip { --alert-color: var(--alert-tip); }
+:where(#write) .md-alert-important { --alert-color: var(--alert-important); }
+:where(#write) .md-alert-warning { --alert-color: var(--alert-warning); }
+:where(#write) .md-alert-caution { --alert-color: var(--alert-caution); }
 :where(#write) .md-alert-text { color: var(--alert-color); font-weight: 600; margin: .4em 0; }
 
 /* Syntax colours; a theme changes them through the --syn-* variables. */
@@ -117,7 +130,7 @@
 .cm-s-inner .cm-property, .cm-s-inner .cm-attribute { color: var(--syn-property); }
 .cm-s-inner .cm-string { color: var(--syn-string); }
 .cm-s-inner .cm-string-2, .cm-s-inner .cm-link { color: var(--syn-link); }
-.cm-s-inner .cm-comment, .cm-s-inner .cm-quote { color: var(--syn-comment); font-style: italic; }
+.cm-s-inner .cm-comment, .cm-s-inner .cm-quote { color: var(--syn-comment); font-style: italic; font-synthesis-style: none; }
 .cm-s-inner .cm-meta { color: var(--syn-meta); }
 .cm-s-inner .cm-tag { color: var(--syn-tag); }
 .cm-s-inner .cm-header, .cm-s-inner .cm-strong { font-weight: 600; }

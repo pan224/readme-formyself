@@ -253,7 +253,8 @@ export async function searchFolder(root: string, o: SearchOptions, stop?: AbortS
     for (let i = 0; i < lines.length; i++) {
       for (const m of lines[i].matchAll(re)) {
         if (!m[0]) break
-        const from = Math.max(0, m.index - 40)
+        // The side bar is narrow, and what was found has to be in view.
+        const from = m.index > 14 ? m.index - 10 : 0
         hits.push({ path, line: i, text: lines[i].slice(from, m.index + m[0].length + 120), start: m.index - from, end: m.index - from + m[0].length })
         if (hits.length > MAX_HITS) return hits
       }

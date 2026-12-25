@@ -138,6 +138,7 @@ function show(i: number): void {
   chooser = null
   nav.replaceChildren(...pages.map(([name], k) => h('button', { type: 'button', className: k === i ? 'active' : '', onclick: () => show(k) }, name)))
   body.replaceChildren(...pages[i][1]())
+  body.scrollTop = 0
 }
 show(0)
 applyTheme(activeTheme)

@@ -40,7 +40,7 @@ export function dayName(time: number, now = Date.now()): string {
   return tr(`${year ? `${d.getFullYear()}年` : ''}${d.getMonth() + 1}月${d.getDate()}日`, d.toLocaleDateString('en', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) }))
 }
 export const versionName = (v: DocVersion): string => (v.id === 'file' ? tr('上次保存的内容', 'The text last saved') : tr(`${dayName(v.time)} ${clock(v.time)} 的版本`, `Version of ${dayName(v.time)}, ${clock(v.time)}`))
-const difference = (by: number) => tr(`${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} 字`, `${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} chars`)
+const difference = (by: number) => tr(`${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} 字符`, `${by > 0 ? '+' : by < 0 ? '−' : '±'}${Math.abs(by)} chars`)
 
 export class HistoryPanel {
   private list = h('div', { className: 'history-list', hidden: true })
@@ -129,7 +129,7 @@ export class HistoryPanel {
         const name = dayName(v.time)
         if (name !== day) nodes.push(h('h3', null, day = name))
         const before = all[i + 1]
-        row(v.id, clock(v.time) + (v === file ? tr(' 上次保存', ' last saved') : ''), before ? difference(v.chars - before.chars) : tr(`${v.chars} 字`, `${v.chars} chars`), v)
+        row(v.id, clock(v.time) + (v === file ? tr(' 上次保存', ' last saved') : ''), before ? difference(v.chars - before.chars) : tr(`${v.chars} 字符`, `${v.chars} chars`), v)
       }
       if (!on) note(tr('保留历史版本已在偏好设置中关闭，不会再有新的。', 'Keeping versions is turned off in the preferences, so there will be no new ones.'))
       else if (!versions.length) note(tr('还没有更早的版本。从现在起，每次保存都会留下改动之前的文字。', 'There are no earlier versions yet. From now on, each save keeps the text from before.'))

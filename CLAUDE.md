@@ -164,7 +164,7 @@ Folded up (`form` is `strip`) it is one column of the same buttons, by CSS alone
 
 ### Styles
 
-`styles/content.css` is shared by the editor and exported HTML. Its rules use `:where(#write)`, so any theme selector wins. Themes in `resources/themes` set CSS variables (`--heading-font`, `--on-primary-color`, `--syn-*` for code) and start with `/* @theme 中文 | English`, which `src/main/protocol.ts` reads for the menu and swatches; a new one also goes in `ORDER` there. `tests/unit/themes.test.ts` checks names and contrast of every theme. User themes in the profile's `themes` folder override built-in ones of the same name. Ids and classes such as `#write` and `.md-fences` follow Typora's names so that its community themes have a chance of working; keep them stable.
+`styles/content.css` is shared by the editor and exported HTML. Its rules use `:where(#write)`, so any theme selector wins. Themes in `resources/themes` set CSS variables (`--heading-font`, `--on-primary-color`, `--syn-*` for code, `--alert-*`; diagrams take their colours from these too, by `svg[data-paper]`) and start with `/* @theme 中文 | English`, which `src/main/protocol.ts` reads for the menu and swatches; a new one also goes in `ORDER` there. `tests/unit/themes.test.ts` checks names and contrast of every theme. User themes in the profile's `themes` folder override built-in ones of the same name. Ids and classes such as `#write` and `.md-fences` follow Typora's names so that its community themes have a chance of working; keep them stable.
 
 ### Environment variables for tests
 

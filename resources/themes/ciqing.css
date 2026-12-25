@@ -12,11 +12,10 @@
 }
 #write { max-width: 780px; padding-top: 48px; font-family: Cambria, var(--song); font-size: 1.05em; line-height: 1.95; caret-color: #dcbc6e; }
 #write :is(h1, h2, h3, h4, h5, h6) { color: #e6cb87; font-weight: 700; }
-#write h1 { font-size: 2em; text-align: center; padding: .45em 0; border: double #a88d4d; border-width: 3px 0; letter-spacing: .08em; margin-bottom: 1.1em; }
+#write h1 { font-size: 2em; text-align: center; text-wrap: balance; padding: .45em 0; border: double #a88d4d; border-width: 3px 0; letter-spacing: .08em; margin-bottom: 1.1em; }
 #write h2 { font-size: 1.5em; } #write h3 { font-size: 1.22em; }
 #write em { font-synthesis-style: none; font-family: Cambria, var(--kai); color: #ece6d2; }
 #write strong { color: #f1ead6; }
 #write blockquote { border-left: 3px double #a88d4d; color: #b9c2d0; }
 #write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
 #write hr { height: 1px; background: #a88d4d; }
-#write .md-alert { --alert-color: #6aaef5; } #write .md-alert-tip { --alert-color: #63c47c; } #write .md-alert-important { --alert-color: #bb9bf7; } #write .md-alert-warning { --alert-color: #dfb04a; } #write .md-alert-caution { --alert-color: #f3837d; }

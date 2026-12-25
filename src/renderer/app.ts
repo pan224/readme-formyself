@@ -416,7 +416,7 @@ export class App {
   private syncState = debounce(() => this.tellState(), 30)
   private countSoon = debounce(() => {
     const { all, selection } = docStats(this.editor.document, this.editor.source ? null : this.editor.view.state.selection, this.editor.inlineOptions(), this.settings.readingSpeed)
-    this.status.words.textContent = selection ? tr(`${selection.words} / ${all.words} 词`, `${selection.words} / ${all.words} words`) : tr(`${all.words} 词`, `${all.words} words`)
+    this.status.words.textContent = selection ? tr(`${selection.words} / ${all.words} 字`, `${selection.words} / ${all.words} words`) : tr(`${all.words} 字`, `${all.words} words`)
   }, 150)
   private recountSoon = debounce(() => this.find.updateCount(), 200)
   private autoSaveSoon = debounce(() => { if (this.dirty && this.file.path) void this.save({ quiet: true }) }, 1500)
@@ -1325,7 +1325,7 @@ export class App {
     const time = (m: number) => (m < 1 ? tr('不到 1 分钟', 'under 1 min') : tr(`${Math.round(m)} 分钟`, `${Math.round(m)} min`))
     const box = h('div', { className: 'word-count' }, h('table', null,
       row(tr('阅读时间', 'Reading time'), time(all.minutes)), row(tr('行', 'Lines'), all.lines, selection?.lines), row(tr('段落', 'Paragraphs'), all.paragraphs, selection?.paragraphs),
-      row(tr('词', 'Words'), all.words, selection?.words), row(tr('字符', 'Characters'), all.chars, selection?.chars), row(tr('字符（不含空格）', 'Characters (no spaces)'), all.charsNoSpace, selection?.charsNoSpace)))
+      row(tr('字数', 'Words'), all.words, selection?.words), row(tr('字符', 'Characters'), all.chars, selection?.chars), row(tr('字符（不含空格）', 'Characters (no spaces)'), all.charsNoSpace, selection?.charsNoSpace)))
     document.body.append(box)
     // The numbers are those of now, so the card goes with the next click or key.
     const gone = new AbortController()

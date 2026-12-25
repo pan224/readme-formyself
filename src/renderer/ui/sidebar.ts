@@ -297,14 +297,16 @@ export class Sidebar {
 
   private async list(root: string): Promise<HTMLElement[]> {
     const files = [...await (this.files ??= window.cinnabar.listFiles(root))].sort((a, b) => this.compare(a, b))
-    const item = (f: FileSummary) => this.row(f.path, `list ${f.mtime} ${f.excerpt}`, () => h('div', {
+    const grouped = this.host.settings().groupByFolder
+    const nameOf = (f: FileSummary) => f.name.replace(/\.(md|markdown)$/i, '')
+    const item = (f: FileSummary) => this.row(f.path, `list ${grouped} ${f.mtime} ${f.excerpt}`, () => h('div', {
       className: 'article', title: f.path, data: { path: f.path },
       onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey, temp: true }),
       ondblclick: () => this.host.open(f.path),
       oncontextmenu: (e: Event) => { e.preventDefault(); void this.menu({ ...f, isDir: false }) }
-    }, h('div', { className: 'article-top' }, h('span', { className: 'article-dir' }, f.dir.slice(root.length + 1) || basename(root)), h('span', { className: 'article-time' }, new Date(f.mtime).toLocaleDateString())),
-    h('div', { className: 'article-title' }, f.name.replace(/\.(md|markdown)$/i, '')), h('div', { className: 'article-text' }, f.excerpt)))
-    if (!this.host.settings().groupByFolder) return files.map(item)
+    }, h('div', { className: 'article-top' }, h('span', { className: 'article-dir' }, grouped ? '' : f.dir.slice(root.length + 1) || basename(root)), h('span', { className: 'article-time' }, new Date(f.mtime).toLocaleDateString())),
+    h('div', { className: 'article-title' }, nameOf(f)), h('div', { className: 'article-text' }, f.excerpt.startsWith(nameOf(f) + ' ') ? f.excerpt.slice(nameOf(f).length + 1) : f.excerpt)))
+    if (!grouped) return files.map(item)
     const out: HTMLElement[] = []
     for (const [dir, group] of Map.groupBy(files, (f) => f.dir)) out.push(this.row(dir, 'group', () => h('div', { className: 'article-group' }, dir.slice(root.length + 1) || basename(root))), ...group.map(item))
     return out

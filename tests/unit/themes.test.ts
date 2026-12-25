@@ -21,7 +21,7 @@ describe('built-in themes', () => {
     it(`${file} is named and readable`, () => {
       const css = file.endsWith('.css') ? readFileSync(dir + file, 'utf8') : '/* @theme x | y */' + darkCss.slice(0, darkCss.indexOf('}'))
       expect(css).toMatch(/^\/\* @theme .+ \| .+/)
-      const v = { ...base, ...vars(css) }
+      const v = { ...base, ...(/color-scheme: dark/.test(css) ? vars(darkCss.slice(0, darkCss.indexOf('}'))) : {}), ...vars(css) }
       const at = (fg: string, bg: string, min: number) => {
         const got = contrast(v[fg], v[bg])
         expect(got, `${fg} ${v[fg]} on ${bg} ${v[bg]} = ${got.toFixed(2)}`).toBeGreaterThanOrEqual(min)
@@ -36,6 +36,7 @@ describe('built-in themes', () => {
       at('--control-text-color', '--side-bar-bg-color', 4.5)
       at('--control-text-color', '--bg-color', 4.5)
       at('--active-file-text-color', '--active-file-bg-color', 7)
+      for (const kind of ['note', 'tip', 'important', 'warning', 'caution']) at('--alert-' + kind, '--bg-color', 4.5)
       at('--md-char-color', '--bg-color', 2.9)
       for (const k of Object.keys(base).filter((x) => x.startsWith('--syn-'))) at(k, '--code-bg-color', k === '--syn-comment' ? 3.5 : 4)
     })

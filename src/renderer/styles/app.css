@@ -143,7 +143,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 
 /* One height for all: rows out of sight are not laid out, and the list must not move when they are. */
 .article { content-visibility: auto; height: 93px; padding: 9px 14px; border-bottom: var(--window-border); cursor: pointer; }
-.article-top { display: flex; justify-content: space-between; font-size: 11px; opacity: .75; }
+.article-top { display: flex; justify-content: space-between; font-size: 11px; }
 .article-title { font-weight: 600; font-size: 14px; color: var(--control-text-hover-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .article-text { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .article-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -154,6 +154,10 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .search-input:focus-within { border-color: var(--primary-color); }
 .search-input input { flex: 1; min-width: 0; padding: 5px; font: inherit; color: var(--text-color); background: none; border: 0; outline: 0; }
 .search-summary { padding: 8px 2px; font-size: 12px; }
+/* The triangle of the browser looks foreign beside the arrows of the file tree. */
+#sidebar summary { display: flex; align-items: center; list-style: none; }
+#sidebar summary::before { content: ''; flex: none; width: 5px; height: 5px; margin: 0 8px 0 4px; border: solid currentColor; border-width: 1.4px 1.4px 0 0; opacity: .7; transform: rotate(45deg); transition: transform .1s; }
+#sidebar details[open] > summary::before { transform: translateY(-1.5px) rotate(135deg); }
 .search-results summary { padding: 4px 2px; cursor: pointer; color: var(--control-text-hover-color); font-weight: 600; white-space: nowrap; }
 /* The number stays in view however long the name is. */
 .search-name { display: inline-block; max-width: calc(100% - 60px); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
@@ -325,5 +329,6 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .md-dialog-buttons button { padding: 5px 16px; font: inherit; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }
 .md-dialog-buttons .primary { color: var(--on-primary-color); background: var(--primary-color); border-color: transparent; }
 
-:is(button, input, select):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+/* Fields whose border shows the focus have `outline: 0`, which wins. */
+:where(button, input, select):where(:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

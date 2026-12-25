@@ -69,7 +69,7 @@ await step('each save keeps the text from before, but not of every minute', {}, 
   await t.press('Control+End')
   await t.type('三四')
   await until(() => document.querySelectorAll('.history-list button').length === 3)
-  assert.match((await rows().allTextContents()).join('|'), /现在\+2 字\|\d+:\d\d 上次保存\+2 字\|\d+:\d\d\d+ 字/)
+  assert.match((await rows().allTextContents()).join('|'), /现在\+2 字符\|\d+:\d\d 上次保存\+2 字符\|\d+:\d\d\d+ 字符/)
   await version(1)
   assert.equal(await t.page.locator('#version-bar strong').textContent(), '上次保存的内容')
   assert.deepEqual((await marks())['text-new'], ['三四'])

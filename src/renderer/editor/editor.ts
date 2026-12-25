@@ -34,7 +34,8 @@ import { emptyOrigin, type Origin } from './origin'
 import { buildLong } from './later'
 import { isLong, Offscreen } from './offscreen'
 import { tableTools } from './table-ui'
-import { changedPlaces, changeMarks, mergeVersions } from './versions'
+import { sourceMath } from './source-math'
+import { changedPlaces, changeMarks, mergeVersions, type Mark } from './versions'
 
 /** Where the reader is in a document. */
 export interface Place {
@@ -413,18 +414,21 @@ export class Editor implements LiveContext {
   }
 
   /** What can be read, but not changed. */
-  private fixedState(doc: PMNode, marks: Plugin): EditorState {
+  private fixedState(doc: PMNode, marks: Mark[]): EditorState {
     const settings = () => this.host.settings()
+    /** Words that came later stand in the text as well, and columns must be wide enough for both. */
+    const later = new Map<PMNode, string>()
+    for (const m of marks) if (!m.block && m.kind === 'new') { const { parent } = doc.resolve(m.from); later.set(parent, (later.get(parent) ?? '') + m.text) }
     return EditorState.create({
       doc,
       selection: Selection.atStart(doc),
       plugins: [
-        readOnly(), livePreview(this), tableColumns(this), clickHandling((href) => this.host.openLink(href)),
+        readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
           toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? []
         }),
-        search(), marks
+        search(), changeMarks(doc, marks, (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))))
       ]
     })
   }
@@ -461,7 +465,7 @@ export class Editor implements LiveContext {
     this.peeked = { doc: before, later: marks.filter((m) => m.block && m.kind === 'new').map(({ from, to }) => ({ from, to })) }
     this.origin = emptyOrigin()
     this.savedDoc = this.coming = doc
-    this.showState(this.fixedState(doc, changeMarks(doc, marks, (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))))))
+    this.showState(this.fixedState(doc, marks))
     this.updateHeadings()
     this.host.onChange(false)
     return changedPlaces(doc, marks)
@@ -903,7 +907,7 @@ export class Editor implements LiveContext {
       extensions: [
         cmKeymap.of([indentWithTab, ...historyKeymap, ...defaultKeymap.filter((k) => !/^(Mod|Alt)-/.test(k.key ?? '') || /Arrow|Home|End|Backspace|Delete|Mod-a/.test(k.key!))]),
         cmHistory(), CM.lineWrapping, cmSearch({ top: true }),
-        cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
+        cmMarkdown({ base: markdownLanguage, codeLanguages: languages, extensions: sourceMath }),
         syntaxHighlighting(cmHighlighter),
         this.sourceOptions.of(this.sourceExtensions()),
         CM.updateListener.of((u) => { if (u.docChanged) { this.movePlaces((at) => u.changes.mapPos(at, -1)); clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })

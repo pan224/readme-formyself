@@ -1,6 +1,7 @@
 /* @theme 灯下 | Lamplight
    For late reading: warm brown and amber, with almost no blue light. */
 :root {
+  --alert-note: #c9b38f; --alert-tip: #b7bd76; --alert-important: #dba27a; --alert-warning: #e8b650; --alert-caution: #e8806a;
   color-scheme: dark;
   --bg-color: #2a221b; --text-color: #dccbb1; --side-bar-bg-color: #211a14; --control-text-color: #a8957d; --control-text-hover-color: #f3e2c4;
   --active-file-bg-color: #443628; --active-file-text-color: #f7e8cd; --active-file-border-color: #e3a04f; --item-hover-bg-color: rgba(255, 220, 170, .07); --window-border: 1px solid #1a140f;
@@ -16,4 +17,5 @@
 #write strong { color: #f3e2c4; }
 #write blockquote { border-left-color: #8a6236; }
 #write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
-#write .md-alert { --alert-color: #c9b38f; } #write .md-alert-tip { --alert-color: #b7bd76; } #write .md-alert-important { --alert-color: #dba27a; } #write .md-alert-warning { --alert-color: #e8b650; } #write .md-alert-caution { --alert-color: #e8806a; }
+/* The browser gives the numbers of lists figures of their own. */
+#write li::marker { font-variant-numeric: lining-nums tabular-nums; }

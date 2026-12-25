@@ -14,11 +14,12 @@
 body.typora-export { background-color: var(--bg-color); }
 #write { max-width: 760px; font-variant-numeric: lining-nums; padding-top: 48px; font-family: Constantia, var(--song); font-size: 1.05em; line-height: 1.95; }
 #write :is(h1, h2, h3, h4, h5, h6) { color: #f6f3ec; font-weight: 400; }
-#write h1 { font-size: 2.7em; text-align: center; letter-spacing: .1em; }
+#write h1 { font-size: 2.7em; text-align: center; text-wrap: balance; letter-spacing: .1em; }
 #write h2 { font-size: 1.85em; } #write h3 { font-size: 1.45em; } #write h4 { font-size: 1.25em; }
 #write em { font-synthesis-style: none; font-family: Constantia, var(--kai); }
 #write strong { color: #f6f3ec; }
 #write a { text-decoration: underline; text-underline-offset: .25em; }
 #write blockquote { border-left: 1px solid #858078; color: #b8b3a9; }
 #write blockquote.md-alert { border-left: 4px solid var(--alert-color); color: inherit; }
-#write .md-alert { --alert-color: #6aaef5; } #write .md-alert-tip { --alert-color: #63c47c; } #write .md-alert-important { --alert-color: #bb9bf7; } #write .md-alert-warning { --alert-color: #dfb04a; } #write .md-alert-caution { --alert-color: #f3837d; }
+/* The browser gives the numbers of lists figures of their own. */
+#write li::marker { font-variant-numeric: lining-nums tabular-nums; }

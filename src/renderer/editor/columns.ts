@@ -99,8 +99,8 @@ function pictureWidth(nodes: InlineNode[]): number {
 
 const cells = new WeakMap<PMNode, { tree: InlineNode[]; line: number; word: number; picture: number }>()
 
-/** The variables for a table and those for each of its columns, as CSS. */
-export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]): { figure: string; columns: string[] } {
+/** The variables for a table and those for each of its columns, as CSS. `more`: what a cell shows besides its text. */
+export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[], more?: (cell: PMNode) => string): { figure: string; columns: string[] } {
   const need: number[] = []
   const longest: number[] = []
   table.forEach((row, _o, r) => row.forEach((cell, _p, i) => {
@@ -108,6 +108,9 @@ export function columnStyles(table: PMNode, tree: (cell: PMNode) => InlineNode[]
     const t = tree(node)
     let hit = cells.get(node)
     if (hit?.tree !== t) cells.set(node, hit = { tree: t, ...cellWidth(node.textContent, t), picture: pictureWidth(t) })
+    // What a cell shows besides its own text stands right behind it, within its words.
+    const extra = more ? textWidth(more(node)) : 0
+    if (extra) hit = { ...hit, line: hit.line + extra, word: hit.word + extra }
     // The first row is bold.
     const scale = r ? 1 : 1.07
     need[i] = Math.max(need[i] ?? 0, Math.min(PHRASE, hit.line * scale + 0.2), Math.min(PICTURE, hit.picture))

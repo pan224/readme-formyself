@@ -11,9 +11,13 @@
 #write { max-width: 720px; font-variant-numeric: lining-nums; padding-top: 52px; font-family: Constantia, FangSong, STFangsong, serif; font-size: 1.14em; line-height: 2.1; }
 #write p { background: linear-gradient(to bottom, transparent calc(1lh - 1px), var(--rule) 0) 0 0 / 100% 1lh; }
 #write :is(h1, h2, h3, h4, h5, h6) { color: #bb382c; font-weight: 700; }
-#write h1 { font-size: 1.9em; text-align: center; letter-spacing: .16em; padding-bottom: .4em; border-bottom: 4px double #c03a2e; margin-bottom: 1em; }
+#write h1 { font-size: 1.9em; text-align: center; text-wrap: balance; letter-spacing: .16em; padding-bottom: .4em; border-bottom: 4px double #c03a2e; margin-bottom: 1em; }
 #write h2 { font-size: 1.35em; } #write h3 { font-size: 1.15em; }
 #write em { font-synthesis-style: none; font-family: Constantia, var(--kai); }
 #write blockquote { border: 0; padding-left: 2em; color: inherit; }
 #write blockquote.md-alert { padding: 2px 16px; border-left: 4px solid var(--alert-color); }
 #write .md-alert p, #write td p, #write .md-toc p, #write .md-def-content p { background: none; }
+/* The browser gives the numbers of lists figures of their own. */
+#write li::marker { font-variant-numeric: lining-nums tabular-nums; }
+/* The wide lines of the text would tear a table apart. */
+#write table { line-height: 1.65; }

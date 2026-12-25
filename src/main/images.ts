@@ -325,12 +325,13 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
     try {
       const path = localPath(src, from)
       if (!path || !reachable(path) || !existsSync(path)) continue
-      // Those of an imported document lie in a folder of their own there.
-      const kept = inside(path, userDir('user-images'))
+      const store = userDir('user-images')
+      const kept = inside(path, store)
       const ext = extname(path)
       if (!from) {
         if (!folder || !(waits || kept)) continue
-        const original = kept ? '' : basename(path, ext)
+        // Pasted pictures have only been given a name there; those of an imported document lie in a folder of their own, under the names they had.
+        const original = same(dirname(path), store) ? '' : basename(path, ext)
         const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
         out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
       } else if (folder && before && same(dirname(path), before)) {
