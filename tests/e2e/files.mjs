@@ -164,7 +164,7 @@ await suite('files', {
   'drafts are written while unsaved': async (t) => {
     await t.type('draft me')
     await t.page.waitForTimeout(2300)
-    const [f] = readdirSync(join(t.profile, 'drafts'))
+    const [f] = readdirSync(join(t.profile, 'drafts')).filter((x) => x.endsWith('.json'))
     assert.match(JSON.parse(readFileSync(join(t.profile, 'drafts', f), 'utf8')).content, /draft me/)
   },
   'cancelling close keeps the window': async (t) => {

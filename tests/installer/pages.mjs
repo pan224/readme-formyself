@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -15,7 +15,8 @@ const makensis = newest('**/makensis.exe')
 const plugin = newest('**/x86-unicode/StdUtils.dll')
 if (!makensis || !plugin) { console.log('  FAIL  installer › NSIS not found: run "npm run dist" first'); process.exit(1) }
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+/** `idle`: nothing goes on waiting for it when all else is done. */
+const wait = (ms, idle) => new Promise((r) => { const t = setTimeout(r, ms); if (idle) t.unref() })
 let failed = 0
 const home = mkdtempSync(join(tmpdir(), 'cinnabar-pages-'))
 const exe = join(home, 'pages.exe')
@@ -23,8 +24,11 @@ const exe = join(home, 'pages.exe')
 async function run(...args) {
   const dir = mkdtempSync(join(home, 'run-'))
   writeFileSync(join(dir, 'app.cmd'), '@echo started %*> "%~dp0started.txt"\r\n')
-  const p = spawn(exe, args, { env: { ...process.env, CINNABAR_OUT: dir } })
-  const ended = await Promise.race([new Promise((r) => p.once('exit', () => r(true))), wait(args.length ? 15_000 : 2500).then(() => false)])
+  // NSIS begins with a folder below TEMP, and of several that start at the same moment two can choose the same name.
+  const temp = join(dir, 'temp')
+  mkdirSync(temp)
+  const p = spawn(exe, args, { env: { ...process.env, CINNABAR_OUT: dir, TEMP: temp, TMP: temp } })
+  const ended = await Promise.race([new Promise((r) => p.once('exit', () => r(true))), wait(args.length ? 15_000 : 2500, true).then(() => false)])
   if (!ended) p.kill()
   const note = join(dir, 'started.txt')
   // Windows starts the app on its own time.

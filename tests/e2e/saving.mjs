@@ -20,7 +20,7 @@ const slow = (ms) => t.app.evaluate((_e, wait) => {
 const binned = () => t.app.evaluate(({ shell }) => { shell.trashItem = async (p) => { process.getBuiltinModule('fs').rmSync(p, { recursive: true }) } })
 const read = (name) => readFileSync(join(t.work, name), 'utf8')
 const dirty = () => t.page.evaluate(() => window.__app.dirty)
-const drafts = () => { const d = join(t.profile, 'drafts'); return existsSync(d) ? readdirSync(d) : [] }
+const drafts = () => { const d = join(t.profile, 'drafts'); return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.json')) : [] }
 const toast = (text) => t.page.waitForFunction((x) => [...document.querySelectorAll('.md-toast')].some((e) => e.innerText.includes(x)), text)
 /** What a failed attempt to read the state means here: the window is gone. */
 const closed = async () => { for (let i = 0; i < 40; i++) { if (t.page.isClosed()) return true; await new Promise((r) => setTimeout(r, 100)) } return false }

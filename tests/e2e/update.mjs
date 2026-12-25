@@ -98,12 +98,19 @@ await step('later means later: the note stays, and a click opens the card again'
 await step('a window that is still loading shows the card, and the file it was given, once it is there', async () => {
   const fresh = t.app.waitForEvent('window')
   // Within one go, so that the page of the new window cannot be listening yet.
-  await t.app.evaluate(({ Menu, dialog }, path) => {
+  await t.app.evaluate(({ BrowserWindow, Menu, dialog }, path) => {
     const { showOpenDialog } = dialog
     dialog.showOpenDialog = async () => { dialog.showOpenDialog = showOpenDialog; return { canceled: false, filePaths: [path] } }
     const all = (items) => items.flatMap((i) => [i, ...(i.submenu ? all(i.submenu.items) : [])])
     const items = all(Menu.getApplicationMenu().items)
-    for (const label of ['新建窗口', '检查更新', '打开…']) items.find((i) => i.label.startsWith(label)).click()
+    const click = (label) => items.find((i) => i.label.startsWith(label)).click()
+    const before = BrowserWindow.getAllWindows()
+    click('新建窗口')
+    // It is the one in use. No window of a test asks for the focus, but Windows gives it to any of them when another program closes its own.
+    for (const w of before) w.isFocused = () => false
+    BrowserWindow.getAllWindows().find((w) => !before.includes(w)).emit('focus')
+    click('检查更新')
+    click('打开…')
   }, join(t.work, 'b.md'))
   const page = await fresh
   const shows = (text) => page.waitForFunction((x) => { const c = document.getElementById('update-card'); return !!c && !c.hidden && c.innerText.includes(x) }, text, { timeout: 5000 })
@@ -112,6 +119,7 @@ await step('a window that is still loading shows the card, and the file it was g
   const gone = page.waitForEvent('close')
   await page.evaluate(() => window.cinnabar.closeWindow(true)).catch(() => {})
   await gone
+  await t.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) delete w.isFocused })
 })
 await step('while it asks, it says so, and one can go on writing', async () => {
   // Releases have three numbers, versions between them four.

@@ -242,7 +242,10 @@ try {
   await open(t, 'b.md')
   rmSync(join(t.work, 'a.md'))
   await until(t, () => window.__app.tabs[0].news === null)
-  for (let i = 0; i < 60 && !readdirSync(join(t.profile, 'drafts')).length; i++) await t.page.waitForTimeout(50)
+  // Before it has its name, a draft is not finished, and an app that is ended then has none.
+  const drafts = () => readdirSync(join(t.profile, 'drafts')).filter((f) => f.endsWith('.json')).length
+  for (let i = 0; i < 200 && !drafts(); i++) await t.page.waitForTimeout(50)
+  assert.equal(drafts(), 1)
   await t.close({ keep: true })
   const again = await start({ reuse: { dir: t.dir }, settings: null })
   try {
