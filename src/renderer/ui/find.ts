@@ -2,7 +2,7 @@
 import { openSearchPanel, searchPanelOpen, findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
 import { SearchQuery } from 'prosemirror-search'
 import type { Editor } from '../editor/editor'
-import { allMatches, findMatch, replaceMatches, searching, setQuery } from '../editor/search'
+import { allMatches, findMatch, isWordEdge, replaceMatches, searching, setQuery } from '../editor/search'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon } from './dom'
 
@@ -14,7 +14,8 @@ export class FindBar {
   private flags = { caseSensitive: false, wholeWord: false, regexp: false }
   private replaceRow: HTMLElement
 
-  constructor(host: HTMLElement, private editor: Editor) {
+  /** `keepOut`: places where nothing may be replaced. */
+  constructor(host: HTMLElement, private editor: Editor, private keepOut: () => { from: number; to: number }[]) {
     const flag = (id: keyof FindBar['flags'], text: string, title: string) => h('button', {
       className: 'find-flag', title, type: 'button',
       onclick: (e: Event) => { this.flags[id] = !this.flags[id]; (e.currentTarget as HTMLElement).classList.toggle('on', this.flags[id]); this.apply(); this.input.focus() }
@@ -66,7 +67,10 @@ export class FindBar {
     if (source) {
       // CodeMirror marks matches only while its own panel is open; the panel is hidden by CSS.
       if (search && !searchPanelOpen(source.state)) { const at = document.activeElement as HTMLElement | null; openSearchPanel(source); at?.focus() }
-      source.dispatch({ effects: setSearchQuery.of(new CMQuery(q)) })
+      source.dispatch({ effects: setSearchQuery.of(new CMQuery({
+        ...q, wholeWord: false,
+        ...(q.wholeWord ? { test: (_match, state, from, to) => [from, to].every((at) => { const line = state.doc.lineAt(at); return isWordEdge(line.text, at - line.from) }) } : {})
+      })) })
     }
   }
 
@@ -119,7 +123,7 @@ export class FindBar {
     if (source) (all ? cmReplaceAll : cmReplaceNext)(source)
     else {
       // The library reads "$1" and "$&" in the replacement even for a plain search.
-      replaceMatches(all, this.flags.regexp ? undefined : this.replaceInput.value)(view.state, view.dispatch)
+      replaceMatches(all, this.flags.regexp ? undefined : this.replaceInput.value, this.keepOut())(view.state, view.dispatch)
       if (!all) findMatch(1)(view.state, view.dispatch)
     }
     this.updateCount()

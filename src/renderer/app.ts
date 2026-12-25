@@ -38,7 +38,7 @@ import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
-interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean }
+interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean }
 type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
 type OpenFile = Omit<DocFile, 'content' | 'path'> & { path: string | null }
 /** A document that has not been shown yet. `text` is for one that has no file. */
@@ -147,7 +147,7 @@ export class App {
       })]
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
-    this.find = new FindBar($('main'), this.editor)
+    this.find = new FindBar($('main'), this.editor, () => (this.editor.source ? [] : this.images.ownPlaces()))
     const drawer = h('section', { id: 'history', ariaLabel: tr('历史版本', 'Version history') })
     this.history = new HistoryPanel(drawer, $('version-bar'), {
       show: (entry) => void this.showVersion(entry),
@@ -532,13 +532,19 @@ export class App {
   }
   private keep(tab: Tab): void { tab.temp = false; this.drawTabs() }
 
+  /** Waits for what is still being done to the document in view, such as an upload. */
+  private async finish(): Promise<void> {
+    if (!this.saving && !this.held.size) return
+    const note = setTimeout(() => toast(tr('正在完成刚才的操作…', 'Finishing what was begun…')), 800)
+    while (this.saving || this.held.size) await Promise.allSettled([this.saving, ...this.held])
+    clearTimeout(note)
+  }
+
   /** Puts the document in view aside. With `drop` it is not needed any more. */
   private async leave(drop = false): Promise<void> {
     // It was put aside when an earlier version took its place.
     if (this.tab.left) return
-    const note = setTimeout(() => toast(tr('正在完成刚才的操作…', 'Finishing what was begun…')), 800)
-    while (this.saving || this.held.size) await Promise.allSettled([this.saving, ...this.held])
-    clearTimeout(note)
+    await this.finish()
     const { tab } = this
     if (!drop && this.settings.autoSave && tab.file.path && this.dirty) await this.save({ quiet: true })
     this.images.endPreview()
@@ -675,7 +681,12 @@ export class App {
     const alike = !editor.source && editor.view.state.doc === doc
     if (!this.editor.source) { this.images.adopt(false); if (place) this.editor.place = place; this.editor.keepStill(inView) }
     this.editor.focus()
-    toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => { if (alike && editor.getText() === version.text) write(now); else this.run('undo') } })
+    toast(tr('已恢复到', 'Restored: ') + versionName(version.entry), { label: tr('撤销', 'Undo'), run: () => void this.withTab(tab.id, async () => {
+      // Another document may be in view by now.
+      await this.showNow(tab)
+      if (tab !== this.tab || tab.left) return
+      if (alike && editor.getText() === version.text) write(now); else this.run('undo')
+    }) })
   }
 
   /**
@@ -701,6 +712,8 @@ export class App {
 
   /** Closes a tab, with the last one the window. Resolves to false when the user cancels. With `drop` nobody is asked. */
   private async closeNow(tab: Tab, drop = false): Promise<boolean> {
+    // Only then it is clear whether something is unsaved.
+    if (tab === this.tab) await this.finish()
     if (!drop && this.isUnsaved(tab)) {
       await this.showNow(tab)
       if (!await this.settle()) return false
@@ -727,7 +740,12 @@ export class App {
       this.drawTabs()
       return
     }
-    if (!f) tab.temp = false
+    if (!f) {
+      tab.temp = false
+      // From now on its text is nowhere else.
+      const content = tab.fresh?.file && !tab.fresh.draft ? tab.fresh.file.content : this.textOf(tab)
+      window.cinnabar.saveDraft({ id: tab.id, path: tab.file.path, content, time: Date.now(), of: basis(tab.file) })
+    } else if (tab.news === null && !tab.unsaved) window.cinnabar.removeDraft(tab.id)
     tab.news = f
     this.drawTabs()
   }
@@ -851,7 +869,7 @@ export class App {
     const title = this.editor.headings[0]?.text.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim().slice(0, 60)
     const r = await window.cinnabar.save({
       id: this.tab.id, path: this.file.path, content, encoding: this.file.encoding, bom: this.file.bom, lineEnding: this.file.lineEnding, mtime: this.file.mtime,
-      saveAs: !!o.as, force: o.force, back: this.tab.gone, suggestedName: title || tr('未命名', 'Untitled')
+      saveAs: !!o.as, force: o.force, back: this.tab.gone, amends: o.amends, suggestedName: title || tr('未命名', 'Untitled')
     })
     if (r.ok) {
       this.file = about(r.file)
@@ -868,7 +886,7 @@ export class App {
         this.editor.refresh()
         void this.sidebar.refresh()
         // The text now names the copies of the images made for it.
-        if (await this.images.carry(before)) await this.write({ quiet: true })
+        if (await this.images.carry(before)) await this.write({ quiet: true, amends: true })
       }
       return true
     }
@@ -1010,7 +1028,7 @@ export class App {
       if (this.closing) { if (how === 'ask') window.cinnabar.mainCommand('closeCancelled'); return }
       this.closing = true
       void this.inTurn(async () => {
-        await this.saving?.catch(() => false)
+        await this.finish()
         if (how !== 'agreed') this.givenUp.clear()
         for (const tab of [this.tab, ...this.tabs.filter((t) => t !== this.tab)]) {
           if (!this.isUnsaved(tab) || this.givenUp.get(tab) === this.textOf(tab)) continue

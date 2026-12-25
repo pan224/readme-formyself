@@ -325,7 +325,8 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
     try {
       const path = localPath(src, from)
       if (!path || !reachable(path) || !existsSync(path)) continue
-      const kept = same(dirname(path), userDir('user-images'))
+      // Those of an imported document lie in a folder of their own there.
+      const kept = inside(path, userDir('user-images'))
       const ext = extname(path)
       if (!from) {
         if (!folder || !(waits || kept)) continue

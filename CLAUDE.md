@@ -40,7 +40,7 @@ Blocks are ProseMirror nodes, but **inline content is raw Markdown text**; there
 
 Links by reference and notes depend on the rest of the document: `collectRefs` in `live.ts` gathers `refs` and `notes`, and `[^x]` without a note of that name is text. New inline syntax therefore goes in `inline.ts` plus both consumers. Block syntax goes in `parse.ts` (markdown-it, block rules only; below `DEEPEST` levels a bullet is text, because the library would drop the rest of the document), `schema.ts`, `serialize.ts` and `html.ts`.
 
-Signs are hidden with `display: none`, and the browser takes such elements along when the letter beside them goes. So deleting letters and words is a command (`erase` in `input.ts`), and a selection is taken away before an input method begins (`compositionstart` in `live.ts`).
+Signs are hidden with `display: none`, and the browser takes such elements along when the letter beside them goes. So deleting letters and words is a command (`erase` in `input.ts`), and a selection is taken away before an input method begins (`makeRoom` in `live.ts`): at the key by which it announces itself, because with `compositionstart` the browser has already noted where the word goes, counted in letters from the top.
 
 Code, math, HTML and front matter blocks are ProseMirror nodes shown through an embedded CodeMirror (`editor/nodeviews.ts`). Source mode is a separate CodeMirror over the whole text; `Editor.source` is non-null while it is active, and most commands must handle that case.
 
@@ -86,7 +86,7 @@ Blocks never change, so what was found out about one is remembered with the node
 
 One window shows several documents, with one `Editor` for all of them. `App.tab` is the one in view, `App.tabs` is all of them in the order of the row (`ui/tabs.ts`, hidden while there is only one). What a document out of view needs to come back is a `Sheet` (`Editor.leave` and `resume`: state with undo history, `origin`, source mode) and the `Pictures` of `ImageActions`, both in `tab.left`; a tab that was never shown has `tab.fresh` instead.
 
-- Everything that changes which document is in view, and every question about one, goes through `App.inTurn`, one after the other. Code that awaits something and then changes the document must be wrapped in `App.hold`, or another document could be in view by then; `leave` waits for it. By the time it is its turn a tab may be gone, which `withTab` checks.
+- Everything that changes which document is in view, and every question about one, goes through `App.inTurn`, one after the other. Code that awaits something and then changes the document must be wrapped in `App.hold`, or another document could be in view by then; `finish` waits for it, before a document is left and before anybody asks whether it is saved. The user goes on typing meanwhile, so what arrives late goes to a place noted with `Editor.reserve`. By the time it is its turn a tab may be gone, which `withTab` checks.
 - A document out of view is never changed. News from the watcher about its file waits in `tab.news` until it is shown, a rename in `tab.movedFrom`.
 - The main process knows each document by the id of its tab (`Win.docs`, `Doc` in `windows.ts`); `whereOpen` finds a file among all windows, because it may be open only once.
 - A click in the side bar opens a temporary tab (`tab.temp`), whose place the next one takes. Files from outside (Explorer, a second launch, links) go into a tab of the window used last, folders into a window of their own.

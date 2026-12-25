@@ -291,7 +291,7 @@ export interface Bridge {
   /** Reads a file for the document `id`. Null if it cannot be read, or is open in another tab or window, which then comes to the front. */
   openFile(id: string, path: string, encoding?: string): Promise<DocFile | null>
   openPath(path: string, newWindow: boolean): void
-  save(req: { id: string; path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; /** The file is known to be gone and shall come back. */ back?: boolean; suggestedName: string }): Promise<SaveResult>
+  save(req: { id: string; path: string | null; content: string; encoding: string; bom: boolean; lineEnding: LineEnding; mtime: number; saveAs: boolean; force?: boolean; /** The file is known to be gone and shall come back. */ back?: boolean; /** Completes the save just made, whose text is no version of its own. */ amends?: boolean; suggestedName: string }): Promise<SaveResult>
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
   /** Resolves with the index of the chosen button. Escape chooses `cancelId`, by default the last one. */
   confirm(message: string, detail: string, buttons: string[], defaultId?: number, cancelId?: number): Promise<number>

@@ -1,6 +1,6 @@
 /** Copy, cut and paste. Plain text is Markdown, HTML is rendered output, and a private type keeps structure. */
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, Selection, TextSelection, type EditorState } from 'prosemirror-state'
+import { EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state'
 import { CellSelection, handlePaste, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
 import TurndownService from 'turndown'
@@ -21,6 +21,16 @@ export interface ClipboardContext {
   serialize(): SerializeOptions
   toHtml(doc: PMNode): string
   pasteImages(files: File[], pos?: number): void
+  /** What stands in a version in view, but came later and is no part of it. */
+  later?(): { from: number; to: number }[]
+}
+
+/** The state with only what is part of the document. */
+function own(state: EditorState, later: { from: number; to: number }[]): EditorState {
+  if (!later.length) return state
+  const { tr } = state
+  for (const { from, to } of later.toSorted((a, b) => b.from - a.from)) tr.delete(from, to)
+  return EditorState.create({ doc: tr.doc, selection: tr.selection })
 }
 
 let turndown: TurndownService | null = null
@@ -213,7 +223,8 @@ export function clipboard(ctx: ClipboardContext): Plugin {
       if (view.state.selection.empty) return false
     }
     e.preventDefault()
-    const { state } = view
+    const state = own(view.state, ctx.later?.() ?? [])
+    if (state.selection.empty) return true
     const markdown = selectionMarkdown(state, ctx.serialize())
     const doc = selectionDoc(state)
     const html = doc ? ctx.toHtml(doc) : ctx.toHtml(schema.node('doc', null, n.paragraph.create(null, markdown ? schema.text(markdown) : null))).replace(/^<p>|<\/p>\s*$/g, '')
@@ -222,7 +233,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
     // Part of one block is copied as text, without the list item, quote or heading around it.
     const slice = doc ? state.selection.content() : state.doc.slice(state.selection.from, state.selection.to)
     data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown } satisfies Own))
-    if (cut) view.dispatch(state.tr.deleteSelection().scrollIntoView())
+    if (cut) view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
     return true
   }
 
@@ -255,9 +266,9 @@ export function clipboard(ctx: ClipboardContext): Plugin {
           const html = data.getData('text/html')
           // Office apps put a bitmap next to the text; only treat it as an image when there is no text.
           if (files.length && !text.trim()) { ctx.pasteImages(files); return true }
-          const own = data.getData(MIME)
-          if (own) {
-            const { slice: json, markdown } = JSON.parse(own) as Own
+          const ours = data.getData(MIME)
+          if (ours) {
+            const { slice: json, markdown } = JSON.parse(ours) as Own
             const slice = Slice.fromJSON(schema, json)
             if (pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)

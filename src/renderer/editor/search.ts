@@ -17,10 +17,23 @@ const key = new PluginKey<Search>('find')
 
 const mark = (r: SearchResult, active: boolean) => Decoration.inline(r.from, r.to, { class: active ? 'ProseMirror-active-search-match' : 'ProseMirror-search-match' })
 
+const LETTER = /[\p{L}\p{N}\p{M}_]/u
+const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30fc]/u
+/** Whether a word can begin or end at a place. In "第12页" the 12 is one, in "2021" or "max_1" it is not. */
+export function isWordEdge(text: string, at: number): boolean {
+  const [before, after] = [[...text.slice(Math.max(0, at - 2), at)].at(-1) ?? '', [...text.slice(at, at + 2)][0] ?? '']
+  return !LETTER.test(before) || !LETTER.test(after) || EAST_ASIAN.test(before) !== EAST_ASIAN.test(after)
+}
+/** In small letters, each of them where it was: `İ` would become two. */
+function lower(text: string): string {
+  const small = text.toLowerCase()
+  return small.length === text.length ? small : text.replace(/./gsu, (c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c))
+}
+
 /** The matches in one text that begins at `start`. */
 function matchesIn(text: string, start: number, query: SearchQuery): SearchResult[] {
   const out: SearchResult[] = []
-  const words = (from: number, to: number) => !query.wholeWord || [from, to].every((at) => !/\p{L}$/u.test(text.slice(0, at)) || !/^\p{L}/u.test(text.slice(at)))
+  const words = (from: number, to: number) => !query.wholeWord || isWordEdge(text, from) && isWordEdge(text, to)
   if (query.regexp) {
     const search = new RegExp(query.search, query.caseSensitive ? 'gud' : 'guid')
     for (let m = search.exec(text); m; m = search.exec(text)) {
@@ -31,8 +44,8 @@ function matchesIn(text: string, start: number, query: SearchQuery): SearchResul
     }
     return out
   }
-  const wanted = query.caseSensitive ? query.search : query.search.toLowerCase()
-  const content = query.caseSensitive ? text : text.toLowerCase()
+  const wanted = query.caseSensitive ? query.search : lower(query.search)
+  const content = query.caseSensitive ? text : lower(text)
   for (let at = content.indexOf(wanted); at >= 0;) {
     const to = at + wanted.length
     const fits = words(at, to)
@@ -98,11 +111,14 @@ export const findMatch = (dir: -1 | 1): Command => (state, dispatch) => {
   return true
 }
 
-/** Replaces the selected match, or all of them. `text` is taken as it is; without it the query's own replacement counts, with its `$1`. */
-export const replaceMatches = (all: boolean, text?: string): Command => (state, dispatch) => {
+/**
+ * Replaces the selected match, or all of them, but not in the places `except`. `text` is taken as it is; without it
+ * the query's own replacement counts, with its `$1`.
+ */
+export const replaceMatches = (all: boolean, text?: string, except: { from: number; to: number }[] = []): Command => (state, dispatch) => {
   const { from, to } = state.selection
   const query = key.getState(state)!.query
-  const found = allMatches(state).filter((r) => all || r.from === from && r.to === to)
+  const found = allMatches(state).filter((r) => (all || r.from === from && r.to === to) && !except.some((x) => r.from < x.to && r.to > x.from))
   if (!found.length) return false
   const tr = state.tr
   for (const r of found.reverse()) {

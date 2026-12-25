@@ -4,7 +4,7 @@ import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markd
 import { indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { search as cmSearch } from '@codemirror/search'
-import { Compartment, EditorState as CMState } from '@codemirror/state'
+import { Compartment, EditorState as CMState, Transaction as CMTransaction } from '@codemirror/state'
 import { EditorView as CM, keymap as cmKeymap } from '@codemirror/view'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
@@ -133,6 +133,10 @@ export class Editor implements LiveContext {
   private reading = 0
   /** An earlier version is in view, see `peek`. */
   private peeking = false
+  /** That version alone, and what the view shows besides it. */
+  private peeked: { doc: PMNode; later: { from: number; to: number }[] } | null = null
+  /** Places that something is on its way to. */
+  private places = new Set<{ from: number; to: number; lost: boolean }>()
   /** The document being loaded, which the view does not show yet. */
   private coming: PMNode | null = null
 
@@ -179,6 +183,7 @@ export class Editor implements LiveContext {
         // Something that was still under way when its document was left.
         if (view !== this.view) return
         const changed = !state.doc.eq(before.doc)
+        if (changed) this.movePlaces((at) => tr.mapping.map(at, -1))
         if (tr.scrolledIntoView) this.offscreen.arrived()
         if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
         if (changed || !state.selection.eq(before.selection)) {
@@ -222,36 +227,51 @@ export class Editor implements LiveContext {
   readonly imageVersions = new Map<string, number>()
   paths(): PathContext { return { docPath: this.host.docPath(), rootUrl: this.frontMatter('typora-root-url'), versions: this.imageVersions } }
 
-  imageRefs(): ImageRef[] { return imageRefs(this.view.state.doc, this.inlineOptions()) }
+  /** In source mode the positions are those in a document made of the text. */
+  imageRefs(doc = this.written()): ImageRef[] { return imageRefs(doc, this.inlineOptions()) }
+  /** The document as it is now. */
+  written(): PMNode { return this.source ? parseMarkdown(this.source.state.doc.toString()).doc : this.view.state.doc }
 
   /**
    * Gives images (and links) new addresses. With `quiet` it is no undo step, and blocks that were not edited
    * otherwise keep their exact text.
    */
   setAddresses(next: (ref: ImageRef) => string | null | undefined, quiet: boolean): number {
-    const before = this.view.state.doc
-    const edits = this.imageRefs().flatMap((r) => {
+    const { source } = this
+    const read = source && parseMarkdown(source.state.doc.toString())
+    const before = read ? read.doc : this.view.state.doc
+    const edits = this.imageRefs(before).flatMap((r) => {
       let to = next(r)
       // In HTML the quotes already allow spaces.
       if (to && r.kind === 'html') to = to.replace(/^<(.*)>$/, '$1')
       return to && to !== before.textBetween(r.from, r.to) ? [{ ...r, text: to }] : []
     })
     if (!edits.length) return 0
-    const tr = this.view.state.tr
+    const tr = read ? EditorState.create({ doc: before }).tr : this.view.state.tr
     for (const e of [...edits].reverse()) tr.replaceWith(e.from, e.to, schema.text(e.text))
+    if (read) {
+      const { blocks } = this.withAddresses(read.origin, before, tr.doc, edits)
+      let at = 0
+      const changes = read.origin.blocks.flatMap((b, i) => {
+        const from = at + b.sep.length
+        at = from + b.src.length
+        return blocks[i].src === b.src ? [] : [{ from, to: at, insert: blocks[i].src }]
+      })
+      source!.dispatch({ changes, annotations: CMTransaction.addToHistory.of(!quiet) })
+      return changes.length
+    }
     // What is typed next must not join an undo step that holds older addresses.
     if (quiet) closeHistory(tr.setMeta('addToHistory', false))
     this.view.dispatch(tr)
-    if (quiet) this.keepSource(before, edits)
+    if (quiet) this.origin = this.withAddresses(this.origin, before, this.view.state.doc, edits)
     return edits.length
   }
 
   /** After a change of addresses alone, makes the same change in the remembered text of the blocks. */
-  private keepSource(before: PMNode, edits: { from: number; to: number; text: string }[]): void {
-    const now = this.view.state.doc
-    if (now.childCount !== before.childCount) return
+  private withAddresses(origin: Origin, before: PMNode, now: PMNode, edits: { from: number; to: number; text: string }[]): Origin {
+    if (now.childCount !== before.childCount) return origin
     const at = new Map(before.children.map((c, i) => [c, i]))
-    const blocks = this.origin.blocks.map((b) => {
+    const blocks = origin.blocks.map((b) => {
       const i = at.get(b.node)
       if (i === undefined || now.child(i) === b.node) return b
       const start = before.resolve(0).posAtIndex(i, 0)
@@ -261,7 +281,7 @@ export class Editor implements LiveContext {
       return doc.childCount === 1 && doc.child(0).eq(now.child(i)) ? { ...b, node: now.child(i), src } : b
     })
     const text = blocks.map((b) => b.sep + b.src).join('')
-    this.origin = { ...this.origin, blocks, text: text ? text + this.origin.tail : '' }
+    return { ...origin, blocks, text: text ? text + origin.tail : '' }
   }
 
   /** An input method is at work; changing the text now would break it off. */
@@ -402,7 +422,7 @@ export class Editor implements LiveContext {
         readOnly(), livePreview(this), tableColumns(this), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
-          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}
+          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? []
         }),
         search(), marks
       ]
@@ -438,6 +458,7 @@ export class Editor implements LiveContext {
     const { doc: before } = parseMarkdown(text)
     const { doc, marks } = marked ? mergeVersions(before, now.source ? parseMarkdown(now.source.state.doc.toString()).doc : now.state.doc, this.inline()) : { doc: before, marks: [] }
     this.peeking = true
+    this.peeked = { doc: before, later: marks.filter((m) => m.block && m.kind === 'new').map(({ from, to }) => ({ from, to })) }
     this.origin = emptyOrigin()
     this.savedDoc = this.coming = doc
     this.showState(this.fixedState(doc, changeMarks(doc, marks, (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))))))
@@ -627,7 +648,8 @@ export class Editor implements LiveContext {
   markSaved(text = this.getText()): void {
     if (!this.source) this.findOrigin()
     if (!this.source) this.origin = serializeMarkdown(this.view.state.doc, this.origin, this.serializeOptions()).origin
-    this.savedDoc = this.view.state.doc
+    // The page still shows the document from before source mode, to which undoing leads back.
+    this.savedDoc = this.source ? parseMarkdown(text).doc : this.view.state.doc
     this.savedText = text
   }
 
@@ -677,7 +699,7 @@ export class Editor implements LiveContext {
   }
 
   /** The document, in source mode as it was read last. */
-  get document(): PMNode { return (this.source && this.sourceDoc) || this.view.state.doc }
+  get document(): PMNode { return this.peeking && this.peeked ? this.peeked.doc : (this.source && this.sourceDoc) || this.view.state.doc }
 
   jumpToHeading(i: number): void {
     let h = this.headings[i]
@@ -760,6 +782,36 @@ export class Editor implements LiveContext {
     }, this.view)
     this.view.focus()
     return ok
+  }
+
+  private movePlaces(map: (at: number) => number): void {
+    for (const p of this.places) [p.from, p.to] = [map(p.from), map(p.to)]
+  }
+  /** Notes where something belongs that is not there yet. The function returned puts it there, whatever has been typed or selected meanwhile. */
+  reserve(pos?: number): (text: string) => void {
+    const selection = () => { const { from, to } = this.source ? this.source.state.selection.main : this.view.state.selection; return { from, to, lost: false } }
+    const caret = selection()
+    const place = pos === undefined ? caret : { from: pos, to: pos, lost: false }
+    this.places.add(caret).add(place)
+    return (text) => {
+      this.places.delete(caret)
+      this.places.delete(place)
+      if (!text) return
+      const now = selection()
+      if (!caret.lost && now.from === caret.from && now.to === caret.to) { this.insertAt(text, pos === undefined ? undefined : place.to); return }
+      // The caret is with something else by now, and stays there. Between page and source mode nothing tells where the place was.
+      const to = place.lost ? now.to : place.to
+      if (this.source) { this.source.dispatch({ changes: { from: to, insert: text } }); return }
+      const { state } = this.view
+      const { tr } = state
+      const $to = state.doc.resolve(to)
+      const inText = $to.parent.isTextblock && !isSourceBlock($to.parent)
+      const at = inText || !$to.depth ? to : $to.after(1)
+      if (inText) tr.insertText(text, at)
+      else tr.insert(at, n.paragraph.create(null, schema.text(text)))
+      this.view.dispatch(closeHistory(tr.setSelection(state.selection.map(tr.doc, tr.mapping))))
+      this.view.dispatch(closeHistory(this.view.state.tr))
+    }
   }
 
   insertAt(text: string, pos?: number): void {
@@ -854,7 +906,7 @@ export class Editor implements LiveContext {
         cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
         syntaxHighlighting(cmHighlighter),
         this.sourceOptions.of(this.sourceExtensions()),
-        CM.updateListener.of((u) => { if (u.docChanged) { clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
+        CM.updateListener.of((u) => { if (u.docChanged) { this.movePlaces((at) => u.changes.mapPos(at, -1)); clearTimeout(this.sourceTimer); this.sourceTimer = window.setTimeout(() => this.readSource(), 300) } if (u.docChanged || u.selectionSet) this.host.onChange(u.docChanged) })
       ]
     }))
     this.source!.dispatch({ effects: CM.scrollIntoView(Math.min(at, text.length), { y: 'center' }) })
@@ -862,11 +914,13 @@ export class Editor implements LiveContext {
   }
 
   private openSource(state: CMState): void {
+    for (const p of this.places) p.lost = true
     this.content.hidden = true
     this.sourceHost.hidden = false
     this.source = new CM({ parent: this.sourceHost, state })
   }
   private closeSource(cm: CM): void {
+    for (const p of this.places) p.lost = true
     this.source = null
     this.sourceDoc = null
     clearTimeout(this.sourceTimer)

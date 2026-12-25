@@ -70,7 +70,7 @@ export const setFocusHook = (fn: () => void) => { onFocusChange = fn }
 
 /** Whether an error says that a file is not there, as opposed to one that cannot be read now. */
 export const isMissing = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
-const samePath = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
+export const samePath = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
 const allDocs = () => allWins().flatMap((w) => [...w.docs.values()].map((doc) => ({ w, doc })))
 export const whereOpen = (path: string) => allDocs().find(({ doc }) => samePath(doc.path, path))
 /** The document in view. */

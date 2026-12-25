@@ -28,6 +28,9 @@ export class ImageActions {
 
   constructor(private editor: Editor, private docPath: () => string | null, private settings: () => Settings) {}
 
+  /** Addresses that saving keeps in step with the files. */
+  ownPlaces(): { from: number; to: number }[] { return this.managed.size ? this.editor.imageRefs().filter((r) => this.managed.has(this.file(r.src)?.toLowerCase() ?? '')) : [] }
+
   take() { const { managed, waiting } = this; return { managed, waiting } }
   put({ managed, waiting }: Pictures): void { this.managed = managed; this.waiting = waiting }
 
@@ -85,16 +88,19 @@ export class ImageActions {
   private async insert(list: { from: Source; alt: string }[], pos?: number): Promise<void> {
     const place = this.place(pos)
     const out: string[] = []
-    for (const { from, alt } of list) {
-      const r = await window.cinnabar.importImage({ ...from, docPath: this.docPath(), copyTo: this.copyTo, inserted: true, place })
-      if (!r.ok) { toast(r.message ?? tr('插入图片失败', 'Could not insert the image')); continue }
-      const plain = r.src!.replace(/^<(.*)>$/, '$1')
-      const key = this.file(plain)?.toLowerCase() ?? ''
-      if (r.original !== undefined) { this.managed.set(key, { original: r.original, src: plain }); place.n++ }
-      if (r.waits) this.waiting.add(plain)
-      out.push(`![${alt}](${r.src})`)
-    }
-    if (out.length) this.editor.insertAt(out.join(' '), pos)
+    // An upload can take a while, and the user goes on meanwhile.
+    const put = this.editor.reserve(pos)
+    try {
+      for (const { from, alt } of list) {
+        const r = await window.cinnabar.importImage({ ...from, docPath: this.docPath(), copyTo: this.copyTo, inserted: true, place })
+        if (!r.ok) { toast(r.message ?? tr('插入图片失败', 'Could not insert the image')); continue }
+        const plain = r.src!.replace(/^<(.*)>$/, '$1')
+        const key = this.file(plain)?.toLowerCase() ?? ''
+        if (r.original !== undefined) { this.managed.set(key, { original: r.original, src: plain }); place.n++ }
+        if (r.waits) this.waiting.add(plain)
+        out.push(`![${alt}](${r.src})`)
+      }
+    } finally { put(out.join(' ')) }
   }
 
   insertPaths(paths: string[], pos?: number): Promise<void> {
@@ -158,12 +164,13 @@ export class ImageActions {
   /** After the first save, or a save under another folder: brings the images there. Resolves with whether the text changed. */
   async carry(from: string | null): Promise<boolean> {
     const to = this.docPath()
-    if (!to || this.editor.source || from && dirname(from).toLowerCase() === dirname(to).toLowerCase()) return false
+    if (!to || from && dirname(from).toLowerCase() === dirname(to).toLowerCase()) return false
     const old = (src: string) => localFile(src, { ...this.editor.paths(), docPath: from })
-    const chapter = chapterFinder(this.editor.view.state.doc, this.editor.inlineOptions(), this.settings().imageNaming === 'number' ? 'number' : 'chapter', this.docStem)
+    const doc = this.editor.written()
+    const chapter = chapterFinder(doc, this.editor.inlineOptions(), this.settings().imageNaming === 'number' ? 'number' : 'chapter', this.docStem)
     const counts = new Map<string, number>()
     const items = new Map<string, { src: string; waits: boolean; place: ImagePlace }>()
-    for (const r of this.editor.imageRefs()) {
+    for (const r of this.editor.imageRefs(doc)) {
       if (r.kind === 'link' || items.has(r.src) || !old(r.src)) continue
       const name = chapter(r.from)
       const n = (counts.get(name.toLowerCase()) ?? 0) + 1

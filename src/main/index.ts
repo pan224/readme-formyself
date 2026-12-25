@@ -18,7 +18,7 @@ import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, ins
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, rememberClosed, saveState, settings, state, userDir } from './store'
 import {
   allWins, answerClose, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
-  reachable, release, removeDraft, reveal, revealDoc, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
+  reachable, release, removeDraft, reveal, revealDoc, samePath, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
 } from './windows'
 
 // Tests run against a throwaway profile.
@@ -230,7 +230,7 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
       if (cut && doc.path === path) doc.mtime = cut
       throw e
     })
-    if (old && plain(old.content) !== plain(req.content)) void history.keep(path, old.content, old.mtime, strange ? undefined : req.content).catch(console.error)
+    if (old && !(req.amends && !strange) && plain(old.content) !== plain(req.content)) void history.keep(path, old.content, old.mtime, strange ? undefined : req.content).catch(console.error)
     if (doc.encoding !== file.encoding) doc.encoding = null
     attach(w, doc, file)
     refreshMenu()
@@ -299,6 +299,9 @@ function registerIpc(): void {
     const elsewhere = () => { const open = whereOpen(path); if (!open || open.doc.id === id) return false; revealDoc(open); return true }
     if (elsewhere()) return null
     try {
+      const doc = docOf(w, id)
+      // Read again, a file is still what the user has said it is.
+      if (samePath(doc.path, path)) encoding ??= doc.encoding ?? undefined
       const file = await readDoc(path, encoding)
       if (elsewhere()) return null
       docOf(w, id).encoding = encoding ?? null
