@@ -22,7 +22,9 @@ const slide = async (t, share) => {
   return async () => { await t.page.mouse.up(); await t.page.waitForTimeout(80) }
 }
 
-await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100) }, open: 'a.md', settings: { toolboxVisible: true } }, {
+/** A drawing on white, as programs export it. */
+const drawing = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="100%" height="100%" fill="#fff"/><path d="M20 180H380M20 180V20M20 160L120 90 220 120 380 30" stroke="#234" fill="none"/></svg>'
+await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart.svg': drawing, 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'small.svg': svg(200, 100) }, open: 'a.md', settings: { toolboxVisible: true } }, {
   'buttons format the selection, which stays': async (t) => {
     await t.load('one word two')
     await select(t, 'word')
@@ -385,6 +387,126 @@ await suite('toolbox', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sma
     await t.page.evaluate(() => window.__app.patch({ sidebarVisible: false }))
     await size(1100)
     assert.ok(await shown())
+  },
+  'notes and proofreading': async (t) => {
+    await t.load('# 题\n\n一句话。\n')
+    await t.caret('句话')
+    await press(t, 'remark')
+    await t.type('要核对')
+    await t.press('Enter')
+    await t.page.waitForTimeout(60)
+    assert.match(await t.text(), /^一<!-- 要核对 -->句话。$/m)
+    // Source mode has both.
+    await t.cmd('sourceMode')
+    await t.page.waitForTimeout(60)
+    assert.ok(!await button(t, 'remark').isDisabled() && await button(t, 'docLink').isDisabled())
+    await press(t, 'proofread')
+    await t.page.waitForSelector('.proof-list, #sidebar [class*=proof]')
+    assert.equal(await t.page.evaluate(() => window.__app.settings.sidebarVisible && !window.__app.editor.source), true)
+    await t.cmd('toggleSidebar')
+  },
+  'boxes of each kind, and out of them again': async (t) => {
+    const kinds = () => t.page.locator('#toolbox .tool-alerts').isVisible()
+    await t.load('一段\n\n另一段\n')
+    await t.caret('一段')
+    await t.page.waitForTimeout(60)
+    assert.ok(!await kinds())
+    await press(t, 'alert')
+    assert.equal(await t.text(), '> [!NOTE]\n> 一段\n\n另一段\n')
+    assert.ok(await kinds() && await pressed(t, 'alert') && await pressed(t, 'alert', 'note') && !await pressed(t, 'quote'))
+    await press(t, 'alert', 'warning')
+    assert.equal(await t.text(), '> [!WARNING]\n> 一段\n\n另一段\n')
+    // The one that is pressed stays so.
+    await press(t, 'alert', 'warning')
+    assert.ok(await pressed(t, 'alert', 'warning'))
+    await press(t, 'quote')
+    assert.equal(await t.text(), '> 一段\n\n另一段\n')
+    assert.ok(!await kinds() && await pressed(t, 'quote'))
+    await press(t, 'alert')
+    await press(t, 'alert')
+    assert.equal(await t.text(), '一段\n\n另一段\n')
+  },
+  'the caption of a picture is written beside it': async (t) => {
+    const field = t.page.locator('#image-words')
+    const at = async (i) => { await t.page.locator('.md-image').nth(i).click(); await t.page.waitForTimeout(80) }
+    await t.load('![chart](chart.svg)\n\n![](small.svg "题目")\n\n<img src="big.svg" alt="老的 &amp; 旧的" width="30%" />\n\n末尾\n')
+    await t.page.waitForTimeout(150)
+    // The name of a file is no caption.
+    await at(0)
+    assert.equal(await field.inputValue(), '')
+    await field.click()
+    await t.type('增益 [dB] 随温度')
+    assert.match(await t.text(), /^!\[chart\]/)
+    await t.press('Enter')
+    assert.match(await t.text(), /^!\[增益 \\\[dB\\\] 随温度\]\(chart\.svg\)$/m)
+    assert.ok(await inText(t))
+    await at(0)
+    assert.equal(await field.inputValue(), '增益 [dB] 随温度')
+    assert.match(await t.page.evaluate(() => document.querySelector('.md-image').closest('p').textContent + getComputedStyle(document.querySelector('.md-image'), '::after').content), /增益 \[dB\] 随温度/)
+    // A click on another picture ends it, and each keeps its own.
+    await field.click()
+    await field.fill('第一张')
+    await at(1)
+    assert.match(await t.text(), /^!\[第一张\]\(chart\.svg\)\n\n!\[\]\(small\.svg "题目"\)$/m)
+    assert.equal(await field.inputValue(), '')
+    await field.click()
+    await t.type('不要了')
+    await t.press('Escape')
+    assert.equal(await field.inputValue(), '')
+    assert.ok(await inText(t))
+    // Saving takes along what has been typed.
+    await at(2)
+    assert.equal(await field.inputValue(), '老的 & 旧的')
+    await field.fill('a < b & "c"')
+    await t.press('Control+s')
+    assert.match(await t.text(), /<img src="big\.svg" alt="a &lt; b & &quot;c&quot;" width="30%" \/>/)
+    await at(2)
+    assert.equal(await field.inputValue(), 'a < b & "c"')
+    // One step for undoing.
+    await t.cmd('undo')
+    assert.match(await t.text(), /alt="老的 &amp; 旧的"/)
+  },
+  'a picture is taken off the paper and put back': async (t) => {
+    await t.load('![图样](chart.svg)\n\n末尾\n')
+    await t.page.waitForSelector('.md-image.md-on-paper')
+    await t.page.locator('.md-image').click()
+    assert.ok(await pressed(t, 'imageOnPaper'))
+    await press(t, 'imageOnPaper')
+    assert.match(await t.text(), /mix-blend-mode: ?normal/)
+    assert.ok(!await pressed(t, 'imageOnPaper'))
+    await press(t, 'imageOnPaper')
+    assert.equal(await t.text(), '![图样](chart.svg)\n\n末尾\n')
+  },
+  'links to documents and formulas ask for which': async (t) => {
+    const list = () => t.page.waitForSelector('.md-suggest:not([hidden])').then((x) => x.innerText())
+    await t.load('见  一节。\n\n$$\nx=1 \\label{eq:one}\n$$\n')
+    await t.caret('见 ', 2)
+    await press(t, 'docLink')
+    assert.match(await list(), /第二篇/)
+    await t.press('Enter')
+    assert.match(await t.text(), /^见 \[第二篇\]\([^)]*第二篇\.md\) 一节。$/m)
+    await t.caret('节。', 2)
+    await press(t, 'formulaRef')
+    assert.match(await list(), /eq:one/)
+    await t.press('Enter')
+    assert.match(await t.text(), /一节。\\eqref\{eq:one\}$/m)
+    // Without a formula that has a name it says how to give one.
+    await t.load('没有公式\n')
+    await t.caret('没有')
+    await press(t, 'formulaRef')
+    assert.match(await t.page.textContent('.md-toast'), /label/)
+    assert.equal(await t.text(), '没有公式\n')
+  },
+  'the colour mixed last comes in one step': async (t) => {
+    await t.page.evaluate(() => localStorage.setItem('last-colour', '#123456'))
+    await t.load('one two\n')
+    await select(t, 'one')
+    await t.page.waitForTimeout(60)
+    await press(t, 'textColor', '#123456')
+    assert.equal(await t.text(), '<span style="color:#123456">one</span> two\n')
+    await t.cmd('undo')
+    assert.equal(await t.text(), 'one two\n')
+    await t.page.evaluate(() => localStorage.removeItem('last-colour'))
   },
   'arrow keys lead through a group': async (t) => {
     await t.load('text')

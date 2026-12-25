@@ -282,11 +282,20 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .tool-slider { display: flex; align-items: center; gap: 8px; }
 .tool-slider input { flex: 1; min-width: 0; margin: 0; accent-color: var(--primary-color); }
 .tool-slider output { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+.tool-words { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.tool-words input { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 7px; font: 12px var(--ui-font); color: var(--control-text-hover-color); background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .35); border-radius: 5px; }
+.tool-words input:focus { outline: none; border-color: var(--primary-color); }
+.tool-words input::placeholder { color: var(--control-text-color); opacity: .7; }
 .tool-links { display: flex; gap: 4px; margin-top: 6px; }
 #toolbox .tool-links button { flex: 1; font-size: 12px; box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .35); }
 .tool-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 #toolbox .tool-pairs button { justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .tool-pairs .icon { opacity: .75; }
+.tool-alerts span { font-size: 12px; line-height: 17px; border-bottom: 2px solid var(--kind); }
+/* The kinds of a box belong to the button above them. */
+#toolbox:not(.strip) .tool-drawer:has(> .tool-body .tool-alerts) { margin-top: -10px; }
+#toolbox:not(.strip) .tool-group:has(.tool-alerts) > h3 { display: none; }
+#toolbox .tool-links button[aria-pressed=true] { background: none; color: var(--control-text-hover-color); box-shadow: inset 0 0 0 1.5px var(--primary-color); }
 
 /* Folded up: one column. The buttons are the same; groups that do not fit in open beside it. */
 .tool-handle { display: none !important; }
@@ -301,7 +310,9 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .strip .tool-scroll::after { content: ''; position: sticky; bottom: 0; order: 2; flex: none; width: 100%; height: 26px; margin-top: -26px; background: linear-gradient(transparent, var(--side-bar-bg-color)); pointer-events: none; opacity: 0; }
 @container scroll-state(scrollable: bottom) { .strip .tool-scroll::after { opacity: 1; } }
 .strip .tool-scroll > .tool-drawer:first-child { border: 0; }
-.strip .tool-scroll > .tool-group > .tool-grid { grid-template-columns: 1fr; gap: 2px; }
+.strip .tool-scroll > .tool-group > :is(.tool-grid, .tool-pairs) { grid-template-columns: 1fr; gap: 2px; }
+#toolbox.strip .tool-scroll > .tool-group > .tool-pairs button { justify-content: center; padding: 0; }
+.strip .tool-scroll > .tool-group > .tool-pairs button > :not(.icon) { display: none; }
 .strip :is([data-id=superscript], [data-id=subscript], [data-id=inlineMath], [data-id=indent], [data-id=outdent]), .strip .tool-drawer.none { display: none !important; }
 #toolbox.strip .tool-handle { position: relative; display: flex !important; width: 30px; font-size: 12px; }
 .strip .tool-handle::after { content: ''; position: absolute; left: 1px; bottom: 1px; border: 2.5px solid; border-color: transparent transparent currentColor currentColor; opacity: .5; }
@@ -315,7 +326,8 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .strip .tool-body .tool-group { margin: 0; }
 .strip .tool-body .tool-group > h3 { display: block; }
 .strip .tool-body .tool-size { margin: 10px 0 0; }
-@media (max-height: 760px) { .strip .tool-scroll > .tool-group button, #toolbox.strip .tool-handle { height: 24px; } .strip .tool-scroll > * { padding: 3px 0; } }
+@media (max-height: 800px) { #toolbox:not(.strip) .tool-group { margin-bottom: 11px; } #toolbox:not(.strip) .tool-size { margin: -5px 0 11px; } #toolbox:not(.strip) .tool-drawer:has(> .tool-body .tool-alerts) { margin-top: -6px; } }
+@media (max-height: 760px) { #toolbox.strip .tool-scroll > .tool-group button, #toolbox.strip .tool-handle { height: 24px; } .strip .tool-scroll > * { padding: 3px 0; } }
 
 /* Status bar */
 #statusbar { display: flex; align-items: center; height: 26px; grid-area: 4 / 2; padding: 0 6px; overflow: hidden; font: 12px var(--ui-font); color: var(--control-text-color); user-select: none; white-space: nowrap; }

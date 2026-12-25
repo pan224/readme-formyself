@@ -7,7 +7,8 @@ import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
 import { hasInline, n } from '../editor/schema'
 import { knownGround, saysHow } from '../editor/paper'
-import { asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAttrs, withStyle, type Img } from '../editor/tags'
+import { isName } from '../editor/picture'
+import { altOf as wordsOf, asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAlt, withAttrs, withStyle, type Img } from '../editor/tags'
 import { imageFolder, mentionCounter, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
@@ -290,6 +291,18 @@ export class ImageActions {
       const next = { ...img, html: true, raw: sized(img, width), alt: img.html ? img.alt : '' }
       return isPlain(next) && !centred ? asMarkdown(next) : next.raw
     }), joined)
+  }
+
+  /** What is said about the picture under the caret, and nothing if that is only the name of its file. */
+  words(): { href: string; text: string } | null {
+    const img = this.current()
+    if (!img) return null
+    const text = wordsOf(img)
+    return { href: img.href, text: isName(text, img.href) ? '' : text }
+  }
+  /** Says something else about it, if it is still that picture. */
+  describe(href: string, text: string): void {
+    if (this.current()?.href === href) this.editor.run(editImage(this.editor, (img) => withAlt(img, text)))
   }
 
   /** Whether the picture under the caret is printed on the paper, see editor/paper.ts. Null if there is nothing to choose. */

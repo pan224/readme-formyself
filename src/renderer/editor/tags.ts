@@ -126,6 +126,17 @@ export function asMarkdown(x: Img): string {
   const title = slashes(decodeEntities(x.title)).replace(/"/g, '\\"')
   return `![${slashes(decodeEntities(x.alt)).replace(/[[\]]/g, '\\$&')}](${/[\s()]/.test(href) ? `<${href}>` : href}${title && ` "${title}"`})`
 }
+/** An image with other words for it, given as Markdown. All else it says stays. */
+export function withAlt(x: Img, words: string): string {
+  if (x.html) return withAttrs(x.raw, { alt: words.replace(/&(?=#?\w+;)/g, '&amp;').replace(/</g, '&lt;') })
+  const rest = x.raw.slice(2 + x.alt.length)
+  // One by reference is called by its words, unless it says more.
+  const to = /^\](?:\[\])?$/.test(rest) ? `][${x.alt}]` : rest
+  // Backslashes at the end would take the bracket with them, so each is written twice.
+  return `![${words.replace(/(?<!\\)((?:\\\\)*)(?=[[\]])/g, '$1\\').replace(/\\+$/, '$&$&')}${to}`
+}
+/** The words for an image as they are given to `withAlt`. */
+export const altOf = (x: Img): string => (x.html ? decodeEntities(x.alt) : x.alt.replace(/\\([[\]])/g, '$1').replace(/(\\+)\1$/, '$1'))
 /** An image Markdown can write as well: nothing is said about it but its address and texts. */
 export const isPlain = (x: Img): boolean => !x.html || Object.keys(rawAttrs(x.raw)).every((k) => k === 'src' || k === 'alt' || k === 'title')
 

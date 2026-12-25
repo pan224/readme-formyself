@@ -39,7 +39,7 @@ export const captionText = ({ text, numbered }: Caption, number: number): string
 
 /** The name of a file, or what programs call their pictures: that says nothing to a reader. */
 const NO_WORDS = /^(?:(?:image|img|picture|pic|photo|screenshot|screen shot|pasted image|clipboard|snipaste|untitled|dsc|mmexport|wx|qq|图片|图像|照片|截图|截屏|屏幕截图|屏幕快照|微信图片|微信截图|企业微信截图|无标题|未命名)?[\s\d_().:：年月日时分秒-]*)$|\.(?:png|jpe?g|gif|webp|svg|bmp|avif|tiff?)$/i
-function isName(alt: string, href: string): boolean {
+export function isName(alt: string, href: string): boolean {
   if (NO_WORDS.test(alt)) return true
   // Inserted pictures are called like their file. If that is a word or a sentence in Chinese, it was meant to be read.
   if (/[\u3400-\u9fff]/.test(alt)) return false

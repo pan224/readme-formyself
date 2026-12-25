@@ -123,6 +123,8 @@ export interface FormatState {
   size: string | null
   align: Align | null
   inTable: boolean
+  /** The kind of the box the text stands in, such as `warning`. */
+  alert: string | null
   /** The picture at the caret, and whether the text gives it a size. */
   image: { sized: boolean } | null
 }
@@ -140,7 +142,7 @@ export function formatAt(state: EditorState, ctx: LiveContext): FormatState {
   const $from = parts.length ? state.doc.resolve(parts[0].start + parts[0].from) : selection.$from
   const node = $from.parent
   const inTable = inOneTable(state)
-  const out: FormatState = { text: parts.length > 0 || hasInline(node), single: !!inlineContext(state, ctx), block: null, on: new Set(), color: null, size: null, align: 'left', inTable, image: null }
+  const out: FormatState = { text: parts.length > 0 || hasInline(node), single: !!inlineContext(state, ctx), block: null, on: new Set(), color: null, size: null, align: 'left', inTable, alert: null, image: null }
   if (node.type === n.paragraph) out.block = 'paragraph'
   else if (node.type === n.heading) out.block = `heading${node.attrs.level}`
   else if (node.type === n.fence) out.block = 'codeBlock'
@@ -173,7 +175,8 @@ export function formatAt(state: EditorState, ctx: LiveContext): FormatState {
     if (size !== out.size) out.size = null
   })
   if (list) out.on.add(list.node.type === n.ordered_list ? 'orderedList' : list.node.firstChild!.attrs.checked === null ? 'bulletList' : 'taskList')
-  if (ancestor($from, (x) => x.type === n.blockquote)) out.on.add('quote')
+  const quote = ancestor($from, (x) => x.type === n.blockquote)
+  if (quote) { out.on.add('quote'); out.alert = quote.node.attrs.alert }
 
   const hit = hasInline(node) ? imageAt(treeAt(state, node, ctx), $from.parentOffset) : null
   const img = hit && imageOf(node.textContent, hit)

@@ -18,7 +18,7 @@ import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { escapeHtml } from './editor/entities'
-import { insertRemark, NEW_REMARK } from './editor/margin'
+import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
 import { basename, dirname, isInside, linkAddress, relativePath, stem } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
@@ -221,6 +221,9 @@ export class App {
       previewWidth: (percent) => this.images.preview(percent),
       endPreview: () => this.images.endPreview(),
       setWidth: (percent, joined) => this.images.resize(percent, joined),
+      words: () => this.images.words(),
+      describe: (href, text) => this.images.describe(href, text),
+      onPaper: () => this.images.onPaper(),
       textSize: () => { const { node } = this.editor.view.domAtPos(this.editor.view.state.selection.from); const el = node instanceof Element ? node : node.parentElement!; return parseFloat(getComputedStyle(el.closest('p, h1, h2, h3, h4, h5, h6, th, td') ?? el).fontSize) },
       focusEditor: () => this.editor.focus(),
       toggle: () => this.run('toggleToolbox')
@@ -1060,6 +1063,13 @@ export class App {
   }
 
   /** The folder whose documents belong together with the one in view. */
+  /** Asks which document to link to, as `[[` does when it is typed. */
+  private async linkDocument(): Promise<void> {
+    const root = this.docsRoot()
+    const files = root ? await window.cinnabar.fileNames(root) : []
+    if (files.some((p) => !samePath(p, this.file.path))) this.editor.run(insertAsk(this.editor, '[['))
+    else toast(root ? tr('这个文件夹里没有别的文档。', 'There is no other document in this folder.') : tr('先保存文档，才能链接到旁边的文档。', 'Save the document first, so that it can link to those beside it.'))
+  }
   private docsRoot(): string | null {
     const { file: { path }, sidebar: { folder } } = this
     return folder && (!path || isInside(path, folder)) ? folder : path && dirname(path)
@@ -1284,6 +1294,11 @@ export class App {
       cm.dispatch({ changes: { from: at, insert: NEW_REMARK }, selection: { anchor: at + 5 }, scrollIntoView: true, userEvent: 'input' })
       cm.focus()
     },
+    formulaRef: this.visual(() => {
+      if (equationsOf(this.editor.view.state).labels.size) return this.editor.run(insertAsk(this.editor, '\\eqref{', '}'))
+      toast(tr('先在公式里写上 \\label{eq:名字}，正文里才能引用它。', 'Write \\label{eq:name} into a formula first, so that the text can refer to it.'), undefined, 6000)
+    }),
+    docLink: this.visual(() => this.hold(this.linkDocument())),
     underline: this.html('u', 'ins'),
     // With the Markdown extension turned off, fall back to HTML that every renderer understands.
     highlight: () => (this.settings.highlight ? this.wrap('==', '==', either('mark', 'mark'), { tag: 'mark' }) : this.html('mark'))(),
@@ -1365,6 +1380,8 @@ export class App {
 
   /** Runs a command by id. False means it did not apply and the key may do its default action. */
   run(id: string, arg?: unknown): boolean {
+    // What was typed beside the picture belongs to the text that is saved now, for example.
+    this.toolbox.finishWords()
     const m = /^heading([1-6])$/.exec(id)
     const handler = m ? this.pm(cmd.setHeading(Number(m[1]))) : this.handlers[id]
     if (!handler) { window.cinnabar.mainCommand(id, arg); return true }

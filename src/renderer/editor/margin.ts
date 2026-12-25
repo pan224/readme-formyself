@@ -281,6 +281,21 @@ function removeRemark(view: EditorView, anchor: Element, opts: InlineOptions): v
 
 export const NEW_REMARK = '<!--  -->'
 /** Begins a note at the caret, or behind what is selected. */
+/** The next place where something can be written: not in code, in a formula or in the address of a link. */
+function behind(tree: InlineNode[], at: number): number {
+  return nodesAt(tree, at).filter((x) => x.from < at && at < x.to && ['code', 'math', 'link', 'image', 'autolink', 'url', 'footnote', 'ref', 'comment', 'htmltag', 'entity', 'emoji'].includes(x.type)).at(-1)?.to ?? at
+}
+
+/** Writes what brings a list to choose from up, such as `[[`, with the caret where that is asked for. */
+export const insertAsk = (ctx: LiveContext, sign: string, end = ''): Command => (state, dispatch) => {
+  const { $from, $to } = state.selection
+  if (!$from.sameParent($to) || !hasInline($to.parent)) return false
+  const at = $to.start() + behind(treeAt(state, $to.parent, ctx), $to.parentOffset)
+  const tr = state.tr.insertText(sign + end, at)
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at + sign.length)).scrollIntoView())
+  return true
+}
+
 export const insertRemark = (ctx: LiveContext): Command => (state, dispatch) => {
   const { $to } = state.selection
   const { parent } = $to
@@ -288,10 +303,7 @@ export const insertRemark = (ctx: LiveContext): Command => (state, dispatch) => 
   const select = (tr: typeof state.tr, at: number) => dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at + 5)).scrollIntoView())
   // At the beginning of a line it would make HTML of the whole paragraph.
   if (!parent.content.size && parent.type === n.paragraph) { select(state.tr.replaceWith($to.before(), $to.after(), n.html_block.create(null, state.schema.text(NEW_REMARK))), $to.before() + 1); return true }
-  const tree = treeAt(state, parent, ctx)
-  let at = $to.parentOffset
-  const inside = nodesAt(tree, at).filter((x) => x.from < at && at < x.to && ['code', 'math', 'link', 'image', 'autolink', 'url', 'footnote', 'ref', 'comment', 'htmltag', 'entity', 'emoji'].includes(x.type)).at(-1)
-  if (inside) at = inside.to
+  let at = behind(treeAt(state, parent, ctx), $to.parentOffset)
   if (!parent.textContent.slice(0, at).trim()) at = parent.content.size
   select(state.tr.insertText(NEW_REMARK, $to.start() + at), $to.start() + at)
   return true

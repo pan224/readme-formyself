@@ -99,14 +99,14 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       ]),
       sub(tr('对齐', 'Alignment'), [cmd('align', tr('靠左', 'Left'), 'left'), cmd('align', tr('居中', 'Centre'), 'center'), cmd('align', tr('靠右', 'Right'), 'right')]), sep,
       cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')), sep,
-      sub(tr('警告框', 'Alert'), ([['note', '备注'], ['tip', '提示'], ['important', '重要'], ['warning', '警告'], ['caution', '注意']] as const)
+      sub(tr('提示框', 'Alert'), ([['note', '备注'], ['tip', '提示'], ['important', '重要'], ['warning', '警告'], ['caution', '注意']] as const)
         .map(([a, z]) => cmd('alert', tr(z, a[0].toUpperCase() + a.slice(1)), a))), sep,
       cmd('quote', tr('引用', 'Quote')), sep,
       cmd('orderedList', tr('有序列表', 'Ordered List')), cmd('bulletList', tr('无序列表', 'Unordered List')), cmd('taskList', tr('任务列表', 'Task List')),
       sub(tr('任务状态', 'Task Status'), [cmd('taskToggle', tr('切换任务状态', 'Toggle Task Status')), cmd('taskDone', tr('标记为已完成', 'Mark as Complete')), cmd('taskUndone', tr('标记为未完成', 'Mark as Incomplete'))]),
       sub(tr('列表缩进', 'List Indentation'), [cmd('indent', tr('增加缩进', 'Indent')), cmd('outdent', tr('减少缩进', 'Outdent'))]), sep,
       cmd('insertBefore', tr('在上方插入段落', 'Insert Paragraph Before')), cmd('insertAfter', tr('在下方插入段落', 'Insert Paragraph After')), sep,
-      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), cmd('remark', tr('批注', 'Note to Myself')), sep,
+      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), cmd('remark', tr('批注', 'Note to Myself')), cmd('formulaRef', tr('引用公式…', 'Refer to a Formula…')), sep,
       cmd('hr', tr('水平分割线', 'Horizontal Line')), cmd('toc', tr('内容目录', 'Table of Contents')), cmd('frontMatter', 'YAML Front Matter')
     ]),
     sub(tr('格式(&O)', 'F&ormat'), [
@@ -114,7 +114,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('inlineMath', tr('内联公式', 'Inline Math')), cmd('strike', tr('删除线', 'Strike')), cmd('highlight', tr('高亮', 'Highlight')),
       cmd('superscript', tr('上标', 'Superscript')), cmd('subscript', tr('下标', 'Subscript')), cmd('comment', tr('注释', 'Comment')),
       sub(tr('文字颜色', 'Text Colour'), [cmd('textColor', tr('默认颜色', 'Default Colour'), null), sep, ...textColors().map((c) => cmd('textColor', c.label, c.value))]), sep,
-      cmd('link', tr('超链接', 'Hyperlink')), sub(tr('链接操作', 'Link Actions'), [cmd('openLink', tr('打开链接', 'Open Link')), cmd('copyLink', tr('复制链接地址', 'Copy Link Address'))]),
+      cmd('link', tr('超链接', 'Hyperlink')), cmd('docLink', tr('链接到文档…', 'Link to a Document…')), sub(tr('链接操作', 'Link Actions'), [cmd('openLink', tr('打开链接', 'Open Link')), cmd('copyLink', tr('复制链接地址', 'Copy Link Address'))]),
       sub(tr('图像', 'Image'), [
         cmd('image', tr('插入图片', 'Insert Image')), cmd('localImage', tr('插入本地图片…', 'Insert Local Images…')), sep,
         sub(tr('插入本地图片时', 'When Insert Local Image'), [

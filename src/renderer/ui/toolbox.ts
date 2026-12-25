@@ -20,6 +20,11 @@ export interface ToolboxHost {
   /** Puts the picture back as it was. */
   endPreview(): void
   setWidth(percent: number, joined: boolean): void
+  /** What the picture at the caret is said to be. */
+  words(): { href: string; text: string } | null
+  describe(href: string, text: string): void
+  /** Whether that picture is printed on the paper; null if there is nothing to choose. */
+  onPaper(): boolean | null
   /** Size of the text around the caret without a size of its own, in pixels. */
   textSize(): number
   focusEditor(): void
@@ -30,13 +35,14 @@ export interface ToolboxHost {
 export type ToolboxForm = 'full' | 'strip' | null
 
 /** Commands on whole texts that source mode has too. */
-const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage'])
+const IN_SOURCE = new Set(['strong', 'em', 'underline', 'strike', 'highlight', 'code', 'superscript', 'subscript', 'textColor', 'link', 'localImage', 'remark', 'proofread'])
 const SIZES = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 
 /** What is done with one click; other groups stay open for the next one. */
-const ONCE = '.tool-styles button, .tool-colors button, .tool-insert button'
+const ONCE = '.tool-styles button, .tool-colors button, .tool-insert button, .tool-alerts button'
 
-interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
+/** `act`: what a click does, if that is not the command alone. */
+interface Tool { el: HTMLButtonElement; id: string; arg?: unknown; act?: () => void; on?: (s: FormatState) => boolean; can: (s: FormatState) => boolean }
 
 /** A group that the strip shows as one button. */
 interface Drawer { handle: HTMLButtonElement; body: HTMLElement }
@@ -64,6 +70,11 @@ export class Toolbox {
   private pictures: HTMLElement
   private picture: HTMLElement
   private tables: HTMLElement
+  private alerts: HTMLElement
+  /** The words for the picture, and which one they are for while they are typed. */
+  private words: HTMLInputElement
+  private wordsFor: string | null = null
+  private onPaper: HTMLButtonElement
   private sizeNow = 100
 
   constructor(private el: HTMLElement, private host: ToolboxHost) {
@@ -102,8 +113,7 @@ export class Toolbox {
     this.custom.oninput = () => { picked = this.custom.value }
     this.custom.onblur = apply
     this.custom.onchange = () => { apply(); this.shut(); host.focusEditor() }
-    this.again = this.tool('textColor', tr('上次调的颜色', 'The last colour you mixed'), h('span', { className: 'tool-color', ariaHidden: 'true' }), { arg: '', on: (s) => plainColour(s.color) === this.again.dataset.arg, can: text })
-    this.again.onclick = () => host.run('textColor', this.again.dataset.arg)
+    this.again = this.tool('textColor', tr('上次调的颜色', 'The last colour you mixed'), h('span', { className: 'tool-color', ariaHidden: 'true' }), { arg: '', act: () => host.run('textColor', this.again.dataset.arg), on: (s) => plainColour(s.color) === this.again.dataset.arg, can: text })
     const none = this.tool('textColor', tr('默认颜色', 'Default colour'), h('span', { className: 'tool-nocolor', ariaHidden: 'true' }), { arg: null, on: (s) => !s.color, can: text })
     const colors = textColors().map(({ value, label }) => {
       const dot = h('span', { className: 'tool-color', ariaHidden: 'true' })
@@ -128,12 +138,25 @@ export class Toolbox {
     }
     this.slider.onkeydown = (e) => { if (e.key === 'Escape' && this.dragging) { e.stopPropagation(); cancelled = true; host.endPreview(); this.readWidth() } }
     this.ownSize = h('button', { type: 'button', onclick: () => host.run('imageWidth', 0) }, tr('原始大小', 'Original size'))
-    this.pictures = h('div', { className: 'tool-picture' }, h('div', { className: 'tool-slider' }, h('label', { htmlFor: 'image-width' }, tr('宽度', 'Width')), this.slider, this.width),
-      h('div', { className: 'tool-links' }, this.ownSize, h('button', { type: 'button', onclick: () => host.run('imageReveal') }, tr('打开位置', 'Show file'))))
+    this.words = h('input', { type: 'text', id: 'image-words', spellcheck: false, autocomplete: 'off', placeholder: tr('写在图片下方', 'Shown below it') })
+    this.words.oninput = () => { this.wordsFor ??= host.words()?.href ?? null }
+    this.words.onchange = () => this.finishWords()
+    // Before the click moves the caret to another picture.
+    window.addEventListener('pointerdown', (e) => { if (e.target !== this.words) this.finishWords() }, true)
+    this.onPaper = h('button', { type: 'button', data: { id: 'imageOnPaper' }, title: tr('白底的图去掉白底，和页面融在一起', 'A white ground gives way to the paper of the page'), onclick: () => host.run('imageOnPaper') }, tr('融入纸面', 'On paper'))
+    this.pictures = h('div', { className: 'tool-picture' }, h('div', { className: 'tool-words' }, h('label', { htmlFor: 'image-words' }, tr('说明', 'Caption')), this.words), h('div', { className: 'tool-slider' }, h('label', { htmlFor: 'image-width' }, tr('宽度', 'Width')), this.slider, this.width),
+      h('div', { className: 'tool-links' }, this.ownSize, this.onPaper, h('button', { type: 'button', onclick: () => host.run('imageReveal') }, tr('打开位置', 'Show file'))))
     const inTable = (id: string, label: string) => this.tool(id, label, label, { can: (s) => s.inTable })
     this.tables = this.drawer(tr('表格', 'Table'), icon('table'), this.group(tr('表格', 'Table'), 'tool-pairs',
       inTable('tableRowAbove', tr('上方加行', 'Row above')), inTable('tableRowBelow', tr('下方加行', 'Row below')), inTable('tableColBefore', tr('左侧加列', 'Column before')), inTable('tableColAfter', tr('右侧加列', 'Column after')),
       inTable('tableDeleteRow', tr('删除行', 'Delete row')), inTable('tableDeleteCol', tr('删除列', 'Delete column'))))
+
+    this.alerts = this.drawer(tr('提示框的种类', 'Kind of box'), icon('alert'), this.group(tr('提示框', 'Box'), 'tool-grid tool-alerts', ...ALERTS().map(([kind, label]) => {
+      const name = h('span', null, label)
+      name.style.setProperty('--kind', `var(--alert-${kind})`)
+      // The command makes a plain quote of a box of the same kind.
+      return this.tool('alert', label, name, { arg: kind, act: () => { if (host.state()?.alert !== kind) host.run('alert', kind) }, on: (s) => s.alert === kind, can: (s) => s.alert !== null })
+    })))
 
     const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
     this.smaller = step(-1, tr('减小字号', 'Smaller text'), '−')
@@ -154,13 +177,17 @@ export class Toolbox {
           h('div', { className: 'tool-size', role: 'group', ariaLabel: tr('字号', 'Text size') }, h('span', null, tr('字号', 'Size')), this.smaller, this.size, this.larger)),
         this.group(tr('段落', 'Paragraph'), 'tool-grid',
           align('left', tr('靠左', 'Align left')), align('center', tr('居中', 'Centre')), align('right', tr('靠右', 'Align right')), pic('outdent', tr('减少缩进', 'Outdent'), { on: undefined, can: inList }), pic('indent', tr('增加缩进', 'Indent'), { on: undefined, can: inList }),
-          pic('bulletList', tr('无序列表', 'Bulleted list'), { can: outsideTable }), pic('orderedList', tr('有序列表', 'Numbered list'), { can: outsideTable }), pic('taskList', tr('任务列表', 'Task list'), { can: outsideTable }), pic('quote', tr('引用', 'Quote'), { can: outsideTable })),
-        this.picture = this.drawer(tr('图片大小', 'Picture size'), icon('image'), h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures)),
+          pic('bulletList', tr('无序列表', 'Bulleted list'), { can: outsideTable }), pic('orderedList', tr('有序列表', 'Numbered list'), { can: outsideTable }), pic('taskList', tr('任务列表', 'Task list'), { can: outsideTable }), 
+          pic('quote', tr('引用', 'Quote'), { can: outsideTable, on: (s) => s.on.has('quote') && !s.alert, act: () => { const kind = host.state()?.alert; if (kind) host.run('alert', kind); else host.run('quote') } }),
+          pic('alert', tr('提示框', 'Box'), { arg: undefined, can: outsideTable, on: (s) => s.alert !== null, act: () => (host.state()?.alert ? host.run('quote') : host.run('alert', 'note')) })),
+        this.alerts,
+        this.group(tr('审阅', 'Review'), 'tool-pairs', wide('remark', tr('批注', 'Note'), 'remark', { can: text }), wide('proofread', tr('校对', 'Proofread'), 'proof')),
+        this.picture = this.drawer(tr('图片', 'Picture'), icon('image'), h('section', { className: 'tool-group' }, h('h3', null, tr('图片', 'Picture')), this.hint, this.pictures)),
         this.drawer(tr('插入', 'Insert'), icon('plus'), this.group(tr('插入', 'Insert'), 'tool-pairs tool-insert',
-          wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents')))),
+          wide('link', tr('链接', 'Link'), 'link', { can: single }), wide('localImage', tr('图片', 'Picture'), 'image'), wide('table', tr('表格', 'Table')), wide('codeBlock', tr('代码块', 'Code block'), 'codeBlock', source('codeBlock')), wide('mathBlock', tr('公式块', 'Formula'), 'formula', source('mathBlock')), wide('footnote', tr('脚注', 'Footnote'), 'footnote', { can: single }), wide('docLink', tr('文档链接', 'Document'), 'docLink', { can: single }), wide('formulaRef', tr('引用公式', 'Formula no.'), 'formulaRef', { can: single }), wide('hr', tr('分割线', 'Divider')), wide('toc', tr('目录', 'Contents')))),
         this.tables))
     // They come and go with the caret; at the end of the strip they push nothing aside.
-    for (const late of [this.picture, this.tables]) late.classList.add('late')
+    for (const late of [this.picture, this.alerts, this.tables]) late.classList.add('late')
     this.show(null)
   }
 
@@ -216,7 +243,7 @@ export class Toolbox {
   private key(id: string): string { const k = this.host.keys[id]; return k ? ` (${k})` : '' }
 
   private tool(id: string, label: string, content: Node | string | (Node | string)[], o: Partial<Tool>): HTMLButtonElement {
-    const el = h('button', { type: 'button', ariaLabel: label, title: label + this.key(id), data: { id, ...(typeof o.arg === 'string' ? { arg: o.arg } : {}) }, onclick: () => this.host.run(id, o.arg) }, ...[content].flat())
+    const el = h('button', { type: 'button', ariaLabel: label, title: label + this.key(id), data: { id, ...(typeof o.arg === 'string' ? { arg: o.arg } : {}) }, onclick: o.act ?? (() => this.host.run(id, o.arg)) }, ...[content].flat())
     this.tools.push({ el, id, arg: o.arg, on: o.on, can: o.can! })
     return el
   }
@@ -228,6 +255,15 @@ export class Toolbox {
 
   /** In a group the arrow keys lead from button to button; Tab leads to the next group. */
   private onKey(e: KeyboardEvent): void {
+    if (e.target === this.words) {
+      if (e.isComposing || e.key !== 'Enter' && e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Enter') this.finishWords()
+      else { this.wordsFor = null; this.readWords() }
+      this.host.focusEditor()
+      return
+    }
     if (e.key === 'Escape') { e.stopPropagation(); this.shut(); this.host.focusEditor(); return }
     // No letter means anything here, so it is meant for the text.
     if ((e.key.length === 1 && e.key !== ' ' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) { this.shut(); this.host.focusEditor(); return }
@@ -254,6 +290,20 @@ export class Toolbox {
     this.slider.disabled = width === null
     if (width !== null) { this.slider.value = String(width); this.showWidth(width) } else this.width.textContent = ''
   }
+
+  /** Puts what was typed about the picture into the text. */
+  finishWords(): void {
+    if (this.wordsFor === null) return
+    const href = this.wordsFor
+    this.wordsFor = null
+    this.host.describe(href, this.words.value.trim())
+  }
+  private readWords(): void {
+    if (this.wordsFor !== null) return
+    const text = this.host.words()?.text ?? ''
+    if (this.words.value !== text) this.words.value = text
+  }
+
   private showWidth(percent: number): void { this.width.textContent = `${percent}%` }
 
   /** A size from the text in percent of the text around it. */
@@ -296,10 +346,17 @@ export class Toolbox {
     const picture = !!s?.image
     this.pictures.hidden = !picture
     this.hint.hidden = picture
-    setText(this.hint, s ? tr('点一下图片，这里就能调大小。', 'Click a picture to resize it here.') : tr('源代码模式下不能调图片大小。', 'Pictures cannot be resized in source mode.'))
+    setText(this.hint, s ? tr('点一下图片，这里就能调整它。', 'Click a picture to change it here.') : tr('源代码模式下不能在这里调图片。', 'Pictures cannot be changed here in source mode.'))
     if (picture && !this.dragging) this.readWidth()
+    if (picture) {
+      this.readWords()
+      const on = this.host.onPaper()
+      this.onPaper.disabled = on === null
+      this.onPaper.ariaPressed = String(!!on)
+    }
     this.ownSize.disabled = !s?.image?.sized
     this.tables.hidden = !s?.inTable
+    this.alerts.hidden = !s?.alert
     this.picture.classList.toggle('none', !picture)
     setText(this.styleName, /^heading/.test(s?.block ?? '') ? `H${s!.block!.slice(7)}` : tr('正文', 'Body'))
     const ink = own ?? ''
@@ -317,6 +374,7 @@ export class Toolbox {
 /** Putting the same text there again would cost a new layout. */
 const setText = (el: HTMLElement, text: string) => { if (el.textContent !== text) el.textContent = text }
 
+const ALERTS = (): [string, string][] => [['note', tr('备注', 'Note')], ['tip', tr('提示', 'Tip')], ['important', tr('重要', 'Important')], ['warning', tr('警告', 'Warning')], ['caution', tr('注意', 'Caution')]]
 const inList = (s: FormatState) => ['bulletList', 'orderedList', 'taskList'].some((id) => s.on.has(id))
 const outsideTable = (s: FormatState) => s.text && !s.inTable
 
