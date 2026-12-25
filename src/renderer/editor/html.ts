@@ -35,9 +35,11 @@ export interface HtmlOptions {
   pictures?: { captions: boolean; numbers: boolean; ground?(src: string): Ground | null }
 }
 
+/** Word knows neither numbers of formulas nor lines that shall have none. Pandoc drops the first, and leaves a formula with the others as it is. */
+const spelledOut = (tex: string): string => tex.replace(/\\(?:notag|nonumber)(?![a-zA-Z])/g, '').replace(/\\tag(\*?)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_m, bare, x) => ` \\qquad \\text{${bare ? x : `(${x})`}}`)
 /** A formula, rendered or as Pandoc reads it. */
 const mathHtml = (tex: string, display: boolean, o: HtmlOptions): string =>
-  o.convert ? `<script type="math/tex${display ? '; mode=display' : ''}">${tex.replace(/<\/(?=script)/gi, '< /')}</script>` : renderMath(tex, display)
+  o.convert ? `<script type="math/tex${display ? '; mode=display' : ''}">${(o.latex ? tex : spelledOut(tex)).replace(/<\/(?=script)/gi, '< /')}</script>` : renderMath(tex, display)
 
 /** Attributes for an inline element written as raw HTML, reduced to safe presentational ones. */
 export function styleAttrs(tag: string, raw: string | undefined): Record<string, string> {

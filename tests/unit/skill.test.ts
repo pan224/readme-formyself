@@ -33,6 +33,18 @@ describe('the skill for other programs', () => {
     expect(existsSync(join(home, '.claude/skills/other'))).toBe(true)
     expect(binned).toEqual([])
   })
+  it('stays where programs share a folder, as long as one of them wants it', async () => {
+    mkdirSync(join(home, '.agents/skills'), { recursive: true })
+    mkdirSync(join(home, '.claude'))
+    symlinkSync(join(home, '.agents/skills'), join(home, '.claude/skills'), 'junction')
+    const s = make()
+    expect(await s.set(['claude'])).toEqual([])
+    expect(readFileSync(at('SKILL.md'), 'utf8')).toBe('one\n')
+    expect(await s.set(['codex'])).toEqual([])
+    expect(readFileSync(at('SKILL.md'), 'utf8')).toBe('one\n')
+    expect(await s.set([])).toEqual([])
+    expect(existsSync(at())).toBe(false)
+  })
   it('knows the programs whose folders others read', () => {
     const tools = toolsIn('H')
     const ids = new Set(tools.map((t) => t.id))

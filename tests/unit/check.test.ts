@@ -16,10 +16,10 @@ const said = (text: string, proof = false) => check(text, disk, proof).map((f) =
 describe('the checker for documents', () => {
   it('says nothing about what is right', () => {
     expect(said([
-      '---', 'title: 对', '---', '', '# 对', '', '[toc]', '', '见式 \\eqref{eq:a} 和注[^一]，精度约 3~5 m，10^3 个，`$ x $`，花了 $5 和 $10。来源[3][4]。', '',
+      '---', 'title: 对', '---', '', '# 对', '', '[toc]', '', '见式 \\eqref{eq:a} 和注[^一]，精度约 3~5 m，常温~高温、低温~常温，10^3 个，电压 $U_{\\text{输出}}$ 和 $电压=5$，`$ x $`，花了 $5 和 $10。来源[3][4]。', '',
       '$$', 'a = \\sqrt{b} \\label{eq:a}', '$$', '', '[这里](#对)、[那里](别的.md#4-agc--自动增益)、[公式](#eq-eq-a)、[网](https://a.b)、[规][范]。', '', '[范]: https://a.b', '',
       '![一张图](图/a.png)', '', '| 甲 | 乙 |', '| :-- | --: |', '| `a\\|b` | 1.25 |', '| $\\|x\\|$ | 10.5 |', '', '> [!NOTE]', '> 注', '', '<div align="center">', '', '**粗**', '', '</div>', '',
-      '```mermaid', 'graph LR', '  A["甲（一）"] --> B[(库)]', '```', '', '正文<!-- 记 -->。', '', '[^一]: 注', ''
+      '```mermaid', 'graph LR', '  A["甲（一）"] --> B[(库)]', '  B -- 是(默认) --> C{"满意(否)"}', '  subgraph 模块 ["模块 (一)"]', '  D([x])', '  end', '  C -->|"a(b)"| End[结束]', '```', '', '```mermaid', 'sequenceDiagram', '  A->>B: 发送；接收(1) #35; 甲', '```', '', '正文<!-- 记 -->。', '', '[^一]: 注', ''
     ].join('\n'), true)).toEqual([])
   })
   it.each<[string, string, number, string, RegExp]>([
@@ -43,6 +43,16 @@ describe('the checker for documents', () => {
     ['a block of code without its end', '甲\n\n```js\na\n', 3, 'error', /没有结束/],
     ['a comment without its end', '甲\n\n<!-- 记\n\n乙\n', 3, 'error', /注释没有/],
     ['brackets in a diagram', '```mermaid\ngraph LR\n  A[甲(一)] --> B\n```\n', 3, 'error', /加引号/],
+    ['brackets in a diamond', '```mermaid\ngraph LR\n  B --> A{满意(否)} --> B\n```\n', 3, 'error', /\{"满意\(否\)"\}/],
+    ['brackets in a circle', '```mermaid\ngraph LR\n  A((开始(1))) --> B\n```\n', 3, 'error', /\(\("开始\(1\)"\)\)/],
+    ['brackets at an arrow', '```mermaid\ngraph LR\n  B -->|是(默认)| C\n```\n', 3, 'error', /\|"是\(默认\)"\|/],
+    ['brackets in the title of a group', '```mermaid\ngraph LR\n  subgraph 模块 (一)\n  D\n  end\n```\n', 3, 'error', /subgraph 名字/],
+    ['a node with the name of a key word', '```mermaid\ngraph LR\n  A --> end[结束]\n```\n', 3, 'error', /关键字/],
+    ['an end too many', '```mermaid\ngraph LR\n  A --> B\n  end\n```\n', 4, 'error', /多了一个 end/],
+    ['a semicolon in a message', '```mermaid\nsequenceDiagram\n  A->>B: 发送; 接收\n```\n', 3, 'error', /分号/],
+    ['a blank in an address', '[链接](sub/other doc.md)\n', 1, 'error', /写成 \[链接\]\(<sub\/other doc\.md>\)/],
+    ['names of variables that become a formula', '设 $PATH和$HOME\n', 1, 'warn', /成了公式/],
+    ['a blank before the last sign of a formula', '设 $\\alpha $ 为角\n', 1, 'error', /不能有空格/],
     ['a diagram of no kind', '```mermaid\nfoo\n```\n', 2, 'error', /不认识/],
     ['a timing diagram that cannot be read', '甲\n\n```wavedrom\n{ signal: [\n  { name: "a", wave: "p" }\n  { name: "b", wave: "p" }\n] }\n```\n', 6, 'error', /时序图画不出来：第 3 列的 \{ 读不懂/],
     ['an arrow in a timing diagram that is not drawn', '```wavedrom\n{ signal: [\n  { name: "a", wave: "01", node: "a" }\n], edge: ["a->c"] }\n```\n', 4, 'error', /点 c 不在/],

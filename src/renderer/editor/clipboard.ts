@@ -6,6 +6,7 @@ import type { EditorView } from 'prosemirror-view'
 import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import { texOfMathml } from './mathml'
 import { parseMarkdown } from './parse'
 import { plainText } from './plain-text'
 import { Serializer, type SerializeOptions } from './serialize'
@@ -38,6 +39,61 @@ function own(state: EditorState, later: { from: number; to: number }[]): EditorS
   return EditorState.create({ doc: tr.doc, selection: tr.selection })
 }
 
+/** Stands for a `$` in the words of a page until all of it is there, for only then it is known whether two of them make a formula. */
+const MONEY = '\ue37d'
+function withMoney(text: string): string {
+  if (!text.includes(MONEY)) return text
+  return text.split(/(\n[ \t]*\n)/).map((part) => {
+    if (!part.includes(MONEY)) return part
+    const plain = part.replaceAll(MONEY, '$')
+    const own = (i: number) => part[i] === MONEY
+    let math = /^[ \t]*\$\$/m.test(plain)
+    const look = (list: InlineNode[]) => { for (const x of list) { if (x.type === 'math' || x.type === 'ref') { for (let i = x.from; i < x.to; i++) if (own(i)) math = true } look(x.children) } }
+    look(parseInline(plain, { math: true, sub: false, sup: false, highlight: false, refs: new Map() }))
+    return math ? part.replaceAll(MONEY, '\\$') : plain
+  }).join('')
+}
+
+/** Word writes its lists as paragraphs with the sign before them as text. */
+function wordLists(body: HTMLElement): void {
+  const about = (el: Element | null): { level: number; list: string } | null => {
+    const m = el && /^P$|^DIV$/.test(el.nodeName) ? /mso-list:\s*(l\d+)\s+level(\d)/i.exec(el.getAttribute('style') ?? '') : null
+    return m && { level: Number(m[2]), list: m[1] }
+  }
+  /** What the sign says: a number to begin with, or 0 for one that counts nothing. */
+  const startOf = (el: Element): number | null => {
+    const sign = [...el.querySelectorAll('[style]')].find((x) => /mso-list:\s*ignore/i.test(x.getAttribute('style')!))?.textContent?.replace(/[\s\u00a0]+/g, '') ?? ''
+    const count = /^[（(]?(\d{1,3}|[a-z]|[ivx]+|[一二三四五六七八九十]+)[)）.、．]$/i.exec(sign)?.[1]
+    // 1.1 or 第一条: what others refer to must stay.
+    if (!count) return sign.length > 1 ? null : 0
+    const han = '一二三四五六七八九十'.indexOf(count) + 1
+    return /\d/.test(count) ? Number(count) : han || (count.length === 1 && !/^[ivx]$/i.test(count) ? count.toLowerCase().charCodeAt(0) - 96 : 1)
+  }
+  for (const first of [...body.querySelectorAll('[style*="mso-list" i]')]) {
+    if (!first.isConnected || !about(first)) continue
+    const open: { level: number; list: string; ordered: boolean; el: Element }[] = []
+    for (let p: Element | null = first; p; ) {
+      const [is, start] = [about(p), startOf(p)]
+      if (!is || start === null) break
+      const next: Element | null = p.nextElementSibling
+      while (open.length && (open.at(-1)!.level > is.level || open.at(-1)!.level === is.level && open.at(-1)!.ordered !== start > 0)) open.pop()
+      let last = open.at(-1)
+      if (!last || last.level < is.level) {
+        const el = document.createElement(start ? 'ol' : 'ul')
+        if (start > 1) el.setAttribute('start', String(start))
+        if (last) last.el.lastElementChild!.append(el); else p.before(el)
+        open.push(last = { ...is, ordered: start > 0, el })
+      }
+      for (const x of p.querySelectorAll('[style]')) if (/mso-list:\s*ignore/i.test(x.getAttribute('style')!)) x.remove()
+      const item = document.createElement('li')
+      item.append(...p.childNodes)
+      last.el.append(item)
+      p.remove()
+      p = next
+    }
+  }
+}
+
 let turndown: TurndownService | null = null
 export function htmlToMarkdown(html: string): string {
   if (!turndown) {
@@ -45,7 +101,7 @@ export function htmlToMarkdown(html: string): string {
     turndown.use(gfm)
     // What a page says about tags and entities must not become some.
     const escape = turndown.escape.bind(turndown)
-    turndown.escape = (s) => escape(s).replace(/<(?=[a-z/!?])/gi, '\\<').replace(/&(?=#?\w+;)/g, '&amp;')
+    turndown.escape = (s) => escape(s).replace(/<(?=[a-z/!?])/gi, '\\<').replace(/&(?=#?\w+;)/g, '&amp;').replaceAll('$', MONEY)
     turndown.remove(['style', 'script', 'title', 'meta', 'noscript'])
     for (const tag of ['sup', 'sub', 'kbd'] as const) turndown.addRule(tag, { filter: [tag], replacement: (c) => (c ? `<${tag}>${c}</${tag}>` : '') })
     // Google Docs wraps all it copies in a <b> that is not bold.
@@ -57,23 +113,40 @@ export function htmlToMarkdown(html: string): string {
       filter: (el) => el.classList?.contains('katex') || el.nodeName.toLowerCase() === 'math',
       replacement: (_c, el) => {
         const x = el as HTMLElement
-        const tex = x.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim()
+        const math = x.nodeName.toLowerCase() === 'math' ? x : x.querySelector('math')
+        const tex = x.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim() || math && texOfMathml(math).trim()
         if (!tex) return x.textContent ?? ''
-        return x.closest('.katex-display') || (x.nodeName.toLowerCase() === 'math' ? x : x.querySelector('math'))?.getAttribute('display') === 'block' ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`
+        const bare = /^\{\\displaystyle\s+([^]*)\}$/.exec(tex)?.[1] ?? tex
+        return x.closest('.katex-display') || math?.getAttribute('display') === 'block' ? `\n\n$$\n${bare}\n$$\n\n` : `$${bare}$`
       }
     })
     turndown.addRule('pre', {
       filter: (el) => el.nodeName === 'PRE',
       replacement: (_c, el) => {
-        const code = (el as HTMLElement).querySelector('code')
+        const codes = (el as HTMLElement).querySelectorAll('code')
+        const code = codes[0]
+        // Chat programs put the name of the language and a button to copy into the same block.
+        const button = codes.length === 1 ? [...el.querySelectorAll('button, [role="button"]')].find((x) => !code.contains(x)) : undefined
         const lang = /(?:language|lang|highlight-source)-([\w+#-]+)/.exec(`${el.className} ${code?.className ?? ''} ${(el.parentNode as HTMLElement)?.className ?? ''}`)?.[1] ?? (el as HTMLElement).getAttribute('lang') ?? ''
-        const text = preText(el as HTMLElement).replace(/\n$/, '')
+        const text = preText(button ? code : el as HTMLElement).replace(/\n$/, '')
         const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`{3,}/g)].map((m) => m[0].length + 1)))
         return `\n\n${fence}${lang}\n${text}\n${fence}\n\n`
       }
     })
   }
   const { body } = new DOMParser().parseFromString(html, 'text/html')
+  wordLists(body)
+  // Wikipedia shows a picture of the formula. What was written stands in its alternative text.
+  for (const img of body.querySelectorAll<HTMLImageElement>('img[class*="mwe-math-fallback-image"]')) {
+    if (img.closest('.mwe-math-element')?.querySelector('math')) { img.replaceWith(''); continue }
+    const math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math')
+    const tex = document.createElementNS(math.namespaceURI, 'annotation')
+    tex.setAttribute('encoding', 'application/x-tex')
+    tex.textContent = img.alt
+    math.append(tex)
+    if (/display/.test(img.className)) math.setAttribute('display', 'block')
+    img.replaceWith(math)
+  }
   // A Markdown table knows no merged cells.
   for (const cell of body.querySelectorAll<HTMLTableCellElement>('td[colspan], th[colspan]')) {
     const more = Math.min(cell.colSpan, 100) - 1
@@ -82,7 +155,7 @@ export function htmlToMarkdown(html: string): string {
   }
   // Excel marks no header; a Markdown table needs one, and the first row is what people mean by it.
   for (const table of body.querySelectorAll('table')) if (!table.tHead && table.rows.length > 1) table.createTHead().append(table.rows[0])
-  return turndown.turndown(body).replace(/\u00a0/g, ' ')
+  return withMoney(turndown.turndown(body)).replace(/\u00a0/g, ' ')
 }
 
 /** Text of a <pre>, where lines may be separated by <br> or be elements of their own. */

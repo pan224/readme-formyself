@@ -20,6 +20,7 @@ import { offsetInBlock } from '../renderer/editor/source-map'
 import { readWave, waveIssues } from '../renderer/editor/wave-source'
 import { isTimed, timingIssues } from '../renderer/editor/wave-time'
 import { headingFor, outlineOf } from '../shared/outline'
+import { slipIn } from './mermaid'
 
 /** `error`: something is missing on the page or stands there as source. `warn`: probably not what was meant. `hint`: could be better. */
 export type Level = 'error' | 'warn' | 'hint' | 'proof'
@@ -135,16 +136,20 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
     }
     visit(nodes)
 
+    // What stands between two signs of money or of variables: $PATH和$HOME.
+    const money = (list: InlineNode[]) => { for (const x of list) { if (x.type === 'math' && !x.display && /\p{Script=Han}/u.test(x.value ?? raw.slice(x.from + 1, x.to - 1)) && !/[\\=^_{}<>+*/]/.test(raw.slice(x.from + 1, x.to - 1)) && /[A-Za-z\d]/.test(raw[x.to] ?? '')) say('warn', line(x.from), `${raw.slice(x.from, x.to)} 成了公式；$ 只是一个字符时写成 \\$`); money(x.children) } }
+    money(nodes)
     const rest = leftover(raw, nodes)
     const each = (re: RegExp, level: Level, words: (m: RegExpMatchArray) => string, on = rest) => { for (const m of on.matchAll(re)) say(level, line(m.index!), words(m)) }
     each(/\[\^([^\]\s]+)\]/g, 'error', (m) => `没有脚注 [^${m[1]}] 的内容，它会原样显示`)
     each(/\[\[[^\]\n]+\]\]/g, 'warn', (m) => `${m[0]} 不是链接语法，写成 [名称](文件.md)`)
+    each(/(?<!!)\[([^\]\n]+)\]\((?=[^()\n]*[./][^()\n]*\))([^()\n<>]*\S[ \t]+\S[^()\n<>]*)\)/g, 'error', (m) => `地址里有空格，链接不起作用：写成 [${m[1]}](<${m[2].trim()}>)`)
     // Not for the numbers of sources: [3][4].
     each(/(?<![\]!])\[(?![A-Z]*\d+\])([^\]\n]+)\]\[([^\]\n]*)\]/g, 'warn', (m) => `${m[0]} 没有对应的 [${m[2] || m[1]}]: 地址`)
-    each(/(?<=[A-Za-z)\p{Script=Han}])~[^~\s，。]{1,8}~(?!~)/gu, 'warn', () => '~下标~ 默认关闭，写 <sub>…</sub> 或用公式')
+    each(/(?<=[A-Za-z)\p{Script=Han}])~[^~\s，。、；：]{1,8}~(?!~)/gu, 'warn', () => '~下标~ 默认关闭，写 <sub>…</sub> 或用公式')
     each(/(?<=[\w)\p{Script=Han}])\^[^^\s，。|]{1,8}\^/gu, 'warn', () => '^上标^ 默认关闭，写 <sup>…</sup> 或用公式')
     each(/\n[ \t]*:[ \t]+\S/g, 'warn', () => '没有定义列表这种语法，用表格或加粗的列表')
-    each(/(?<!\$)\$[ \t]+[^$\n]*\\[a-zA-Z]+[^$\n]*\$|(?<!\$)\$[^$\s][^$\n]*\\[a-zA-Z]+[^$\n]*[ \t]+\$/g, 'error', () => '行内公式的 $ 内侧不能有空格')
+    each(/(?<!\$)\$[ \t]+[^$\n]*\\[a-zA-Z]+[^$\n]*\$|(?<!\$)\$(?=\S)[^$\n]*\\[a-zA-Z]+[^$\n]*[ \t]+\$/g, 'error', () => '行内公式的 $ 内侧不能有空格')
     each(/\\\([^\n]+?\\\)|\\\[[^]+?\\\]/g, 'error', () => '\\(…\\) 和 \\[…\\] 不是公式，用 $…$ 和 $$', raw.includes('\\(') || raw.includes('\\[') ? blankCode(raw, nodes) : '')
     if (/^\$\$/.test(raw) && (raw.match(/\$\$/g)!.length % 2)) say('error', line(0), '公式块没有结束，或 $$ 后面还有别的字')
     if (node.type === n.paragraph && raw.split('\n').filter((l) => /^\s*\|.*\|/.test(l)).length > 1) say('error', line(0), '表格没有被认出来：表头下面要有一行 | --- | --- |，格数和表头相同')
@@ -170,8 +175,8 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
     if (lang === 'mermaid') {
       const first = node.textContent.replace(/^\s*---\n[^]*?\n---\s*\n/, '').split('\n').find((l) => l.trim() && !l.trim().startsWith('%%'))?.trim() ?? ''
       if (!MERMAID.test(first)) say('error', lineAt(start), `Mermaid 不认识这种图：${first.slice(0, 40)}`)
-      const bad = /(?:^|[\s>&])[A-Za-z_]\w*\[(?![["(/\\])([^\]"]*[()（）{}][^\]"]*)\]/m.exec(/^(?:graph|flowchart)/.test(first) ? node.textContent : '')
-      if (bad && /[(){}]/.test(bad[1])) say('error', lineAt(start + bad.index + 1), `节点文字里有括号，要加引号：["${bad[1]}"]`)
+      const slip = slipIn(node.textContent)
+      if (slip) say('error', lineAt(start + slip.at), slip.text)
     } else if (lang === 'wavedrom') {
       const src = node.textContent
       try {

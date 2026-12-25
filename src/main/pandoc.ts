@@ -6,6 +6,7 @@ import { statSync } from 'node:fs'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { tr } from '../shared/i18n'
+import { slug } from '../shared/outline'
 import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
 import { finishWord, readZip } from './docx'
@@ -28,8 +29,9 @@ export function requirePandoc(): string {
   return exe
 }
 
-/** Runs Pandoc over `input`, with a Lua filter if one is given, in the folder of a document. */
-async function pandoc(args: string[], filter: string | null, input: string | null, dir?: string): Promise<string> {
+const WARNINGS = /^\[WARNING\].*\n?(?:[ \t]+.*\n?)*/gm
+/** Runs Pandoc over `input`, with a Lua filter if one is given, in the folder of a document. `warn` gets what it had to leave out. */
+async function pandoc(args: string[], filter: string | null, input: string | null, dir?: string, warn?: (what: string[]) => void): Promise<string> {
   const exe = requirePandoc()
   // Windows starts nothing in a folder that is gone or has a long name. Pandoc is told of it by `--resource-path` as well.
   const cwd = dir && dir.length < 248 && await stat(dir).then((s) => s.isDirectory(), () => false) ? dir : undefined
@@ -43,7 +45,9 @@ async function pandoc(args: string[], filter: string | null, input: string | nul
       p.stdout.setEncoding('utf8').on('data', (d) => { out += d })
       p.stderr.setEncoding('utf8').on('data', (d) => { err += d })
       p.on('error', reject)
-      p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `pandoc exited with code ${code}`))))
+      p.on('close', (code) => {
+        if (code === 0) { warn?.(err.match(WARNINGS) ?? []); resolve(out) } else reject(new Error(err.replace(WARNINGS, '').trim() || err.trim() || `pandoc exited with code ${code}`))
+      })
       for (const pipe of [p.stdin, p.stdout, p.stderr]) pipe.on('error', () => { /* reported through 'close' or 'error' */ })
       p.stdin.end(input ?? '')
     })
@@ -53,17 +57,31 @@ async function pandoc(args: string[], filter: string | null, input: string | nul
 /** Turns the marks that `editor/html.ts` leaves for notes into notes of the target format, and references to formulas into LaTeX. */
 const EXPORT_FILTER = `
 local notes = {}
+local function mark(s, note)
+  local n = s.identifier:match '^md%-note%-(%d+)$'
+  if n then return note(n) end
+  if s.classes:includes 'md-tex' then return pandoc.RawInline('latex', pandoc.utils.stringify(s)) end
+end
+-- Word has no notes in notes: what the inner one says stands there in brackets.
+local function said(n, within)
+  local function inner(k)
+    if within[k] or not notes[k] then return {} end
+    within[k] = true
+    local text = pandoc.utils.blocks_to_inlines(said(k, within))
+    within[k] = nil
+    text:insert(1, pandoc.Str '（')
+    text:insert(pandoc.Str '）')
+    return text
+  end
+  return pandoc.Div(notes[n]):walk({ Span = function(s) return mark(s, inner) end }).content
+end
 return {
   { Div = function(d)
       local n = d.identifier:match '^md%-notedef%-(%d+)$'
       if n then notes[n] = d.content return {} end
       if d.classes:includes 'md-notes' then return {} end
     end },
-  { Span = function(s)
-      local n = s.identifier:match '^md%-note%-(%d+)$'
-      if n then return pandoc.Note(notes[n] or {}) end
-      if s.classes:includes 'md-tex' then return pandoc.RawInline('latex', pandoc.utils.stringify(s)) end
-    end },
+  { Span = function(s) return mark(s, function(n) return pandoc.Note(notes[n] and said(n, { [n] = true }) or {}) end) end },
 }
 `
 
@@ -103,25 +121,34 @@ async function wordTemplate(copy: string): Promise<boolean> {
   return true
 }
 
-export async function convertTo(format: string, r: ExportRequest, path: string): Promise<void> {
+/** Resolves with a word to the user about what the format cannot hold, or nothing. */
+export async function convertTo(format: string, r: ExportRequest, path: string): Promise<string | undefined> {
   if (format === 'docx') {
     const temp = join(app.getPath('temp'), `cinnabar-${randomUUID()}`)
     const [template, made] = [temp + '-template.docx', temp + '.docx']
     try {
       if (await wordTemplate(template)) {
-        await convert(format, r, made, ['--reference-doc', template])
+        const said = await convert(format, r, made, ['--reference-doc', template])
         await writeFile(path, finishWord(await readFile(made)))
-        return
+        return said
       }
     } finally { await Promise.all([template, made].map((x) => rm(x, { force: true }))) }
   }
-  await convert(format, r, path)
+  return convert(format, r, path)
 }
 
-async function convert(format: string, r: ExportRequest, path: string, more: string[] = []): Promise<void> {
+async function convert(format: string, r: ExportRequest, path: string, more: string[] = []): Promise<string | undefined> {
+  let left: string[] = []
   const dir = r.sourcePath ? dirname(r.sourcePath) : undefined
   await pandoc(['-f', 'html', '-t', format, '--standalone', '-o', path, ...more, ...(dir ? ['--resource-path', dir] : []), ...(r.toc ? ['--toc', '--metadata', `toc-title=${tr('目录', 'Contents')}`] : []),
-    ...Object.entries(r.meta ?? {}).flatMap(([k, v]) => ['--metadata', `${k}=${v}`])], EXPORT_FILTER, guarded(r.html, r.sourcePath), dir)
+    ...Object.entries(r.meta ?? {}).flatMap(([k, v]) => ['--metadata', `${k}=${v}`])], EXPORT_FILTER, guarded(r.html, r.sourcePath), dir, (what) => { left = what })
+  const formulas = left.flatMap((x) => /Could not convert TeX math ([^]*?), rendering as TeX/.exec(x)?.[1].trim().replace(/\s+/g, ' ') ?? [])
+  const pictures = left.flatMap((x) => /(?:Could not fetch resource|Could not find image) '?(.*?)'?(?::|,|\n|$)/.exec(x)?.[1] ?? [])
+  const short = (x: string) => (x.length > 40 ? x.slice(0, 40) + '…' : x)
+  return [
+    formulas.length && tr(`有 ${formulas.length} 个公式转换不了，留着 LaTeX 的写法：${short(formulas[0])}`, `${formulas.length} formulas could not be converted and stay as LaTeX: ${short(formulas[0])}`),
+    pictures.length && tr(`有 ${pictures.length} 张图片没有找到：${short(decodeURI(pictures[0].replace(/%(?![\da-f]{2})/gi, '%25')))}`, `${pictures.length} pictures were not found: ${short(pictures[0])}`)
+  ].filter(Boolean).join(tr('；', '; ')) || undefined
 }
 
 /**
@@ -138,7 +165,27 @@ local function only_picture(blocks)
   end
   return true
 end
+-- A formula of its own stands in a block of its own here, or it would have no number and no name to refer to.
+local function apart(p)
+  local out, part, found = pandoc.List {}, pandoc.List {}, false
+  local function close()
+    while part[1] and (part[1].t == 'Space' or part[1].t == 'SoftBreak' or part[1].t == 'LineBreak') do part:remove(1) end
+    while part[#part] and (part[#part].t == 'Space' or part[#part].t == 'SoftBreak' or part[#part].t == 'LineBreak') do part:remove() end
+    if #part > 0 then out:insert(pandoc.Para(part)) end
+    part = pandoc.List {}
+  end
+  for _, x in ipairs(p.content) do
+    if x.t == 'Math' and x.mathtype == 'DisplayMath' then
+      found = true
+      close()
+      out:insert(pandoc.RawBlock('markdown', '$$\\n' .. x.text:gsub('\\n%s*\\n', '\\n'):gsub('^%s+', ''):gsub('%s+$', '') .. '\\n$$'))
+    else part:insert(x) end
+  end
+  close()
+  return found and out or nil
+end
 return {
+  { Para = apart },
   { Figure = function(f)
       local images = {}
       f.content:walk { Image = function(i) images[#images + 1] = i end }
@@ -237,6 +284,33 @@ function eachPart(x: unknown, visit: (part: Part, inTable: boolean) => void, inT
   if (typeof part.t === 'string') visit(part, inTable)
   for (const y of Object.values(x)) eachPart(y, visit, inTable || part.t === 'Table')
 }
+/** References to formulas are the same here. Those to chapters become links, the others the number that Pandoc has found. Pictures get the ending that LaTeX looks for by itself. */
+function asInLatex(doc: unknown, text: string, file: string): void {
+  const formulas = new Set<string>()
+  const chapters = new Map<string, string>()
+  const words = (x: unknown): string => { let s = ''; eachPart(x, ({ t, c }) => { s += t === 'Str' ? c : t === 'Space' || t === 'SoftBreak' ? ' ' : t === 'Math' || t === 'Code' ? c[1] : '' }); return s }
+  eachPart(doc, ({ t, c }) => {
+    if (t === 'Math') for (const m of (c[1] as string).matchAll(/\\label\s*\{([^{}]*)\}/g)) formulas.add(m[1].trim())
+    else if (t === 'Header') chapters.set(c[1][0], words(c[2]))
+  })
+  const folders = ['', ...(/\\graphicspath\s*\{((?:\s*\{[^{}]*\})+)\s*\}/.exec(text)?.[1].match(/[^{}\s][^{}]*/g) ?? [])]
+  eachPart(doc, (part) => {
+    if (part.t === 'Link') {
+      const about = new Map(part.c[0][2] as [string, string][])
+      const [kind, name] = [about.get('reference-type'), about.get('reference')]
+      if (!kind || !name) return
+      if (formulas.has(name)) Object.assign(part, { t: 'RawInline', c: ['markdown', `\\${kind === 'eqref' ? 'eqref' : 'ref'}{${name}}`] })
+      else if (chapters.has(name)) part.c = [['', [], []], part.c[1], ['#' + slug(chapters.get(name)!), '']]
+      else Object.assign(part, { t: 'Span', c: [['', [], []], part.c[1]] })
+    } else if (part.t === 'Image') {
+      const target = part.c[2] as [string, string]
+      if (!target[0] || /^[a-z][\w+.-]+:/i.test(target[0])) return
+      const there = folders.flatMap((d) => ['', '.png', '.jpg', '.jpeg', '.svg', '.pdf'].map((end) => d + target[0] + end))
+        .find((x) => !isAway(x, file) && statSync(resolve(dirname(file), x), { throwIfNoEntry: false })?.isFile())
+      if (there) target[0] = there
+    }
+  })
+}
 const percent = (s: string, which: RegExp): string => s.replace(which, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
 /** Stands for a bar in a code or formula within a table, which Pandoc writes in a way that ends the cell. */
 const BAR = '\ue37c'
@@ -256,7 +330,9 @@ export async function convertFrom(file: string, media: string): Promise<string> 
     const text = decode(buf, named && !/^utf-?8$/i.test(named) ? named : undefined).content.replace(/<iframe\b[\s\S]*?(?:<\/iframe>|$)/gi, '')
     // Asking for a file on another computer sends the Windows login there, and there are more ways to name one than can be
     // found in the text. So it is read without touching anything, and only then the pictures are looked for.
-    doc = await run(['-f', from, '--sandbox'], await withParts(text, from, dir))
+    const whole = await withParts(text, from, dir)
+    doc = await run(['-f', from, '--sandbox'], whole)
+    if (from === 'latex') asInLatex(doc, whole, file)
     let pictures = false
     const away: string[] = []
     eachPart(doc, ({ t, c }) => {

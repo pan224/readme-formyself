@@ -178,6 +178,28 @@ await suite('format', { settings: { onLaunch: 'new' } }, {
     assert.equal(await paste('<p>10<sup>6</sup> H<sub>2</sub>O</p>'), '10<sup>6</sup> H<sub>2</sub>O')
     assert.equal(await paste('<b style="font-weight:normal"><p>one <b>two</b></p><p>three</p></b>'), 'one **two**\n\nthree')
   },
+  'formulas, signs of money and lists of Word stay what they are': async (t) => {
+    const paste = async (html) => { await t.load(''); await t.page.evaluate((h) => { const dt = new DataTransfer(); dt.setData('text/html', h); dt.setData('text/plain', 'x'); window.__app.editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })) }, html); return (await t.text()).trim() }
+    const math = (x) => `<p>甲 <math>${x}</math> 乙</p>`
+    for (const [mathml, tex] of [
+      ['<mfrac><mn>1</mn><mn>2</mn></mfrac>', '\\frac{1}{2}'],
+      ['<msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msub><mi>y</mi><mrow><mi>i</mi><mo>−</mo><mn>1</mn></mrow></msub>', 'x^2+y_{i-1}'],
+      ['<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msqrt><mi>a</mi></msqrt>', '\\sum_{i=1}^n\\sqrt{a}'],
+      ['<mi>sin</mi><mo>&#x2061;</mo><mi>x</mi><mo>≤</mo><mi>π</mi>', '\\sin x≤π'],
+      ['<mover><mi>v</mi><mo>→</mo></mover><mtext> 且 </mtext><mi>rms</mi>', '\\vec{v}\\text{ 且 }\\mathrm{rms}'],
+      ['<semantics><mi>x</mi><annotation encoding="application/x-tex">x_0</annotation></semantics>', 'x_0']
+    ]) {
+      assert.equal(await paste(math(mathml)), `甲 $${tex}$ 乙`)
+      assert.equal((await t.page.locator('#write .katex-error').count()), 0, tex)
+    }
+    assert.equal(await paste('<p>圆 <span class="mwe-math-element"><img class="mwe-math-fallback-image-inline" src="https://w.org/a.svg" alt="{\\displaystyle \\pi r^{2}}"></span></p>'), '圆 $\\pi r^{2}$')
+    assert.equal(await paste('<p>变量$PATH和$HOME</p><p>价格 $5 到 $8</p>'), '变量\\$PATH和\\$HOME\n\n价格 $5 到 $8')
+    assert.equal((await t.page.locator('#write .katex').count()), 0)
+    const item = (level, sign, text) => `<p class=MsoListParagraph style='margin-left:21.0pt;mso-list:l0 level${level} lfo1'><!--[if !supportLists]--><span><span style='mso-list:Ignore'>${sign}<span style='font:7.0pt "Times New Roman"'>&nbsp; </span></span></span><!--[endif]--><span>${text}</span></p>`
+    assert.equal(await paste(item(1, 'l', '时钟') + item(2, 'n', '主') + item(2, 'n', '从') + item(1, 'l', '复位') + '<p>文</p>' + item(1, '3)', '丙') + item(1, '4)', '丁')), '- 时钟\n  - 主\n  - 从\n- 复位\n\n文\n\n3. 丙\n4. 丁')
+    assert.match(await paste(item(1, '1.1', '条款')), /^1\.1 +条款$/)
+    assert.equal(await paste('<pre><div><span>bash</span><button>复制</button></div><div><code class="language-bash">ls -l\n</code></div></pre>'), '```bash\nls -l\n```')
+  },
   'code is not merged into text': async (t) => {
     const md = 'para\n\n```py\nif x:\n    # hi\n```\n'
     await t.load(md); await t.caret('para', 4); await t.press('Delete')

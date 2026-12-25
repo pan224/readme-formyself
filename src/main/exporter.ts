@@ -165,11 +165,12 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
       if (pick.canceled || !pick.filePath) return { ok: false }
       path = pick.filePath
     }
+    let message: string | undefined
     if (r.format === 'pdf') await writeFile(path, await toPdf(r.html, r.title))
     else if (r.format === 'image') await writeFile(path, await toPng(r.html))
-    else if (f.pandoc) await convertTo(f.pandoc, r, path)
+    else if (f.pandoc) message = await convertTo(f.pandoc, r, path)
     else await writeFile(path, rebase(r.html, r.sourcePath, path), 'utf8')
-    return { ok: true, path }
+    return { ok: true, path, ...(message && { message }) }
   } catch (e) {
     return { ok: false, message: reason(e) }
   }

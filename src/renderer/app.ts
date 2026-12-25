@@ -1575,7 +1575,7 @@ export class App {
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
     const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await this.hold(buildForPandoc(this.editor, this.settings, format)), meta } : { html: await this.hold(this.exportHtml(format)) }) })
-    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) })
+    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!) + (r.message ? tr('。', '. ') + r.message : ''), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) }, r.message ? 9000 : undefined)
     return r.ok ? r.path! : null
   }
 

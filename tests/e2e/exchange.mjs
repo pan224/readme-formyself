@@ -290,6 +290,21 @@ ${line}
       assert.deepEqual(await heads('---\ntitle: 论纸\n---\n\n# 第一章\n'), ['title: 论纸', '# 第一章'])
       assert.deepEqual(await heads('# 论纸\n\n## 二\n'), ['# 论纸', '## 二'])
     },
+    'numbers of formulas and notes in notes arrive, and it is said what did not': async (t) => {
+      await t.load('见 \\eqref{eq:a}、\\eqref{eq:b}。注[^1]。\n\n$$\nE = mc^2 \\tag{3-1} \\label{eq:a}\n$$\n\n$$\n\\begin{align}\na &= b \\notag \\\\\nc &= d \\label{eq:b}\n\\end{align}\n$$\n\n[^1]: 式 \\eqref{eq:a}，另有[^2]。\n\n[^2]: 里面的。\n')
+      const native = execFileSync('pandoc', ['-f', 'docx', '-t', 'native', await exportTo(t, 'docx', 'num.docx')], { encoding: 'utf8' })
+      assert.match(native, /3-1/)
+      assert.match(native, /aligned[^]*\(1\)/)
+      assert.ok(!/notag|\$\$/.test(native), native)
+      assert.match(native, /里面的|\\37324/)
+      assert.ok(!/LaTeX/.test(await t.page.textContent('.md-toast')))
+      const tex = readFileSync(await exportTo(t, 'latex', 'num.tex'), 'utf8')
+      assert.match(tex, /\\footnote\{式\s+\\eqref\{eq:a\}，另有（里面的。）。\}/)
+      assert.match(tex, /\\tag\{3-1\}/)
+      await t.load('水 $\\ce{H2O}$ 和 ![缺](nicht.png)\n')
+      await exportTo(t, 'docx', 'left.docx')
+      assert.match(await t.page.textContent('.md-toast'), /1 个公式转换不了.*\\ce\{H2O\}.*；有 1 张图片没有找到/)
+    },
     'Word gets pictures in the size the editor shows': async (t) => {
       const sizes = { '<img src="pic 1.png" width="300" style="zoom:50%" />': 150, '<img src="pic 1.png" style="width:120px" />': 120, '<img src="pic 1.png" width="80%" />': 448, '<img src="pic 1.png" style="width:25%" />': 140 }
       await t.load(Object.keys(sizes).join('\n\n') + '\n')
@@ -402,6 +417,22 @@ ${line}
       assert.match(text, /文 !\[缺\]\(missing\.png\) 字/)
       await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
       await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'copyToFolder' }))
+    },
+    'references and pictures of LaTeX lead somewhere': async (t) => {
+      copyFileSync(join(t.work, 'pic 1.png'), join(t.work, 'photo.png'))
+      writeFileSync(join(t.work, 'refs.tex'), `\\documentclass{article}\\begin{document}
+\\section{引言 A}\\label{sec:a} 见第~\\ref{sec:a}~节，式~\\eqref{eq:x}，图~\\ref{f}。
+\\begin{equation}\\label{eq:x} x \\in y \\end{equation} 后文。
+\\begin{figure}\\includegraphics{photo}\\caption{图题}\\label{f}\\end{figure}
+\\end{document}`)
+      const text = await importFrom(t, 'refs.tex')
+      assert.match(text, /\[1\]\(#引言-a\)/)
+      assert.match(text, /式\s\\eqref\{eq:x\}/)
+      assert.match(text, /\n\n\$\$\n\\begin\{equation\}[^$]+\n\$\$\n\n后文/)
+      assert.match(text, /!\[图题\]\([^)]+\.png\)/)
+      assert.ok(!text.includes('data-reference'), text)
+      await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
+      assert.ok((await t.page.innerText('#write')).replace(/\s/g, " ").includes("式 (1)"))
     },
     'a text of several files comes in whole, but nothing from another computer': async (t) => {
       mkdirSync(join(t.work, 'part'))

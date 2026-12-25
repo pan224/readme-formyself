@@ -3,8 +3,8 @@
  * those look for skills. Only its own files are touched, and what somebody has changed in them is never overwritten.
  */
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { access, lstat, mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import type { SkillPlace } from '../shared/types'
 import { isNewer } from '../shared/release'
 
@@ -86,6 +86,10 @@ async function takeAway(folder: string, files: Record<string, string>, trash: (p
   for (const d of [...new Set(names.map((f) => dirname(join(folder, f))))].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {})
 }
 
+/** Where a folder really is. It may not be there yet. */
+const placeOf = async (folder: string): Promise<string> =>
+  (await realpath(folder).catch(async () => join(await realpath(dirname(folder)).catch(() => dirname(folder)), basename(folder)))).toLowerCase()
+
 export class Skills {
   constructor(private home: string, private version: string, private trash: (path: string) => Promise<void>, private env: NodeJS.ProcessEnv = {}, private files = skillFiles) {}
 
@@ -103,11 +107,14 @@ export class Skills {
   async set(wanted: string[]): Promise<string[]> {
     const files = await this.files()
     const failed: string[] = []
-    for (const { id, name, dir } of toolsIn(this.home, this.env)) {
+    const tools = toolsIn(this.home, this.env)
+    // Several programs can share one folder by links: what one of them wants stays there for all.
+    const kept = new Set(await Promise.all(tools.filter((t) => wanted.includes(t.id)).map((t) => placeOf(join(t.dir, SKILL)))))
+    for (const { id, name, dir } of tools) {
       const folder = join(dir, SKILL)
       try {
         const state = await stateOf(folder, files)
-        if (!wanted.includes(id)) { if (state !== 'none') await takeAway(folder, files, this.trash) } else if (state !== 'changed') await put(folder, files, this.version)
+        if (!wanted.includes(id)) { if (state !== 'none' && !kept.has(await placeOf(folder))) await takeAway(folder, files, this.trash) } else if (state !== 'changed') await put(folder, files, this.version)
       } catch (e) { failed.push(`${name}: ${(e as Error).message}`) }
     }
     return failed
