@@ -443,9 +443,10 @@ function registerIpc(): void {
   }
   handle('arrange-images', async (w, req: Parameters<Bridge['arrangeImages']>[0]) => { const moves = await arrangeImages(req, w.folder); noteNames(req.docPath, moves); return moves })
   handle('skill-places', async () => {
-    const places = await skills.places(state.skillAsked)
-    if (places.some((p) => p.fresh)) saveState({ skillAsked: [...state.skillAsked, ...places.filter((p) => p.fresh).map((p) => p.id)] })
-    return places
+    const first = state.offerSkill
+    const places = await skills.places()
+    if (first) saveState({ offerSkill: false })
+    return { places, first }
   })
   handle('set-skill', async (_w, ids: string[]) => ({ failed: await skills.set(ids) }))
   handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
@@ -570,8 +571,8 @@ else {
     if (settings.windowStyle === 'classic') await buildMenu(dispatch)
     const alone = await launch(process.argv)
     watchForUpdates()
-    // Once for each AI program that has not got the skill, but not in front of a document that somebody has opened.
-    if (alone && await skills.missing(state.skillAsked)) dispatch('skills', 'offer', allWins()[0])
+    // On a new computer, but not in front of a document that somebody has opened.
+    if (alone && state.offerSkill && await skills.anybody()) dispatch('skills', undefined, allWins()[0])
     if (home && (app.isPackaged || process.env.CINNABAR_E2E)) setTimeout(() => void skills.refresh().catch(console.error), process.env.CINNABAR_E2E ? 0 : 8000)
     // Later: nothing may hold up the first window.
     setTimeout(() => void history.tidy().catch(console.error), 60_000)

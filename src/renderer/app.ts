@@ -1347,7 +1347,7 @@ export class App {
         closed: () => { this.themePanel = null; this.editor.focus() }
       })
     },
-    skills: (arg) => chooseSkills(arg === 'offer'),
+    skills: () => chooseSkills(),
     quickStart: () => this.showGuide(tr('快速上手', 'Quick Start'), quickStart),
     markdownReference: () => this.showGuide(tr('Markdown 语法参考', 'Markdown Reference'), reference)
   }

@@ -89,22 +89,15 @@ async function takeAway(folder: string, files: Record<string, string>, trash: (p
 export class Skills {
   constructor(private home: string, private version: string, private trash: (path: string) => Promise<void>, private env: NodeJS.ProcessEnv = {}, private files = skillFiles) {}
 
-  /** `asked`: the ids of those the user has been shown before. */
-  async places(asked: string[] = []): Promise<SkillPlace[]> {
+  async places(): Promise<SkillPlace[]> {
     const files = await this.files()
-    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir, reads }) => {
-      const found = await exists(sign)
-      return { id, name, reads, found, fresh: found && !asked.includes(id), folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, state: await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const) }
-    }))
+    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir, reads }) => ({
+      id, name, reads, folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, found: await exists(sign), state: await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const)
+    })))
   }
 
-  /** Whether there is a program that has not got the skill, neither in its own folder nor in another that it reads, and that nobody has been asked about. */
-  async missing(asked: string[]): Promise<boolean> {
-    const here = await Promise.all(toolsIn(this.home, this.env).map((t) => !asked.includes(t.id) && exists(t.sign)))
-    if (!here.some(Boolean)) return false
-    const places = await this.places(asked)
-    return places.some((p) => p.fresh && p.state === 'none' && !places.some((q) => p.reads.includes(q.id) && q.state !== 'none'))
-  }
+  /** Whether somebody here uses one of the programs. */
+  async anybody(): Promise<boolean> { return (await Promise.all(toolsIn(this.home, this.env).map((t) => exists(t.sign)))).some(Boolean) }
 
   /** Puts it where it is wanted and takes it away everywhere else. Returns what went wrong. */
   async set(wanted: string[]): Promise<string[]> {

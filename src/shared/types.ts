@@ -248,8 +248,6 @@ export interface SkillPlace {
   state: 'none' | 'current' | 'old' | 'changed'
   /** The others in whose folders it looks as well. */
   reads: string[]
-  /** Found, and never shown to the user before. */
-  fresh: boolean
 }
 
 /** How it stands with a newer version of the app. */
@@ -398,7 +396,8 @@ export interface Bridge {
   /** Moves the images in the document's image folder that no document mentions to the Recycle Bin, after asking. `text` is the document as it is now. */
   cleanImages(req: { docPath: string; copyTo: string | null; text: string }): Promise<{ removed: string[]; message?: string }>
   /** `path` is the local file that the address leads to, if any. */
-  skillPlaces(): Promise<SkillPlace[]>
+  /** `first`: nobody has been asked yet, which is only once. */
+  skillPlaces(): Promise<{ places: SkillPlace[]; first: boolean }>
   /** Has the skill where it is wanted, and nowhere else. */
   setSkill(ids: string[]): Promise<{ failed: string[] }>
   imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>

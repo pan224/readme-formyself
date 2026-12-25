@@ -56,7 +56,7 @@ Windows 上的 Markdown 编辑器，边写边排版：标记只在光标所在�
 
 ## 让 AI 写出合用的文档
 
-[skills/cinnabar-markdown](skills/cinnabar-markdown) 是一个 skill：告诉 AI 这个编辑器认得哪些写法、哪些习惯写法在这里会出错，并带一个检查程序。软件里带着它：打开时会检查电脑上的 AI 工具装过没有，没装的问一次要不要装，以后在“帮助 → 给 AI 工具安装写作 skill”里增减，认得 Claude Code、Codex、DeepSeek Harness、Cursor、Gemini CLI、GitHub Copilot、OpenCode、Qwen Code、Kimi CLI 和 CodeWhale。别的工具，把这个文件夹拷进它放 skill 的地方，或者把 `SKILL.md` 的内容给它看。
+[skills/cinnabar-markdown](skills/cinnabar-markdown) 是一个 skill：告诉 AI 这个编辑器认得哪些写法、哪些习惯写法在这里会出错，并带一个检查程序。软件里带着它：第一次打开时会问要装给哪些 AI 工具，以后在“帮助 → 给 AI 工具安装写作 skill”里增减，认得 Claude Code、Codex、DeepSeek Harness、Cursor、Gemini CLI、GitHub Copilot、OpenCode、Qwen Code、Kimi CLI 和 CodeWhale。别的工具，把这个文件夹拷进它放 skill 的地方，或者把 `SKILL.md` 的内容给它看。
 
 检查程序也能单独用，只需要 Node.js，不联网，也不改文件：
 

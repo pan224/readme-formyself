@@ -1,33 +1,33 @@
-/** Which AI programs get the skill by which they write for this editor (`main/skill.ts`). Asked at the start when one has not got it, once for each, and in the help menu. */
+/** Which AI programs get the skill by which they write for this editor (`main/skill.ts`). Asked once on a new computer, and in the help menu. */
 import type { SkillPlace } from '../../shared/types'
 import { tr } from '../../shared/i18n'
 import { h, toast } from './dom'
 
 const has = (p: SkillPlace) => p.state !== 'none'
+const order = (p: SkillPlace) => (has(p) ? 0 : p.found ? 1 : 2)
 
-/** What was found out about the programs on this computer. */
-function summary(places: SkillPlace[]): string {
-  const here = places.filter((p) => p.found || has(p))
-  if (!here.length) return tr('这台电脑上没有找到认得的 AI 工具。', 'None of the AI tools known to Cinnabar was found on this computer.')
-  const own = here.filter(has).length
-  const through = here.filter((p) => !has(p) && places.some((q) => p.reads.includes(q.id) && has(q))).length
-  const none = here.length - own - through
-  if (!none) return tr(`检查过了：这台电脑上的 ${here.length} 个 AI 工具都能用上，不用再装。`, `Checked: all ${here.length} AI tools on this computer have it already.`)
-  return tr(`检查过了：这台电脑上有 ${here.length} 个 AI 工具，${own ? `${own} 个装过了，` : ''}${through ? `${through} 个能读到别家装好的，` : ''}${none} 个还没有。`,
-    `Checked: ${here.length} AI tools on this computer, ${own} with the skill, ${through} that read it from another, ${none} without.`)
+/** Which programs have it, by name, above the list. */
+function summary(places: SkillPlace[]): HTMLElement {
+  const names = (list: SkillPlace[]) => list.map((p) => p.name).join(tr('、', ', '))
+  const without = places.filter((p) => p.found && !has(p))
+  const from = (p: SkillPlace) => places.find((q) => p.reads.includes(q.id) && has(q))
+  const line = (kind: string, title: string, text: string) => text && h('div', { className: kind }, h('b', null, title), h('span', null, text))
+  return h('div', { className: 'skill-summary' },
+    line('there', tr('已装上', 'Installed'), names(places.filter(has)) || tr('还没有', 'none yet')),
+    line('through', tr('不用装', 'Not needed'), without.filter(from).map((p) => tr(`${p.name}（会读 ${from(p)!.name} 那份）`, `${p.name} (reads the one of ${from(p)!.name})`)).join(tr('、', ', '))),
+    line('missing', tr('还没装', 'Not installed'), names(without.filter((p) => !from(p)))))
 }
 
 let open = false
-export async function chooseSkills(offered = false): Promise<void> {
+export async function chooseSkills(): Promise<void> {
   if (open) return
   open = true
   try {
-    const places = await window.cinnabar.skillPlaces()
-    // What is there, and those in use that nobody has decided about, but only once where several read the same folder.
-    const undecided = places.some((p) => p.fresh) ? places.filter((p) => p.fresh) : places.some(has) ? [] : places.filter((p) => p.found)
+    const { places, first } = await window.cinnabar.skillPlaces()
+    // What is there. If there is nothing yet, those in use, but only once where several read the same folder.
     const chosen = new Set(places.filter(has).map((p) => p.id))
-    for (const p of [...undecided].sort((a, b) => a.reads.length - b.reads.length)) if (!p.reads.some((id) => chosen.has(id))) chosen.add(p.id)
-    const boxes = places.toSorted((a, b) => Number(b.found || has(b)) - Number(a.found || has(a))).map((p) => ({ p, box: h('input', { type: 'checkbox', checked: chosen.has(p.id) }), note: h('em') }))
+    if (!chosen.size) for (const p of places.filter((x) => x.found).sort((a, b) => a.reads.length - b.reads.length)) if (!p.reads.some((id) => chosen.has(id))) chosen.add(p.id)
+    const boxes = places.toSorted((a, b) => order(a) - order(b)).map((p) => ({ p, box: h('input', { type: 'checkbox', checked: chosen.has(p.id) }), note: h('em') }))
     const wanted = await new Promise<string[] | null>((done) => {
       const finish = (v: string[] | null) => { dialog.close(); dialog.remove(); done(v) }
       const ok = h('button', { type: 'submit', className: 'primary' })
@@ -47,16 +47,16 @@ export async function chooseSkills(offered = false): Promise<void> {
         ok.disabled = !put && !away
       }
       update()
-      const cancel = h('button', { type: 'button', onclick: () => finish(null) }, offered ? tr('不用了', 'No, Thanks') : tr('关闭', 'Close'))
+      const cancel = h('button', { type: 'button', onclick: () => finish(null) }, first ? tr('以后再说', 'Not Now') : tr('关闭', 'Close'))
       const dialog = h('dialog', { className: 'md-dialog skills', ariaLabel: tr('给 AI 工具安装写作 skill', 'Install the writing skill for AI tools'), oncancel: (e: Event) => { e.preventDefault(); finish(null) } },
         h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (!ok.disabled) finish(boxes.filter((x) => x.box.checked).map((x) => x.p.id)) }, onchange: update },
           h('h3', null, tr('给 AI 工具安装写作 skill', 'Install the Writing Skill for AI Tools')),
           h('p', null, tr('装上以后，它们写 Markdown 时会照着这个编辑器的写法来，用上公式编号、图注、批注，写完自己检查一遍。只往下面的文件夹里放几个文本文件，软件更新时跟着更新，取消勾选就移走。',
             'The tools you choose will write Markdown the way this editor reads it, and check it afterwards. This puts a few text files into the folders below, updates them with the app, and removes them when you clear the box.')),
-          h('p', { className: 'skill-summary' }, summary(places)),
+          summary(places),
           h('div', { className: 'skill-list' }, ...boxes.map(({ p, box, note }) => h('label', { className: p.found || has(p) ? '' : 'absent', data: { id: p.id } }, box,
             h('span', null, h('b', null, p.name), h('small', null, p.folder + (p.id === 'codex' ? tr('，几家公用的文件夹', ', shared by several') : ''))), note))),
-          h('div', { className: 'md-dialog-buttons' }, offered && h('span', null, tr('以后在“帮助”菜单里也能装。', 'You will find this in the Help menu later.')), cancel, ok)))
+          h('div', { className: 'md-dialog-buttons' }, first && h('span', null, tr('以后在“帮助”菜单里也能找到。', 'You will find this in the Help menu later.')), cancel, ok)))
       document.body.append(dialog)
       dialog.showModal();
       (ok.disabled ? cancel : ok).focus()

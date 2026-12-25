@@ -22,6 +22,7 @@ describe('the skill for other programs', () => {
     mkdirSync(join(home, '.codex'))
     const s = make()
     expect((await s.places()).filter((p) => p.found).map((p) => p.id)).toEqual(['claude', 'codex'])
+    expect(await s.anybody()).toBe(true)
     expect(await s.set(['claude', 'codex', 'dsh'])).toEqual([])
     expect(await states(s)).toEqual({ claude: 'current', codex: 'current', dsh: 'current' })
     expect(readFileSync(at('scripts/check.mjs'), 'utf8')).toBe('three\n')
@@ -31,26 +32,6 @@ describe('the skill for other programs', () => {
     expect(existsSync(at())).toBe(false)
     expect(existsSync(join(home, '.claude/skills/other'))).toBe(true)
     expect(binned).toEqual([])
-  })
-  it('is missing where a program neither has it nor reads it from another, and nobody has been asked', async () => {
-    const s = make()
-    expect(await s.missing([])).toBe(false)
-    for (const d of ['.claude', '.codex', '.dsh']) mkdirSync(join(home, d))
-    expect(await s.missing([])).toBe(true)
-    expect(await s.missing(['claude', 'codex', 'dsh'])).toBe(false)
-    expect((await s.places(['claude'])).filter((p) => p.fresh).map((p) => p.id)).toEqual(['codex', 'dsh'])
-    // DeepSeek Harness reads the shared folder as well.
-    await s.set(['codex'])
-    expect(await s.missing(['claude'])).toBe(false)
-    expect(await s.missing([])).toBe(true)
-    await s.set(['codex', 'claude'])
-    expect(await s.missing([])).toBe(false)
-    // Another program comes to this computer later.
-    mkdirSync(join(home, '.codewhale'))
-    expect(await s.missing(['claude', 'codex', 'dsh'])).toBe(true)
-    // By hand and changed is there as well.
-    write(join(home, '.codewhale/skills', SKILL, 'SKILL.md'), 'by hand\n')
-    expect(await s.missing([])).toBe(false)
   })
   it('knows the programs whose folders others read', () => {
     const tools = toolsIn('H')
