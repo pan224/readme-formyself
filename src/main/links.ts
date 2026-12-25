@@ -1,8 +1,9 @@
-/** Which documents refer to one, found by reading them all once and remembering what they link to. */
+/** What stands in the documents of a folder: which of them refer to one, their titles and headings. All are read once, and then only what has changed. */
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SearchHit } from '../shared/types'
+import { outlineOf, outsideFences, words } from '../shared/outline'
+import type { DocOutline, SearchHit } from '../shared/types'
 import { decode, isMarkdown, walk } from './files'
 
 /** Like a hit of the search. `to` is the document it leads to, in lower case. */
@@ -26,17 +27,10 @@ function target(address: string, dir: string): string | null {
   return isMarkdown(s) ? resolve(dir, s).toLowerCase() : null
 }
 
-/** A piece of a line as one reads it: links as their words, without most signs. */
-const words = (s: string) => s.replace(/!?\[((?:[^[\]\\]|\\.)*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|~~|==|`|<[^>]*>/g, '').replace(/\\(?=[[\]()*_`])/g, '')
-
 /** The links to documents in a text that lies in the folder `dir`. */
 export function linksIn(text: string, dir: string): Link[] {
   const out: Link[] = []
-  let fence = ''
-  for (const [line, raw] of text.split(/\r?\n/).entries()) {
-    const f = /^\s*(?:[>*+-]\s+|\d+[.)]\s+)*(`{3,}|~{3,})/.exec(raw)?.[1]
-    if (fence) { if (f?.startsWith(fence) && !raw.replace(/^[\s>]*[`~]+/, '').trim()) fence = ''; continue }
-    if (f) { fence = f; continue }
+  for (const [line, raw] of outsideFences(text)) {
     if (!/\]\(|\]:|href/i.test(raw)) continue
     // Code shows how a link is written; it is none.
     const s = raw.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, (x) => ' '.repeat(x.length))
@@ -56,38 +50,50 @@ export function linksIn(text: string, dir: string): Link[] {
 }
 const basenameOf = (path: string) => path.replace(/^.*[\\/]/, '')
 
-/** What each document links to, as of when it was read. */
-const read = new Map<string, { mtime: number; size: number; links: Link[] }>()
+interface Known { mtime: number; size: number; links: Link[]; outline: DocOutline }
+/** What each document says, as of when it was read. */
+const read = new Map<string, Known>()
 
-async function linksOf(path: string): Promise<Link[]> {
+async function look(path: string): Promise<Known | null> {
   const info = await stat(path).catch(() => null)
-  if (!info || info.size > 5_000_000) return []
+  if (!info || info.size > 5_000_000) return null
   const known = read.get(path)
-  if (known && known.mtime === info.mtimeMs && known.size === info.size) return known.links
+  if (known && known.mtime === info.mtimeMs && known.size === info.size) return known
   const buf = await readFile(path).catch(() => null)
-  if (!buf) return []
-  const links = linksIn(decode(buf).content, dirname(path))
+  if (!buf) return null
+  const { content } = decode(buf)
+  const now = { mtime: info.mtimeMs, size: info.size, links: linksIn(content, dirname(path)), outline: { path, ...outlineOf(content) } }
   if (read.size > 50_000) read.clear()
-  read.set(path, { mtime: info.mtimeMs, size: info.size, links })
-  return links
+  read.set(path, now)
+  return now
+}
+/** Goes through the documents below `root`, until `each` returns false or nobody waits for it any more. */
+async function through(root: string, stop: AbortSignal, each: (path: string, doc: Known) => boolean | void): Promise<void> {
+  let batch: string[] = []
+  const next = async () => {
+    const files = batch
+    batch = []
+    const all = await Promise.all(files.map(look))
+    return !stop.aborted && files.every((path, i) => !all[i] || each(path, all[i]) !== false)
+  }
+  for await (const file of walk(root, isMarkdown, 50_000)) if (batch.push(file) >= 32 && !await next()) return
+  await next()
 }
 
 /** The places in the documents below `root` that lead to `path`. */
 export async function linksTo(path: string, root: string, stop: AbortSignal): Promise<SearchHit[]> {
   const to = resolve(path).toLowerCase()
   const hits: SearchHit[] = []
-  let batch: string[] = []
-  const look = async () => {
-    const files = batch
-    batch = []
-    const all = await Promise.all(files.map(linksOf))
-    for (const [i, file] of files.entries()) for (const { to: there, ...x } of all[i]) if (there === to) hits.push({ path: file, ...x })
-  }
-  for await (const file of walk(root, isMarkdown, 50_000)) {
-    if (file.toLowerCase() === to || batch.push(file) < 32) continue
-    await look()
-    if (stop.aborted || hits.length > 500) return stop.aborted ? [] : hits
-  }
-  await look()
+  await through(root, stop, (path, { links }) => {
+    if (path.toLowerCase() !== to) for (const { to: there, ...x } of links) if (there === to) hits.push({ path, ...x })
+    return hits.length <= 500
+  })
   return stop.aborted ? [] : hits
+}
+
+/** Titles and headings of all documents below `root`. */
+export async function outlines(root: string, stop: AbortSignal): Promise<DocOutline[]> {
+  const out: DocOutline[] = []
+  await through(root, stop, (_path, { outline }) => { out.push(outline) })
+  return stop.aborted ? [] : out
 }

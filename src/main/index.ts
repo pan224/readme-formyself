@@ -10,7 +10,7 @@ import { exportDoc, importDoc, printDoc } from './exporter'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
-import { linksTo } from './links'
+import { linksTo, outlines } from './links'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -149,6 +149,7 @@ const SAFE_TO_OPEN = new Set([...IMAGE_EXT, 'pdf', 'epub', 'doc', 'docx', 'xls',
 async function openExternal(w: Win | undefined, url: string, base: string | null): Promise<void> {
   if (/^(https?|mailto|tel):/i.test(url)) return shell.openExternal(url)
   if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !/^file:/i.test(url)) return
+  const heading = /#(.+)$/.exec(url)?.[1]
   let path: string
   try {
     path = /^file:/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url.replace(/[#?].*$/, ''))
@@ -183,7 +184,7 @@ async function openExternal(w: Win | undefined, url: string, base: string | null
     return openPath(path, { from: w })
   }
   if (info.isDirectory()) await shell.openPath(path)
-  else if (isMarkdown(path)) await openPath(path, { from: w })
+  else if (isMarkdown(path)) await openPath(path, { from: w, heading })
   else if (SAFE_TO_OPEN.has(extname(path).slice(1).toLowerCase())) await shell.openPath(path)
   else shell.showItemInFolder(path)
 }
@@ -343,6 +344,11 @@ function registerIpc(): void {
     w.links?.abort()
     w.links = new AbortController()
     return linksTo(path, folder, w.links.signal)
+  })
+  handle('outlines', (w, folder: string | null) => {
+    w.outlines?.abort()
+    w.outlines = new AbortController()
+    return folder ? outlines(folder, w.outlines.signal) : []
   })
   handle('choose-folder', async () => {
     const [path] = (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths

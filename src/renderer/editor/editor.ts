@@ -19,6 +19,7 @@ import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
+import { slug } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
 import { focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
@@ -727,8 +728,10 @@ export class Editor implements LiveContext {
     let want = id
     try { want = decodeURIComponent(id) } catch { /* a plain percent sign */ }
     want = want.toLowerCase()
-    const h = this.headings.find((x) => x.id === want) ?? this.headings.find((x) => x.text.toLowerCase() === want)
-    if (h) this.jumpToPos(h.pos + 1)
+    if (this.sourceTimer) this.readSource()
+    const { headings } = this
+    const h = headings.find((x) => x.id === want) ?? headings.find((x) => x.text.toLowerCase() === want) ?? headings.find((x) => slug(want) && slug(x.text) === slug(want))
+    if (h) this.jumpToHeading(headings.indexOf(h))
     return !!h
   }
   jumpToPos(pos: number): void {

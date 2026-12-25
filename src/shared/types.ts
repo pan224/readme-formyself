@@ -170,6 +170,14 @@ export interface DocVersion {
 }
 
 /** A document for a window to show. */
+/** What one looks for in a document from outside. */
+export interface DocOutline {
+  path: string
+  /** Its first heading, or what the front matter says. */
+  title: string
+  headings: { level: number; text: string; id: string; line: number }[]
+}
+
 export interface OpenDoc {
   /** What page and main process call it as long as it is open there; its draft has the same name. */
   id: string
@@ -183,6 +191,8 @@ export interface OpenDoc {
   clean?: boolean
   /** Nobody knows about its file: the drive or computer it is on has not answered. */
   silent?: boolean
+  /** The heading that the link which led here names. */
+  heading?: string
 }
 
 export interface InitialState {
@@ -313,6 +323,8 @@ export interface Bridge {
   watchFolder(path: string | null): void
   /** The places in the documents below `folder` that link to this one. */
   linksTo(path: string, folder: string): Promise<SearchHit[]>
+  /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
+  outlines(folder: string | null): Promise<DocOutline[]>
   /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */
   versions(path: string): Promise<{ versions: DocVersion[]; file: DocVersion | null }>
   versionText(path: string, id: string): Promise<string | null>

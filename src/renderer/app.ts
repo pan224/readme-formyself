@@ -43,6 +43,8 @@ type Handler = (arg?: unknown) => boolean | void | Promise<unknown>
 type OpenFile = Omit<DocFile, 'content' | 'path'> & { path: string | null }
 /** A document that has not been shown yet. `text` is for one that has no file. */
 type Fresh = Omit<OpenDoc, 'id'> & { text?: string }
+/** A place in a document. The heading comes first, because its line may be another one by now. */
+interface Spot { heading?: string; line?: number }
 
 /** One of the documents of the window. */
 interface Tab {
@@ -72,6 +74,7 @@ interface Tab {
 }
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
 const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
+const readable = (address: string): string => { try { return decodeURIComponent(address) } catch { return address } }
 const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
 const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
@@ -331,7 +334,7 @@ export class App {
       this.themePanel?.update()
     })
     cinnabar.onUpdate((s) => this.update.set(s))
-    cinnabar.onLoadFile((d) => void this.inTurn(() => this.add(d, { id: d.id })))
+    cinnabar.onLoadFile((d) => void this.inTurn(() => this.add(d, { id: d.id, to: { heading: d.heading } })))
     cinnabar.onFileChanged((id, f) => void this.withTab(id, (tab) => this.tellNews(tab, f)))
     cinnabar.onFolderChanged((moved) => { if (moved) void this.sidebar.refresh(); else this.sidebar.written() })
     cinnabar.onFullscreen((on) => document.body.classList.toggle('fullscreen', on))
@@ -693,7 +696,7 @@ export class App {
    * Opens a document in a tab of its own, to the right of the one in view. It takes the place of `instead`, otherwise
    * of an empty text without a name and, with `temp`, of the one that was clicked before; not so with `beside`.
    */
-  private async add(fresh: Fresh, o: { id?: string; temp?: boolean; over?: boolean; line?: number; beside?: boolean; instead?: Tab } = {}): Promise<Tab> {
+  private async add(fresh: Fresh, o: { id?: string; temp?: boolean; over?: boolean; to?: Spot; beside?: boolean; instead?: Tab } = {}): Promise<Tab> {
     const tab = this.makeTab(fresh, o.id, o.temp)
     await this.leave()
     const { left, file, unsaved } = this.tab
@@ -701,8 +704,17 @@ export class App {
     const old = o.beside ? undefined : o.instead ?? (!file.path && !unsaved && text <= 0 ? this.tab : o.over ? this.tabs.find((t) => t.temp && !this.isUnsaved(t)) : undefined)
     if (old) { this.tabs.splice(this.tabs.indexOf(old), 1, tab); this.forget(old, false) } else this.tabs.splice(this.tabs.indexOf(this.tab) + 1, 0, tab)
     await this.enter(tab)
-    if (o.line !== undefined) this.editor.jumpToLine(o.line)
+    if (o.to) this.jump(o.to)
     return tab
+  }
+
+  /** To a place in the document in view that a link or a list has named. */
+  private jump({ heading, line }: Spot): boolean {
+    if (heading && this.editor.jumpTo(heading)) return true
+    if (line !== undefined) this.editor.jumpToLine(line)
+    else if (heading) toast(tr('找不到标题：', 'Heading not found: ') + readable(heading))
+    else return false
+    return true
   }
 
   private forget(tab: Tab, remember: boolean): void {
@@ -809,15 +821,14 @@ export class App {
   /** Files that are being read, by path in lower case, and the last one that was clicked. */
   private opening = new Map<string, { temp: boolean }>()
   private clicked = ''
-  private async openPath(path: string, { newWindow, line, temp = false }: { newWindow?: boolean; line?: number; temp?: boolean } = {}): Promise<void> {
+  private async openPath(path: string, { newWindow, line, heading, temp = false }: { newWindow?: boolean; temp?: boolean } & Spot = {}): Promise<void> {
     const key = path.toLowerCase()
     const open = this.tabs.find((t) => samePath(t.file.path, path))
     if (open) {
       if (!temp) this.keep(open)
       await this.inTurn(async () => {
         if (this.tabs.includes(open)) await this.showNow(open)
-        if (line !== undefined) this.editor.jumpToLine(line)
-        else this.editor.focus()
+        if (!this.jump({ line, heading })) this.editor.focus()
       })
       return
     }
@@ -835,7 +846,7 @@ export class App {
       // A large file can take longer than the one clicked after it.
       if (how.temp && this.clicked !== key) { window.cinnabar.closeDoc(id, false); return }
       // A double click ends the same way however fast it is: the file takes the temporary tab, and stays.
-      const tab = await this.inTurn(() => this.add({ file }, { id, temp: how.temp, over: temp, line }))
+      const tab = await this.inTurn(() => this.add({ file }, { id, temp: how.temp, over: temp, to: { line, heading } }))
       if (tab.temp && !how.temp) this.keep(tab)
     } finally { this.opening.delete(key) }
   }
@@ -941,7 +952,7 @@ export class App {
   // Links, drops and tips -------------------------------------------------------------------------
 
   private openLink(href: string): void {
-    if (href.startsWith('#')) { if (!this.editor.jumpTo(href.slice(1))) toast(tr('找不到标题：', 'Heading not found: ') + href); return }
+    if (href.startsWith('#')) { this.jump({ heading: href.slice(1) }); return }
     void window.cinnabar.openExternal(href, this.file.path)
   }
 
@@ -1046,7 +1057,7 @@ export class App {
     close: () => void this.inTurn(() => this.closeNow(this.tab)),
     nextTab: () => this.stepTab(1),
     prevTab: () => this.stepTab(-1),
-    showDoc: (id) => void this.withTab(String(id), (tab) => this.showNow(tab)),
+    showDoc: (x) => { const { id, heading } = x as { id: string; heading?: string }; void this.withTab(id, async (tab) => { await this.showNow(tab); this.jump({ heading }) }) },
     saveTabs: () => void this.inTurn(async () => {
       const { tab } = this
       for (const t of this.tabs.filter((x) => this.isUnsaved(x))) { await this.showNow(t); await this.save() }
@@ -1060,7 +1071,13 @@ export class App {
     pathChanged: (x) => { const { id, path } = x as { id: string; path: string }; const tab = this.tabs.find((t) => t.id === id); if (tab) this.setPath(tab, path) },
     save: () => this.save(),
     saveAs: () => this.save({ as: true }),
-    quickOpen: () => quickOpen(this.sidebar.folder, (path, newWindow) => void this.openPath(path, { newWindow }), () => this.editor.focus()),
+    quickOpen: () => quickOpen({
+      folder: this.sidebar.folder,
+      open: (path, o) => void this.openPath(path, o),
+      headings: () => ({ path: this.file.path, list: this.editor.headings }),
+      jump: (i) => this.editor.jumpToHeading(i),
+      leave: () => this.editor.focus()
+    }),
     reopenEncoding: (enc) => void this.inTurn(async () => { if (this.file.path && await this.settle()) { const f = await window.cinnabar.openFile(this.tab.id, this.file.path, String(enc)); if (f) this.reload(f) } }),
     history: () => void this.inTurn(() => this.openHistory(!(this.historyOpen && this.settings.sidebarVisible))),
     revealFile: () => { if (this.file.path) window.cinnabar.reveal(this.file.path) },

@@ -99,5 +99,56 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     assert.equal(await t.page.evaluate(() => document.querySelector('.sidebar-links').open), false)
     await t.page.locator('.sidebar-tab').first().click()
     assert.equal(await t.page.locator('.sidebar-links').isHidden(), true)
+  },
+  'a link can lead to a heading of another document': async (t) => {
+    const at0 = () => t.page.evaluate(() => {
+      const { $from } = window.__app.editor.view.state.selection
+      const box = document.getElementById('content').getBoundingClientRect()
+      return { name: window.__app.name, text: $from.parent.textContent, top: Math.round(window.__app.editor.view.coordsAtPos($from.pos).top - box.top) }
+    })
+    const follow = async (i) => {
+      const box = await t.page.locator('#write [data-href]').nth(i).boundingBox()
+      await t.page.keyboard.down('Control')
+      await t.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      await t.page.keyboard.up('Control')
+    }
+    const back = async () => { await openFile(t, 'notes/来处.md') }
+    const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
+    writeFileSync(at(t, 'notes/长文.md'), `# 长文\n\n${long(60)}\n## 1. 第二节：方法\n\n${long(60)}\n## 尾 声\n\n${long(60)}`)
+    writeFileSync(at(t, 'notes/来处.md'), '[一](长文.md#1-第二节方法)\n\n[二](长文#%E5%B0%BE-%E5%A3%B0)\n\n[三](长文.md#没有这一节)\n\n[四](#原处)\n\n[五](来处.md#原处)\n\n' + long(60) + '\n## 原处\n')
+    await back()
+    // Not open yet.
+    await follow(0)
+    await until(t, () => window.__app.editor.view.state.selection.$from.parent.textContent === '1. 第二节：方法')
+    let now = await at0()
+    assert.equal(now.name, '长文.md')
+    assert.ok(now.top > 0 && now.top < 90, `the heading is ${now.top} px below the upper edge`)
+    // Open in another tab.
+    await back()
+    await follow(1)
+    await until(t, () => window.__app.editor.view.state.selection.$from.parent.textContent === '尾 声')
+    now = await at0()
+    assert.ok(now.name === '长文.md' && now.top > 0 && now.top < 90, JSON.stringify(now))
+    // One that is not there: the document opens all the same, where it was.
+    await back()
+    await follow(2)
+    await until(t, () => window.__app.name === '长文.md' && document.querySelector('.md-toast')?.textContent.includes('没有这一节'))
+    assert.equal((await at0()).text, '尾 声')
+    // To itself, with its name and without.
+    for (const i of [3, 4]) {
+      await back()
+      await t.press('Control+Home')
+      await follow(i)
+      await until(t, () => window.__app.editor.view.state.selection.$from.parent.textContent === '原处')
+    }
+    // In source mode a document stays in it.
+    await t.press('Control+/')
+    await openFile(t, 'notes/长文.md')
+    await t.press('Control+/')
+    await back()
+    await t.press('Control+/', 'Control+Home')
+    await follow(0)
+    await until(t, () => { const s = window.__app.editor.source; return s && s.state.doc.lineAt(s.state.selection.main.head).text === '## 1. 第二节：方法' })
+    await t.press('Control+/')
   }
 })

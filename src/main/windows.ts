@@ -48,6 +48,7 @@ export interface Win {
   search: AbortController | null
   /** The same for the documents that link to the one in view. */
   links: AbortController | null
+  outlines: AbortController | null
   context: ContextMenuParams | null
   /** Where it was put, and where the first of the windows it was put beside is. */
   put: { x: number; y: number; home: { x: number; y: number } } | null
@@ -92,9 +93,9 @@ export function reveal(w: Win): void {
   if (w.win.isMinimized()) w.win.restore()
   w.win.focus()
 }
-/** Brings a document that is open to the front. */
-export function revealDoc({ w, doc }: { w: Win; doc: Doc }): void {
-  tell(w, 'cmd', 'showDoc', doc.id)
+/** Brings a document that is open to the front, at one of its headings if a link names it. */
+export function revealDoc({ w, doc }: { w: Win; doc: Doc }, heading?: string): void {
+  tell(w, 'cmd', 'showDoc', { id: doc.id, heading })
   reveal(w)
 }
 
@@ -171,7 +172,7 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   const w: Win = {
     win, docs: new Map(docs.map(({ id, file, draft, clean }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, encoding: null, dirty: !!draft && !clean, writing: false, watcher: null, watching: 0 }])),
     shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, watching: 0, folder: null, search: null, links: null, context: null,
+    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, watching: 0, folder: null, search: null, links: null, outlines: null, context: null,
     put: beside ? { x: bounds.x!, y: bounds.y!, home: beside.put?.home ?? beside.win.getNormalBounds() } : null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
@@ -346,11 +347,12 @@ export async function watchFolder(w: Win, path: string | null): Promise<void> {
   } catch { /* see watchFile */ }
 }
 
+interface Opening { from?: Win; newWindow?: boolean; heading?: string }
 let opening: Promise<void> = Promise.resolve()
 /** Opens a file or folder: brings it to the front if it is open, else puts a file into a tab of `from` or the window used last. One at a time, or a file named twice would be opened twice. */
-export const openPath = (path: string, opts: { from?: Win; newWindow?: boolean } = {}): Promise<void> => (opening = opening.then(() => openNow(path, opts)))
+export const openPath = (path: string, opts: Opening = {}): Promise<void> => (opening = opening.then(() => openNow(path, opts)))
 
-async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }): Promise<void> {
+async function openNow(path: string, opts: Opening): Promise<void> {
   try {
     const there = await lookFor(path)
     if (there === undefined) throw new Error(noAnswer())
@@ -362,12 +364,12 @@ async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }):
       return
     }
     const open = whereOpen(path)
-    if (open) { revealDoc(open); return }
-    const doc: OpenDoc = { id: randomUUID(), file: await readDoc(path) }
+    if (open) { revealDoc(open, opts.heading); return }
+    const doc: OpenDoc = { id: randomUUID(), file: await readDoc(path), heading: opts.heading }
     const into = opts.newWindow ? undefined : opts.from ?? focused()
     // The window may have closed while the file was read, and the page may have opened it itself.
     const meanwhile = whereOpen(path)
-    if (meanwhile) { revealDoc(meanwhile); return }
+    if (meanwhile) { revealDoc(meanwhile, opts.heading); return }
     if (into && !into.win.isDestroyed()) {
       attach(into, docOf(into, doc.id), doc.file!)
       tell(into, 'load-file', doc)

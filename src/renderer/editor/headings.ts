@@ -3,8 +3,8 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { inlineText, parseInline, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 import { n } from './schema'
+import { slug } from '../../shared/outline'
 
-export const slug = (text: string): string => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
 
 export interface Heading {
   level: number

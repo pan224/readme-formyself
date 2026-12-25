@@ -106,7 +106,7 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 
 ### Links between documents
 
-`[[` (`docSuggest` in `ui/suggest.ts`) writes an ordinary Markdown link; `[[…]]` itself is no syntax here. `App.linkTo` makes it relative within `docsRoot`, the folder of the side bar if the document lies in it. `main/links.ts` finds the documents that lead to one, for the list below the outline: it reads all of the folder once, by regular expressions rather than the parser, and then only what has changed. It resolves addresses as `openExternal` does when one is clicked; keep the two in step.
+`[[` (`docSuggest` in `ui/suggest.ts`) writes an ordinary Markdown link; `[[…]]` itself is no syntax here. `App.linkTo` makes it relative within `docsRoot`, the folder of the side bar if the document lies in it. `main/links.ts` finds the documents that lead to one, for the list below the outline: it reads all of the folder once, by regular expressions rather than the parser, and then only what has changed. It resolves addresses as `openExternal` does when one is clicked; keep the two in step. The same reading gives the titles and headings for quick open (`ui/quickopen.ts`); `shared/outline.ts` finds those line by line, and a test compares the names it gives them with those of the editor (`collectHeadings`). The part of an address after `#` goes along with the document (`OpenDoc.heading`, `showDoc`), and `App.jump` goes there once it is in view.
 
 ### Reading places
 

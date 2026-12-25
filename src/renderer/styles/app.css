@@ -284,6 +284,11 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .qo-list { max-height: 50vh; margin-top: 6px; overflow: auto; }
 .qo-item { padding: 5px 10px; border-radius: 4px; cursor: pointer; }
 .qo-item.active { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
+.qo-line { display: flex; align-items: baseline; gap: 10px; }
+.qo-line > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qo-name { flex: 0 1 auto; }
+.qo-title { flex: 0 2 auto; opacity: .65; }
+.qo-key { flex: none; margin-left: auto; font-size: 11px; opacity: .65; }
 .qo-path { font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qo-empty { padding: 14px; text-align: center; opacity: .6; }
 .md-suggest { position: fixed; z-index: 50; min-width: 190px; max-height: 260px; padding: 4px; overflow: auto; }

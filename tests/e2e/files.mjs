@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
@@ -88,6 +88,53 @@ await suite('files', {
     await t.type('nt10')
     await wait(t, () => document.querySelector('.qo-item.active .qo-name')?.textContent === 'note10.md')
     await t.press('Enter')
+    await wait(t, () => window.__app.name === 'note10.md')
+  },
+  'quick open finds titles, headings and commands': async (t) => {
+    const top = () => t.page.evaluate(() => { const x = document.querySelector('.qo-item.active'); return x && [x.querySelector('.qo-name').textContent, x.querySelector('.qo-title')?.textContent ?? '', x.querySelector('.qo-path').textContent] })
+    const first = (name) => wait(t, (n) => document.querySelector('.qo-item.active .qo-name')?.textContent === n, name)
+    mkdirSync(join(t.work, '标定'))
+    writeFileSync(join(t.work, '标定/2024-03.md'), '# 三月的陀螺记录\n\n' + '一行\n\n'.repeat(80) + '## 3.1 零偏漂移\n\n文字\n\n' + '一行\n\n'.repeat(80))
+    await t.press('Control+p')
+    await t.type('陀螺')
+    await first('2024-03.md')
+    assert.deepEqual(await top(), ['2024-03.md', '三月的陀螺记录', '标定'])
+    await t.shot('quick-title')
+    // A heading of another document, looked for without its number.
+    await t.press('Control+a')
+    await t.type('#零偏')
+    await first('3.1 零偏漂移')
+    assert.deepEqual(await top(), ['3.1 零偏漂移', '', '2024-03.md  —  标定'])
+    await t.shot('quick-heading')
+    await t.press('Enter')
+    await wait(t, () => window.__app.name === '2024-03.md' && window.__app.editor.view.state.selection.$from.parent.textContent === '3.1 零偏漂移')
+    const y = await t.page.evaluate(() => { const { view } = window.__app.editor; return view.coordsAtPos(view.state.selection.from).top - document.getElementById('content').getBoundingClientRect().top })
+    assert.ok(y > 0 && y < 90, `${y}`)
+    // Those of this one as they are now, saved or not.
+    await t.type('（改）')
+    await t.press('Control+p')
+    await t.type('#')
+    await first('三月的陀螺记录')
+    assert.deepEqual(await t.page.locator('.qo-name').allTextContents(), ['三月的陀螺记录', '（改）3.1 零偏漂移'])
+    await t.press('ArrowDown', 'Enter')
+    await t.press('Control+z')
+    // Commands, which work on what was selected.
+    await t.caret('文字', 0)
+    await t.press('Shift+End', 'Control+p')
+    await t.type('》加粗')
+    await first('加粗')
+    await t.shot('quick-command')
+    await t.press('Enter')
+    await wait(t, () => window.__app.editor.getText().includes('**文字**'))
+    await t.press('Control+z')
+    await wait(t, () => !window.__app.dirty)
+    // A mark shows what is switched on, and nothing found says so.
+    await t.press('Control+p')
+    await t.type('>没有这样的命令')
+    await wait(t, () => document.querySelector('.qo-empty')?.textContent === '没有匹配的命令')
+    await t.press('Escape')
+    assert.equal(await t.page.evaluate(() => window.__app.editor.view.hasFocus()), true)
+    await t.press('Control+w')
     await wait(t, () => window.__app.name === 'note10.md')
   },
   'save as and new window': async (t) => {
