@@ -181,6 +181,8 @@ export interface OpenDoc {
   moved?: boolean
   /** The text of the draft was not unsaved; there is just no file to read it from. */
   clean?: boolean
+  /** Nobody knows about its file: the drive or computer it is on has not answered. */
+  silent?: boolean
 }
 
 export interface InitialState {

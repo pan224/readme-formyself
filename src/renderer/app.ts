@@ -433,10 +433,10 @@ export class App {
 
   /** Shows a document for the first time. */
   private begin(tab: Tab): void {
-    const { file, draft, text, moved, clean } = tab.fresh!
+    const { file, draft, text, moved, clean, silent } = tab.fresh!
     tab.fresh = null
     if (clean) this.editor.load(draft!.content)
-    else if (draft) this.recover(draft, file, !moved)
+    else if (draft) this.recover(draft, file, !moved, !!silent)
     else this.editor.load(text ?? file?.content ?? '')
     // The names fit the text as it was saved, not a draft that goes on from there.
     if (draft && file) this.images.adopt(true, parseMarkdown(file.content).doc)
@@ -444,14 +444,14 @@ export class App {
     if (!draft || moved) this.returnToPlace()
   }
 
-  private recover(draft: Draft, file: DocFile | null, say: boolean): void {
+  private recover(draft: Draft, file: DocFile | null, say: boolean, silent: boolean): void {
     this.editor.load(draft.content)
     if (file) this.file = about(file)
     if (file && file.content.replace(/\r\n?/g, '\n') === draft.content && file.lineEnding === (draft.of ?? file).lineEnding) { this.dropDraft(); return }
     // A file changed since must not be overwritten unasked: if the time is another one, saving asks. No file has mtime 0.
-    this.file = { ...this.file, ...draft.of, mtime: !file ? 0 : draft.of?.mtime ?? (file.mtime > draft.time ? 0 : file.mtime) }
+    this.file = { ...this.file, ...draft.of, mtime: !file ? silent && draft.of?.mtime || 0 : draft.of?.mtime ?? (file.mtime > draft.time ? 0 : file.mtime) }
     this.editor.markUnsaved()
-    if (say) toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time') + (draft.path && !file ? tr('。原来的文件已被删除或移动。', '. The file itself was deleted or moved.') : ''))
+    if (say) toast(tr('已恢复上次未保存的内容', 'Recovered unsaved changes from last time') + (!draft.path || file ? '' : silent ? tr('。原来的文件现在读不到：它所在的电脑或驱动器没有回应。', '. The file itself cannot be read now: the computer or drive it is on does not answer.') : tr('。原来的文件已被删除或移动。', '. The file itself was deleted or moved.')))
   }
 
   private keepPlace(): void { if (this.file.path && !this.tab.left) keepPlaceOf(this.file.path, this.editor.place) }
@@ -513,7 +513,7 @@ export class App {
 
   private makeTab(fresh: Fresh, id: string = crypto.randomUUID(), temp = false): Tab {
     const file = fresh.file ? about(fresh.file) : { path: fresh.draft?.path ?? null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
-    return { id, file, gone: !!fresh.draft?.path && !fresh.file, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, folder: null, movedFrom: null }
+    return { id, file, gone: !!fresh.draft?.path && !fresh.file && !fresh.silent, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, folder: null, movedFrom: null }
   }
   /** By the time it is its turn, the tab may have been closed. */
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {

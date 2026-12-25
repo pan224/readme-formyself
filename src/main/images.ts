@@ -67,9 +67,11 @@ async function download(url: string): Promise<{ data: Buffer; ext: string }> {
 function targetFolder(docPath: string | null, copyTo: string | null): string | null {
   const folder = imageFolder(settings, copyTo, docPath ? basename(docPath, extname(docPath)) : 'untitled')
   if (!folder) return null
-  if (isAbsolute(folder)) return normalize(folder)
-  return docPath ? resolve(dirname(docPath), folder) : null
+  const path = isAbsolute(folder) ? normalize(folder) : docPath ? resolve(dirname(docPath), folder) : null
+  return path && !leadsAway(path, copyTo) ? path : null
 }
+/** A document may not send pictures to another computer. In the settings it is the user who names the folder. */
+const leadsAway = (path: string, copyTo: string | null): boolean => !!copyTo && !reachable(path)
 
 /** Writes a new file into `dir` through `put`, which must refuse to replace one. Returns its path. */
 async function addImage(dir: string, ext: string, place: ImagePlace | undefined, original: string, put: (path: string) => Promise<void>): Promise<string> {
@@ -105,6 +107,7 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
     }
     if (req.copyTo === '@upload') return { ok: true, src: await uploadImage(req.source!) }
     const folder = targetFolder(docPath, req.copyTo)
+    if (req.copyTo && isAbsolute(req.copyTo) && leadsAway(normalize(req.copyTo), req.copyTo)) return { ok: false, message: tr('文档指定的图片文件夹在网络上的另一台电脑上，出于安全考虑没有放进去：', 'The folder for images that this document names is on another computer on the network. For safety, nothing was put there: ') + req.copyTo }
     const place = settings.imageNaming === 'original' ? undefined : req.place
     const upload = settings.imageInsertAction === 'upload' && !req.copyTo
     // A relative folder has no place yet while the document has none.

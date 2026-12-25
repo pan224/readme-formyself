@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { DocFile, Draft, InitialState, MenuState, OpenDoc } from '../shared/types'
 import { cleanArg } from '../shared/args'
 import { tr } from '../shared/i18n'
-import { isMarkdown, look, noAnswer, readDoc, reason, showsInSidebar } from './files'
+import { isMarkdown, look, lookFor, noAnswer, readDoc, reason, showsInSidebar } from './files'
 import { SCHEME, serverOf, themeColors } from './protocol'
 import { activeTheme, locale, rememberClosed, rememberFile, rememberFolder, saveState, settings, shortcuts, state, userDir } from './store'
 
@@ -21,6 +21,8 @@ export interface Doc {
   /** It is being saved: what the file looks like meanwhile is nobody else's doing. */
   writing: boolean
   watcher: FSWatcher | null
+  /** Changes with every attempt to watch the file, and when it is let go. */
+  watching: number
 }
 
 export interface Win {
@@ -39,6 +41,7 @@ export interface Win {
   shownMenu: Menu | null
   init: { docs: OpenDoc[]; folder: string | null; asked: boolean }
   folderWatcher: FSWatcher | null
+  watching: number
   /** Folder its side bar shows. */
   folder: string | null
   /** The search in it that is going on. */
@@ -75,7 +78,7 @@ export const shownDoc = (w: Win | undefined): Doc | undefined => w?.docs.get(w.s
 /** The page names its documents itself, so an unknown name is a new one. */
 export function docOf(w: Win, id: string): Doc {
   let doc = w.docs.get(id)
-  if (!doc) w.docs.set(id, doc = { id, path: null, mtime: 0, encoding: null, dirty: false, writing: false, watcher: null })
+  if (!doc) w.docs.set(id, doc = { id, path: null, mtime: 0, encoding: null, dirty: false, writing: false, watcher: null, watching: 0 })
   return doc
 }
 
@@ -166,9 +169,9 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   })
   const docs = init.docs?.length ? init.docs : [{ id: randomUUID(), file: null }]
   const w: Win = {
-    win, docs: new Map(docs.map(({ id, file, draft, clean }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, encoding: null, dirty: !!draft && !clean, writing: false, watcher: null }])),
+    win, docs: new Map(docs.map(({ id, file, draft, clean }) => [id, { id, path: file?.path ?? draft?.path ?? null, mtime: file?.mtime ?? 0, encoding: null, dirty: !!draft && !clean, writing: false, watcher: null, watching: 0 }])),
     shown: init.shown ?? docs[0].id, forceClose: false, ready: false, waiting: [], hung: false, menu: null, ownTitleBar, shownMenu: null,
-    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, folder: null, search: null, links: null, context: null,
+    init: { docs, folder: init.folder ?? null, asked: init.asked ?? false }, folderWatcher: null, watching: 0, folder: null, search: null, links: null, context: null,
     put: beside ? { x: bounds.x!, y: bounds.y!, home: beside.put?.home ?? beside.win.getNormalBounds() } : null
   }
   // `webContents` is gone by the time 'closed' fires, so keep the id.
@@ -209,7 +212,7 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   win.webContents.on('render-process-gone', () => { w.forceClose = true })
   win.on('unresponsive', () => { w.hung = true })
   win.on('responsive', () => { w.hung = false })
-  for (const doc of w.docs.values()) if (doc.path) watchFile(w, doc)
+  for (const doc of w.docs.values()) if (doc.path) void watchFile(w, doc)
   loadPage(win, 'index.html')
   return w
 }
@@ -253,7 +256,7 @@ export function attach(w: Win, doc: Doc, file: Pick<DocFile, 'path' | 'mtime'>):
   const changed = !samePath(doc.path, file.path)
   doc.path = file.path
   doc.mtime = file.mtime
-  if (changed || !doc.watcher) watchFile(w, doc)
+  if (changed || !doc.watcher) void watchFile(w, doc)
   rememberFile(file.path)
 }
 
@@ -265,12 +268,13 @@ export function closeDoc(w: Win, id: string, remember: boolean): void {
   if (remember && doc.path) rememberClosed(doc.path)
 }
 
-function watchFile(w: Win, doc: Doc): void {
+async function watchFile(w: Win, doc: Doc): Promise<void> {
   doc.watcher?.close()
   doc.watcher = null
+  const id = ++doc.watching
   const path = doc.path!
   let timer: NodeJS.Timeout | undefined
-  const look = async (again: number | void) => {
+  const check = async (again: number | void) => {
     const mine = () => doc.path === path && !doc.writing && w.docs.get(doc.id) === doc && !w.win.isDestroyed()
     if (!mine()) return
     try {
@@ -284,15 +288,17 @@ function watchFile(w: Win, doc: Doc): void {
       if (!mine()) return
       if (isMissing(e)) { if (doc.mtime) { doc.mtime = 0; tell(w, 'file-changed', doc.id, null) } }
       // Another program holds it while writing: that is neither gone nor known yet.
-      else if (code) { clearTimeout(timer); timer = setTimeout(look, again ?? 250, Math.min(8000, 2 * (again ?? 250))) }
+      else if (code) { clearTimeout(timer); timer = setTimeout(check, again ?? 250, Math.min(8000, 2 * (again ?? 250))) }
     }
   }
+  // Watching begins with a call that holds up everything if there is no answer.
+  if (!await lookFor(dirname(path)) || doc.watching !== id || w.docs.get(doc.id) !== doc) return
   try {
     // Watch the folder: editors that save by rename would detach a watch on the file itself.
     const watcher = doc.watcher = watch(dirname(path), (_e, name) => {
       if (name && name.toLowerCase() !== basename(path).toLowerCase()) return
       clearTimeout(timer)
-      timer = setTimeout(look, 250)
+      timer = setTimeout(check, 250)
     })
     // As when its folder is deleted. The next save makes a new one.
     watcher.on('error', () => { watcher.close(); if (doc.watcher === watcher) doc.watcher = null })
@@ -304,20 +310,22 @@ const within = (path: string | null, root: string) => !!path && (samePath(path, 
 export function release(path: string): { files: { w: Win; doc: Doc }[]; folders: Win[] } {
   const files = allDocs().filter(({ doc }) => within(doc.path, path))
   const folders = allWins().filter((w) => within(w.folder, path))
-  for (const { doc } of files) { doc.watcher?.close(); doc.watcher = null }
-  for (const w of folders) { w.folderWatcher?.close(); w.folderWatcher = null }
+  for (const { doc } of files) { doc.watcher?.close(); doc.watcher = null; doc.watching++ }
+  for (const w of folders) { w.folderWatcher?.close(); w.folderWatcher = null; w.watching++ }
   return { files, folders }
 }
 
-export function watchFolder(w: Win, path: string | null): void {
+export async function watchFolder(w: Win, path: string | null): Promise<void> {
   w.folderWatcher?.close()
   w.folderWatcher = null
+  const id = ++w.watching
   w.folder = path
   if (!path) return
   rememberFolder(path)
   let timer: NodeJS.Timeout | undefined
   /** Whether something came or went, as opposed to a file that was merely written. */
   let moved = false
+  if (!await lookFor(path) || w.watching !== id || w.win.isDestroyed()) return
   try {
     w.folderWatcher = watch(path, { recursive: true }, (type, name) => {
       const renamed = name === null || type === 'rename'
@@ -338,7 +346,7 @@ export const openPath = (path: string, opts: { from?: Win; newWindow?: boolean }
 
 async function openNow(path: string, opts: { from?: Win; newWindow?: boolean }): Promise<void> {
   try {
-    const there = await look(path)
+    const there = await lookFor(path)
     if (there === undefined) throw new Error(noAnswer())
     if (there?.isDirectory()) {
       const { from } = opts

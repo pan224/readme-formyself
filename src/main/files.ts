@@ -27,33 +27,44 @@ export function reason(e: unknown): string {
   return Object.hasOwn(known, code) ? known[code]() : message
 }
 
-/** Drives and servers that did not answer, and until when they are left alone. */
-const silent = new Map<string, number>()
+type Answer = Stats | null | undefined
+/** Drives and servers that did not answer: the call that is still waiting, or until when they are left alone. */
+const silent = new Map<string, { pending: Promise<Answer> | null; until: number }>()
 const asked = new Map<string, Promise<unknown>>()
+/** Windows has no name for the error when a computer cannot be reached, while a file that is not there is an answer. */
+const ask = (path: string): Promise<Answer> => stat(path).catch((e: NodeJS.ErrnoException) => (/^(?:UNKNOWN|ETIMEDOUT|EHOST|ENET|ECONN)/.test(e.code ?? '') ? undefined : null))
+const inTime = <T>(p: Promise<T>, ms: number): Promise<boolean> => {
+  let timer: NodeJS.Timeout
+  return Promise.race([p.then(() => true), new Promise<boolean>((r) => { timer = setTimeout(r, Math.max(0, ms), false) })]).finally(() => clearTimeout(timer))
+}
 /**
  * What is at a path: null if nothing, undefined if its drive or server does not answer. Windows waits a minute and more
  * for one that is switched off. Asked with `existsSync`, the whole app would stand still meanwhile, and with some calls
  * at once all file operations, because Node has only a few threads for them. So there is one at a time for each.
  */
-export function look(path: string): Promise<Stats | null | undefined> {
+export function look(path: string, patience = 1500): Promise<Answer> {
   const root = parse(path).root.toLowerCase()
+  const began = Date.now()
   const mine = (asked.get(root) ?? Promise.resolve()).then(async () => {
-    if ((silent.get(root) ?? 0) > Date.now()) return undefined
-    const answer = stat(path).catch(() => null)
-    const late = Symbol()
-    let timer: NodeJS.Timeout | undefined
-    const first = await Promise.race([answer, new Promise<typeof late>((r) => { timer = setTimeout(r, 1500, late) })])
-    clearTimeout(timer)
-    if (first !== late) return first as Stats | null
-    silent.set(root, Infinity)
-    void answer.then((s) => { if (s) silent.delete(root); else silent.set(root, Date.now() + 30_000) })
+    const before = silent.get(root)
+    if (before?.pending && (!await inTime(before.pending, patience - (Date.now() - began)) || await before.pending === undefined)) return undefined
+    // Whoever has time may ask once more: it may have been switched on by now.
+    if (patience <= 1500 && (silent.get(root)?.until ?? 0) > Date.now()) return undefined
+    const pending = ask(path)
+    const note = (a: Answer) => { if (a === undefined) silent.set(root, { pending: null, until: Date.now() + 30_000 }); else silent.delete(root) }
+    // Those before it may have taken all of its time, although each had its answer.
+    if (await inTime(pending, Math.max(1500, patience - (Date.now() - began)))) { note(await pending); return pending }
+    silent.set(root, { pending, until: Infinity })
+    void pending.then(note)
     return undefined
   })
   asked.set(root, mine)
   return mine
 }
+/** The same for a file that somebody has asked for: a disk that sleeps needs some seconds before it answers. */
+export const lookFor = (path: string, most = 12_000): Promise<Answer> => look(path, Math.min(most, /^[\\/]{2}/.test(path) ? 5000 : 12_000))
 /** Whether some call is still waiting for an answer. Node does not end before it has come, which can take minutes. */
-export const isWaiting = (): boolean => [...silent.values()].includes(Infinity)
+export const isWaiting = (): boolean => [...silent.values()].some((x) => x.pending)
 export const noAnswer = (): string => tr('它所在的电脑或驱动器没有回应。', 'The computer or drive it is on does not answer.')
 
 const startsWith = (buf: Buffer, ...bytes: number[]) => bytes.every((b, i) => buf[i] === b)

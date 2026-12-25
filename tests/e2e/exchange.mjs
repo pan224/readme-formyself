@@ -1,5 +1,6 @@
 /** Files from and for other programs: encodings, Word and web pages, pictures of whole documents. */
 import { execFileSync, spawnSync } from 'node:child_process'
+import { crc32, deflateSync } from 'node:zlib'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import iconv from 'iconv-lite'
@@ -16,6 +17,13 @@ const importFrom = async (t, name) => {
   await t.cmd('import')
   await wait(t, (b) => window.__app.editor.getText() !== b, before)
   return t.text()
+}
+/** A picture of one colour. */
+const png = (w, h) => {
+  const chunk = (type, data) => { const b = Buffer.alloc(data.length + 12); b.writeUInt32BE(data.length); b.write(type, 4, 'latin1'); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, data.length + 8)), data.length + 8); return b }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 0, 0, 0, 0], 8)
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc((w + 1) * h, 120).map((x, i) => (i % (w + 1) ? x : 0)))), chunk('IEND', Buffer.alloc(0))])
 }
 const gbk = (s) => iconv.encode(s, 'gb18030')
 const readme = '# My tool\n\nInstall it with npm and run it once.\n\n使用方法如下。\n'
@@ -237,6 +245,17 @@ await suite('exchange', {
     }, 'data:image/png;base64,' + readFileSync(join(t.work, 'whole.png')).toString('base64'))
     assert.ok(colours.blue > 5000 && colours.reds >= 2, JSON.stringify(colours))
   },
+  'long lines in preformatted HTML are not cut off on paper': async (t) => {
+    const line = Array.from({ length: 60 }, (_, i) => 'Wort' + i).join(' ')
+    await t.load(`<pre>
+${line}
+</pre>
+
+<div style="overflow:auto"><table><tr>${Array.from({ length: 30 }, (_, i) => `<td style="white-space:nowrap">Spalte ${i}</td>`).join('')}</tr></table></div>
+`)
+    const file = await exportTo(t, 'image', 'pre.png')
+    assert.ok(readFileSync(file).readUInt32BE(16) <= 2 * 900 + 40, 'the picture is ' + readFileSync(file).readUInt32BE(16) + ' wide')
+  },
   'every address of a picture is found for an export': async (t) => {
     await t.load('文字 <picture><source srcset="pic%201.png 2x"><img src="pic 1.png"></picture> 后\n\n<video poster="pic 1.png" src="v.mp4"></video>\n\n<p>\n<img srcset="pic%201.png 1x, pic%201.png 2x" src="none.png">\n</p>\n')
     // In the page as well.
@@ -271,6 +290,100 @@ await suite('exchange', {
       const xml = execFileSync('pandoc', ['-f', 'docx', '-t', 'native', await exportTo(t, 'docx', 'sizes.docx')], { encoding: 'utf8' })
       const widths = [...xml.matchAll(/"width"\s*,\s*"([\d.]+)in"/g)].map((m) => Math.round(Number(m[1]) * 96))
       assert.deepEqual(widths, Object.values(sizes))
+    },
+    'a picture taller than a page of Word is made to fit': async (t) => {
+      for (const [name, w, h] of [['tall', 700, 4000], ['phone', 1080, 2400], ['small', 200, 100], ['column', 400, 800]]) writeFileSync(join(t.work, name + '.png'), png(w, h))
+      await t.load('![](tall.png)\n\n<img src="phone.png" width="50%">\n\n![](phone.png)\n\n![](small.png)\n\n![](column.png)\n')
+      const { stdout } = spawnSync('C:/Windows/System32/tar.exe', ['-xOf', await exportTo(t, 'docx', 'tall.docx'), 'word/document.xml'], { encoding: 'utf8' })
+      const sizes = [...stdout.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)].map((m) => [m[1] / 9525, m[2] / 9525])
+      assert.equal(sizes.length, 5)
+      for (const [, h] of sizes) assert.ok(h <= 860, JSON.stringify(sizes))
+      assert.ok(Math.abs(sizes[1][0] - 280) < 2, 'its own width stays')
+      assert.ok(sizes[3][0] >= 200 && sizes[3][0] < 270)
+      for (const [i, shape] of [4000 / 700, 2400 / 1080, 2400 / 1080].entries()) assert.ok(Math.abs(sizes[i][1] / sizes[i][0] - shape) < .05)
+    },
+    'an export works although the folder of the document is gone or has a long name': async (t) => {
+      const deep = join(t.work, ...Array.from({ length: 6 }, (_, i) => i + 'x'.repeat(48)))
+      mkdirSync(deep, { recursive: true })
+      writeFileSync(join(deep, 'deep.md'), 'deep\n')
+      await open(t, `${deep.slice(t.work.length + 1)}/deep.md`.replace(/.*[\\/]/, (x) => x)).catch(() => {})
+      await t.page.evaluate((p) => window.__app.openPath(p), join(deep, 'deep.md'))
+      await wait(t, () => window.__app.name === 'deep.md')
+      assert.ok(existsSync(await exportTo(t, 'docx', 'deep.docx')))
+      await t.page.evaluate((p) => window.__app.openPath(p), join(t.work, 'a.md'))
+      await wait(t, () => window.__app.name === 'a.md')
+    },
+    'nothing in a table gets lost on the way in': async (t) => {
+      writeFileSync(join(t.work, 't.md'), '| A | B |\n|---|---|\n| $\\|x\\|$ | 0,5 |\n| `a \\| b` | 7 |\n')
+      execFileSync('pandoc', ['-f', 'gfm+tex_math_dollars', '-o', 'bars.docx', 't.md'], { cwd: t.work })
+      await importFrom(t, 'bars.docx')
+      assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write tr')].map((r) => r.cells.length + ' ' + r.cells[1].innerText.trim())), ['2 B', '2 0,5', '2 7'])
+      const cell = '<td>eins <img src="pic 1.png"></td><td>zwei</td>'
+      writeFileSync(join(t.work, 'fig.html'), `<h1>t</h1><figure><table><tr><th>A</th><th>B</th></tr><tr>${cell}</tr></table><figcaption>Unterschrift</figcaption></figure><figure><img src="pic 1.png"><p>Text dazu</p></figure><figure><a href="b.md"><img src="pic 1.png"></a><figcaption>Bild</figcaption></figure>`)
+      const text = await importFrom(t, 'fig.html')
+      for (const word of ['eins', 'zwei', 'Unterschrift', 'Text dazu', '![Bild](']) assert.ok(text.includes(word), word + '\n' + text)
+      assert.equal(await t.page.evaluate(() => document.querySelectorAll('#write table').length), 1)
+    },
+    'pictures come in from a file whose name has blanks and brackets, and missing ones keep their address': async (t) => {
+      writeFileSync(join(t.work, 'src.md'), '![图注](<pic 1.png>)\n\n文 ![缺](missing.png) 字\n')
+      execFileSync('pandoc', ['-o', 'my report (1) 50%.html', 'src.md'], { cwd: t.work })
+      await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'none' }))
+      const text = await importFrom(t, 'my report (1) 50%.html')
+      assert.match(text, /!\[图注\]\([^\s()]*%20%281%29%2050%25\.assets\/[^\s()]+\.png\)/)
+      assert.match(text, /文 !\[缺\]\(missing\.png\) 字/)
+      await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
+      await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'copyToFolder' }))
+    },
+    'a text of several files comes in whole, but nothing from another computer': async (t) => {
+      mkdirSync(join(t.work, 'part'))
+      const secret = join(t.work, 'part').replace(/^(\w):/, '\\\\127.0.0.1\\$1$')
+      writeFileSync(join(t.work, 'part/secret.tex'), 'GEHOLT')
+      copyFileSync(join(t.work, 'pic 1.png'), join(t.work, 'part/secret.png'))
+      writeFileSync(join(t.work, 'part/one.tex'), 'Erster \\input{part/two}')
+      writeFileSync(join(t.work, 'part/two.tex'), 'Zweiter')
+      writeFileSync(join(t.work, 'part/code.py'), 'print(1)\n')
+      writeFileSync(join(t.work, 'own.sty'), '\\newcommand{\\mein}{Makro}\n')
+      const inTex = secret.replaceAll('\\', '/')
+      writeFileSync(join(t.work, 'whole.tex'), `\\documentclass{article}\\usepackage{own}\\begin{document}
+A \\input{part/one.tex} B % \\input{part/code.py}
+
+\\lstinputlisting[language=Python]{part/code.py}
+
+\\mein{} \\input{${inTex}/secret.tex} \\includegraphics{${inTex}/secret.png} \\includegraphics{${inTex.replace('//', '/\\string\\')}/secret.png}
+\\end{document}
+`)
+      const tex = await importFrom(t, 'whole.tex')
+      assert.match(tex, /A Erster Zweiter B/)
+      assert.match(tex, /print\(1\)/)
+      assert.match(tex, /Makro/)
+      assert.doesNotMatch(tex, /GEHOLT/)
+      writeFileSync(join(t.work, 'part/list.csv'), 'eins,zwei\ndrei,vier\n')
+      writeFileSync(join(t.work, 'part/more.txt'), 'Mehr *Text*\n')
+      writeFileSync(join(t.work, 'whole.rst'), `Anfang
+
+.. include:: part/more.txt
+
+.. include:: part/code.py
+   :code: python
+
+.. csv-table:: Titel
+   :header-rows: 1
+   :file: part/list.csv
+
+.. csv-table:: Fremd
+   :file: ${inTex}/list.csv
+
+.. image:: /\\${secret.slice(2)}/secret.png
+
+Ende
+`)
+      const rst = await importFrom(t, 'whole.rst')
+      for (const x of [/Anfang/, /Mehr \*Text\*/, /``` ?python\nprint\(1\)/, /eins[\s\S]*vier/, /Ende/]) assert.match(rst, x)
+      assert.equal(rst.match(/vier/g).length, 1)
+      assert.doesNotMatch(rst, /\/user-images\//)
+      writeFileSync(join(t.work, 'whole.org'), 'Anfang\n\n#+INCLUDE: "part/code.py" src python\n\n#+INCLUDE: "part/more.txt"\n\nEnde\n')
+      const org = await importFrom(t, 'whole.org')
+      for (const x of [/``` ?python\nprint\(1\)/, /Mehr/, /Ende/]) assert.match(org, x)
     },
     'Word documents come in with title, pictures and formulas': async (t) => {
       writeFileSync(join(t.work, 'src.md'), '---\ntitle: 总标题\nsubtitle: 副标题\nauthor: 作者\n---\n\n# 第一节\n\n行内 $x^2$ 公式\n\n$$\\frac{a}{b}$$\n\n![图注](<pic 1.png>)\n')

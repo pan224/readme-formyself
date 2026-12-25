@@ -133,6 +133,18 @@ await suite('safety', { open: 'a.md', files }, {
     assert.match(chosen.src, /^file:\/\/127\.0\.0\.1\//)
     assert.equal(await get(unc), 200)
   },
+  'a document cannot have pictures put on another computer': async (t) => {
+    await t.load('---\ntypora-copy-images-to: \\\\192.0.2.9\\share\\pics\n---\n\ntext\n')
+    const r = await t.page.evaluate(async () => {
+      const app = window.__app
+      const began = performance.now()
+      const all = [await window.cinnabar.importImage({ name: 'a.png', data: new Uint8Array([137, 80, 78, 71]).buffer, docPath: app.file.path, copyTo: '\\\\192.0.2.9\\share\\pics', inserted: true })]
+      return { all, ms: performance.now() - began }
+    })
+    assert.equal(r.all[0].ok, false)
+    assert.match(r.all[0].message, /另一台电脑/)
+    assert.ok(r.ms < 1000)
+  },
   'an image address cannot add commands to the upload': async (t) => {
     const mark = join(t.work, 'owned.txt')
     await t.page.evaluate(() => window.cinnabar.setSettings({ imageUploadCommand: 'echo https://example.com/x.png' }))

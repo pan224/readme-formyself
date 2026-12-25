@@ -7,7 +7,7 @@ import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, OpenD
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc, printDoc } from './exporter'
-import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
+import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { linksTo } from './links'
@@ -15,7 +15,7 @@ import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_E
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
-import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, saveState, settings, state, userDir } from './store'
+import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, rememberClosed, saveState, settings, state, userDir } from './store'
 import {
   allWins, answerClose, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
   reachable, release, removeDraft, reveal, revealDoc, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
@@ -87,12 +87,12 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     refreshMenu()
   },
   reopenClosed: async (w) => {
-    for (;;) {
-      const [path, ...rest] = state.closedFiles
-      if (!path) return
-      saveState({ closedFiles: rest })
-      if (whereOpen(path) || !await look(path)) continue
-      return openPath(path, { from: w })
+    for (const path of [...state.closedFiles]) {
+      const there = whereOpen(path) ? null : await lookFor(path)
+      // It may be there again another time.
+      if (there === undefined) continue
+      saveState({ closedFiles: state.closedFiles.filter((p) => p !== path) })
+      if (there) return openPath(path, { from: w })
     }
   },
   saveAll: () => { for (const w of allWins()) tell(w, 'cmd', 'saveTabs') },
@@ -208,7 +208,7 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
     }
     doc.writing = true
     // The old text goes as soon as writing begins. Should the power fail before the end, the new one is in the profile.
-    if (await look(path)) await saveDraft(draft())
+    if (await look(path) !== null) await saveDraft(draft())
     if (!chosen && !req.force) {
       const onDisk = await stat(path).then((s) => s.mtimeMs, (e) => (isMissing(e) ? 0 : null))
       if (onDisk && onDisk !== req.mtime) return { ok: false, reason: 'conflict' }
@@ -341,7 +341,12 @@ function registerIpc(): void {
     w.links = new AbortController()
     return linksTo(path, folder, w.links.signal)
   })
-  handle('choose-folder', async () => (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null)
+  handle('choose-folder', async () => {
+    const [path] = (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths
+    const server = serverOf(path ?? null)
+    if (server && !reachable(path)) saveState({ trustedServers: [...state.trustedServers, server] })
+    return path ?? null
+  })
   on('watch-folder', (w, path: string | null) => { watchFolder(w, path); refreshMenu() })
   handle('file-op', async (w, op: string, path: string, arg?: string) => {
     // A document moved to another folder takes the images of its image folder with it, so its text stays right.
@@ -452,20 +457,32 @@ async function startFolder(): Promise<string | null> {
 }
 
 async function launch(argv: string[]): Promise<void> {
-  const read = async (path: string | null, encoding?: string) => (path && await look(path) ? await readDoc(path, encoding).catch(() => null) : null)
-  const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => ({ id: draft.id, draft, file: await read(draft.path, draft.of?.encoding) })))
+  /** Undefined if there is no answer. */
+  const read = async (path: string | null, encoding?: string) => {
+    const there = path ? await lookFor(path, 8000) : null
+    return there ? await readDoc(path!, encoding).catch(() => null) : there
+  }
+  const drafts = await Promise.all((await pendingDrafts()).map(async (draft): Promise<OpenDoc> => {
+    const file = await read(draft.path, draft.of?.encoding)
+    return { id: draft.id, draft, file: file ?? null, ...(file === undefined ? { silent: true } : {}) }
+  }))
   if (drafts.length) createWindow({ docs: drafts, folder: drafts[0].draft!.path ? null : await startFolder() })
   const before = state.reopen
-  if (before.length) saveState({ reopen: [] })
   if (argv.includes('--updated')) {
     for (const { files, shown } of before) {
-      const docs = (await Promise.all(files.filter((p) => !whereOpen(p)).map((p) => read(p)))).flatMap((file): OpenDoc[] => (file ? [{ id: randomUUID(), file }] : []))
+      const docs = (await Promise.all(files.filter((p) => !whereOpen(p)).map(async (path) => {
+        const file = await read(path)
+        // Ctrl+Shift+T brings it back when it can be reached again.
+        if (file === undefined) rememberClosed(path)
+        return file
+      }))).flatMap((file): OpenDoc[] => (file ? [{ id: randomUUID(), file }] : []))
       if (docs.length) createWindow({ docs, shown: (docs.find((d) => d.file!.path === shown) ?? docs[0]).id })
     }
   }
+  if (before.length) saveState({ reopen: [] })
   for (const p of await pathArgs(argv)) await openPath(p)
   if (allWins().length) return
-  if (settings.onLaunch === 'lastFile' && state.lastFile && await look(state.lastFile)) await openPath(state.lastFile)
+  if (settings.onLaunch === 'lastFile' && state.lastFile && await lookFor(state.lastFile, 4000)) await openPath(state.lastFile)
   else createWindow({ folder: await startFolder() })
   if (!allWins().length) createWindow()
 }

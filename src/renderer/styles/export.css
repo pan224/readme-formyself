@@ -2,6 +2,8 @@ body.typora-export { margin: 0; background: var(--bg-color); color: var(--text-c
 .typora-export .typora-export-content { margin: 0 auto; }
 .typora-export #write { margin: 0 auto; }
 .typora-export li > p { margin: .5em 0; }
+/* As in the editor. On paper what does not wrap would be cut off. */
+.typora-export #write pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .typora-export-pdf #write { max-width: none !important; padding: 0 !important; }
 .typora-export-pdf .typora-export-content { margin: 0; }
 /* Tinted paper would end at the margins and leave a coloured box on each page. */

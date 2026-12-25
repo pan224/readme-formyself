@@ -5,6 +5,7 @@ import { basename, extname, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ThemeInfo } from '../shared/types'
 import { tr } from '../shared/i18n'
+import { lookFor } from './files'
 import { userDir } from './store'
 
 /**
@@ -54,7 +55,8 @@ export function handleScheme(reachable: (path: string) => boolean): void {
       const html = exportPages.get(rel)
       return html === undefined ? notFound() : new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
     }
-    if (!path || !existsSync(path)) return notFound()
+    // Pictures may lie on a computer that does not answer, and nothing else may wait for that.
+    if (!path || !(url.host === 'file' ? await lookFor(path) : existsSync(path))) return notFound()
     // Chromium does not open such long paths, Node does.
     if (path.length >= 260) return new Response(await readFile(path), { headers: extname(path).toLowerCase() === '.svg' ? { 'content-type': 'image/svg+xml' } : {} })
     return net.fetch(pathToFileURL(path).href, { headers: req.headers })

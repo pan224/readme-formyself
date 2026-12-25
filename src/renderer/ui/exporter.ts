@@ -64,13 +64,21 @@ async function themeStyles(id: string, embed: boolean): Promise<{ imports: strin
 
 /** Width of the text that Pandoc reckons with for Word (420 pt), in pixels. */
 const WORD_TEXT = 560
+/** What of a page Word has for one picture (640 pt). It cuts off the rest of a taller one, and Pandoc only looks at the width. */
+const WORD_PAGE = 853
 
 /** HTML for Pandoc. It reads only the attributes for the size of a picture, so what a style says goes there. */
 export async function buildForPandoc(editor: Editor, format: ExportFormat): Promise<{ html: string; toc: boolean }> {
   const { doc } = editor.view.state
   const options = editor.htmlOptions(true, (src) => (/^[\\/](?![\\/])/.test(src) && localFile(src, editor.paths())) || src, false)
   const page = new DOMParser().parseFromString(await docToHtml(doc, { ...options, diagrams: false, convert: true }), 'text/html')
-  await Promise.all([...page.querySelectorAll<HTMLImageElement>('img:is([style], [width], [height])')].map(async (img) => {
+  await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
+    const load = async () => {
+      const real = new Image()
+      real.src = editor.src(img.getAttribute('src') ?? '')
+      await Promise.race([real.decode().catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+      return real
+    }
     const say = (k: 'width' | 'height') => (img.style[k] && img.style[k] !== 'auto' ? img.style[k] : img.getAttribute(k) ?? '').trim()
     const size = { width: say('width'), height: say('height') }
     const zoom = /^([\d.]+)(%?)$/.exec(img.style.getPropertyValue('zoom'))
@@ -78,14 +86,20 @@ export async function buildForPandoc(editor: Editor, format: ExportFormat): Prom
     if (zoom) {
       const by = Number(zoom[1]) / (zoom[2] ? 100 : 1)
       if (!size.width && !size.height) {
-        const real = new Image()
-        real.src = editor.src(img.getAttribute('src')!)
-        await Promise.race([real.decode().catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+        const real = await load()
         if (real.naturalWidth) size.width = String(Math.max(1, Math.round(real.naturalWidth * by)))
       } else for (const k of ['width', 'height'] as const) size[k] = size[k].replace(/^([\d.]+)(?=px$|$)/, (n) => String(Math.max(1, Math.round(Number(n) * by))))
     }
     // For Word Pandoc only makes pictures smaller by a percentage, never larger.
     if (format === 'docx') size.width = size.width.replace(/^([\d.]+)%.*$/, (_m, n) => String(Math.round(WORD_TEXT * Math.min(100, Number(n)) / 100)))
+    if (format === 'docx' && !/^[\d.]+(?!px)[a-z%]/i.test(size.width) && !/^[\d.]+(?!px)[a-z%]/i.test(size.height)) {
+      const { naturalWidth, naturalHeight } = await load()
+      const [w, h] = [parseFloat(size.width), parseFloat(size.height)]
+      const shape = w && h ? h / w : naturalHeight / naturalWidth
+      // Pandoc takes a picture that says nothing about it for one of 72 dots per inch.
+      const width = Math.min(WORD_TEXT, w || (h ? h / shape : naturalWidth * 96 / 72))
+      if (width * shape > WORD_PAGE) { size.width = String(Math.max(1, Math.floor(WORD_PAGE / shape))); size.height = '' }
+    }
     for (const k of ['width', 'height'] as const) if (/^[\d.]+(?:%|[a-z]*)$/i.test(size[k])) img.setAttribute(k, size[k]); else img.removeAttribute(k)
   }))
   return { html: page.body.innerHTML, toc: doc.children.some((c) => c.type === n.toc) }

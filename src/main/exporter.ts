@@ -61,7 +61,7 @@ const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 /** Paper sizes in inches. */
 const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4: [8.27, 11.69], A5: [5.83, 8.27], Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17] }
 
-/** What can be scrolled or unfolded on screen has to be seen as a whole: formulas wider than the paper are shrunk, and `<details>` opened. */
+/** What can be scrolled or unfolded on screen has to be seen as a whole: what is wider than the paper is shrunk, and `<details>` opened. */
 const forPaper = (win: BrowserWindow, width?: number) => win.webContents.executeJavaScript(`(() => {
   for (const x of document.querySelectorAll('details')) x.open = true
   document.body.style.width = '${width ? width + 'px' : ''}'
@@ -73,6 +73,12 @@ const forPaper = (win: BrowserWindow, width?: number) => win.webContents.execute
     block.style.overflow = 'hidden'
     if (block.scrollWidth > block.clientWidth) block.style.fontSize = Math.floor(98 * block.clientWidth / block.scrollWidth) + '%'
     block.style.overflow = 'visible'
+  }
+  // Boxes of the author's own.
+  for (const box of document.querySelectorAll('#write [style*="overflow"]')) {
+    if (box.scrollWidth <= box.clientWidth + 1 || !/auto|scroll/.test(getComputedStyle(box).overflowX)) continue
+    box.style.zoom = Math.max(.2, Math.floor(98 * box.clientWidth / box.scrollWidth) / 100)
+    box.style.overflow = 'visible'
   }
   document.body.style.width = ''
 })()`).catch(() => { /* they are cut off, but the rest is fine */ })

@@ -148,5 +148,45 @@ jobs.push(step('a document that is not there is not passed over in silence', { f
   assert.match(said[0], /gone\.md/)
   assert.equal(await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
 }))
+jobs.push(step('a drive that needs some seconds to wake up is waited for', { files: { 'a.md': 'a\n', 'E/b.md': 'b\n', 'E/c.md': 'c\n' }, open: 'a.md' }, async (t) => {
+  await t.app.evaluate(({ dialog }) => {
+    globalThis.__said = []
+    dialog.showErrorBox = (_title, text) => { globalThis.__said.push(text) }
+    const fs = process.getBuiltinModule('node:fs/promises')
+    let awake = 0
+    for (const name of ['stat', 'readFile', 'readdir']) {
+      const real = fs[name]
+      fs[name] = async (path, ...rest) => { if (/[\\/]E[\\/]/.test(String(path))) { awake ||= Date.now() + 2500; await new Promise((r) => setTimeout(r, awake - Date.now())) } return real(path, ...rest) }
+    }
+    process.getBuiltinModule('node:module').syncBuiltinESMExports()
+  })
+  const open = (name) => t.app.evaluate(({ app }, path) => { app.emit('second-instance', {}, ['x', path], 'C:/') }, join(t.work, name))
+  await open('E/gone.md')
+  await open('E/b.md')
+  await until(t.page, () => window.__app.name === 'b.md')
+  await open('E/c.md')
+  await until(t.page, () => window.__app.name === 'c.md')
+  const said = await t.app.evaluate(() => globalThis.__said)
+  assert.equal(said.length, 1)
+  assert.match(said[0], /gone\.md[\s\S]*找不到/)
+}))
+jobs.push((async () => {
+  // Its file is on a computer that is off, and it shows a picture from there.
+  const path = far(5), text = 'typed\n\n![](\\\\192.0.2.5\\share\\p.png)\n'
+  await step('a draft whose file cannot be read just now is not called deleted', {
+    drafts: { 'x1.json': { id: 'x1', path, content: text, time: Date.now(), of: { encoding: 'utf-8', bom: false, lineEnding: 'lf', mtime: 5 } } }
+  }, async (t) => {
+    assert.equal(await t.text(), text)
+    assert.deepEqual(await t.page.evaluate(() => [window.__app.name, window.__app.dirty, window.__app.tab.gone, window.__app.tab.file.mtime]), ['x.md', true, false, 5])
+    assert.match(await t.page.evaluate(() => document.querySelector('.md-toast')?.textContent ?? ''), /没有回应/)
+    const slowest = await t.page.evaluate(async () => {
+      let worst = 0
+      for (const until = performance.now() + 2500; performance.now() < until;) { const at = performance.now(); await window.cinnabar.readClipboardText(); worst = Math.max(worst, performance.now() - at); await new Promise((r) => setTimeout(r, 20)) }
+      return worst
+    })
+    assert.ok(slowest < 1000, `the main process did not answer for ${Math.round(slowest)} ms`)
+    await t.answer(1)
+  })
+})())
 await Promise.all(jobs)
 process.exitCode = failed ? 1 : 0

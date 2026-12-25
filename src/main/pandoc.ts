@@ -2,9 +2,9 @@
 import { app } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import { statSync } from 'node:fs'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { tr } from '../shared/i18n'
 import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
@@ -18,7 +18,7 @@ export function findPandoc(): string | null {
   const candidates = [settings.pandocPath, join(process.env.LOCALAPPDATA ?? '', 'Pandoc/pandoc.exe'), join(process.env.ProgramFiles ?? '', 'Pandoc/pandoc.exe')]
   // Looked up here because Windows would try the document's folder before the PATH.
   const onPath = (process.env.PATH ?? '').split(';').filter((d) => isAbsolute(d)).map((d) => join(d, 'pandoc.exe'))
-  return [...candidates, ...onPath].find((p) => p && existsSync(p)) ?? null
+  return [...candidates, ...onPath].find((p) => p && statSync(p, { throwIfNoEntry: false })?.isFile()) ?? null
 }
 
 export function requirePandoc(): string {
@@ -27,21 +27,23 @@ export function requirePandoc(): string {
   return exe
 }
 
-/** Runs Pandoc with a Lua filter over `input`. */
-async function pandoc(args: string[], filter: string, input: string | null, cwd?: string): Promise<string> {
+/** Runs Pandoc over `input`, with a Lua filter if one is given, in the folder of a document. */
+async function pandoc(args: string[], filter: string | null, input: string | null, dir?: string): Promise<string> {
   const exe = requirePandoc()
+  // Windows starts nothing in a folder that is gone or has a long name. Pandoc is told of it by `--resource-path` as well.
+  const cwd = dir && dir.length < 248 && await stat(dir).then((s) => s.isDirectory(), () => false) ? dir : undefined
   const lua = join(app.getPath('temp'), `cinnabar-${randomUUID()}.lua`)
-  await writeFile(lua, filter)
+  if (filter) await writeFile(lua, filter)
   try {
     return await new Promise((resolve, reject) => {
-      const p = spawn(exe, [...args, '--lua-filter', lua], { cwd, windowsHide: true })
+      const p = spawn(exe, [...args, ...(filter ? ['--lua-filter', lua] : [])], { cwd, windowsHide: true })
       let out = ''
       let err = ''
       p.stdout.setEncoding('utf8').on('data', (d) => { out += d })
       p.stderr.setEncoding('utf8').on('data', (d) => { err += d })
       p.on('error', reject)
       p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `pandoc exited with code ${code}`))))
-      p.stdin.on('error', () => { /* reported through 'close' */ })
+      for (const pipe of [p.stdin, p.stdout, p.stderr]) pipe.on('error', () => { /* reported through 'close' or 'error' */ })
       p.stdin.end(input ?? '')
     })
   } finally { await rm(lua, { force: true }) }
@@ -75,13 +77,14 @@ function leadsAway(src: string): boolean {
   return slashes.length > (file ? 3 : 2) && !reachable('\\\\' + rest)
 }
 
+const isAway = (src: string, source: string | null): boolean => {
+  const path = localPath(src, source)
+  return leadsAway(src) || !!path && !!serverOf(path) && !reachable(path)
+}
+
 /** Without pictures from other computers this app would not load either, and without frames: Pandoc would fetch their pages. */
 const guarded = (html: string, source: string | null): string =>
-  mapSources(html, (raw) => {
-    const src = plainAddress(raw)
-    const path = localPath(src, source)
-    return leadsAway(src) || path && serverOf(path) && !reachable(path) ? '' : raw
-  })
+  mapSources(html, (raw) => (isAway(plainAddress(raw), source) ? '' : raw))
   .replace(/<iframe\b[^>]*>\s*<\/iframe>/g, (m) => { const src = / src="([^"]*)"/.exec(m)?.[1]; return src ? `<a href="${src}">${src}</a>` : '' })
 
 export async function convertTo(format: string, r: ExportRequest, path: string): Promise<void> {
@@ -92,27 +95,30 @@ export async function convertTo(format: string, r: ExportRequest, path: string):
 
 /**
  * Title, authors and the like go to the top of the text: in Word they are ordinary paragraphs to the reader.
- * Pictures become plain Markdown ones, which HTML sizes and captions would prevent.
+ * Pictures become plain Markdown ones, which HTML sizes and captions would prevent. A figure can also hold a table,
+ * or text beside its picture, and of that nothing may get lost.
  */
 const IMPORT_FILTER = `
-local function plain(img)
-  img.attr = pandoc.Attr()
-  img.src = img.src:gsub('\\\\', '/')
-  return img
+local function only_picture(blocks)
+  if #blocks ~= 1 or not (blocks[1].t == 'Plain' or blocks[1].t == 'Para') then return false end
+  for _, x in ipairs(blocks[1].content) do
+    local empty = x.t == 'Space' or x.t == 'SoftBreak' or x.t == 'LineBreak'
+    if not (empty or x.t == 'Image' or x.t == 'Link' and pandoc.utils.stringify(x.content:filter(function(i) return i.t ~= 'Image' end)) == '') then return false end
+  end
+  return true
 end
 return {
-  { Image = plain,
-    Span = function(s)
-      local src = s.attributes['original-image-src']
-      if src then return pandoc.Image(s.content, src) end
-    end,
-    Figure = function(f)
+  { Figure = function(f)
       local images = {}
       f.content:walk { Image = function(i) images[#images + 1] = i end }
-      if #images ~= 1 then return end
-      local caption = pandoc.utils.blocks_to_inlines(f.caption.long)
-      if #caption > 0 then images[1].caption = caption end
-      return pandoc.Para { images[1] }
+      if #images == 1 and only_picture(f.content) then
+        local caption = pandoc.utils.blocks_to_inlines(f.caption.long)
+        if #caption > 0 then images[1].caption = caption end
+        return pandoc.Para { images[1] }
+      end
+      local all = f.content
+      all:extend(f.caption.long)
+      return all
     end },
   { Pandoc = function(doc)
       local top = pandoc.List {}
@@ -132,29 +138,131 @@ return {
     end },
 }
 `
-/** The beginning of an address on another computer, with two slashes or more than three. */
-const AWAY = /file:(?=(?:[\\/]|%2f|%5c){2}(?!(?:[\\/]|%2f|%5c))|(?:[\\/]|%2f|%5c){4})/gi
 const TEXT = new Set(['html', 'latex', 'rst', 'org', 'mediawiki', 'dokuwiki', 'textile', 'opml', 'ipynb', 'csv'])
+
+/** Text of another file, or null. */
+type Fetch = (name: string) => Promise<string | null>
+const indented = (text: string, by: string): string => text.replace(/^(?=.)/gm, by)
+/** How a text takes in others: what is found, and what stands there instead. Without an answer it stays as it is. */
+const INCLUDES: Record<string, [RegExp, (m: RegExpMatchArray, part: Fetch, raw: Fetch) => Promise<string | null>][]> = {
+  latex: [
+    [/\\(?:input|include|subfile)\s*\{([^{}\n]+)\}/g, async (m, part) => (isNote(m) ? null : part(extname(m[1]) ? m[1] : m[1] + '.tex'))],
+    [/\\(lstinputlisting|verbatiminput)\s*(\[[^\]\n]*\])?\s*\{([^{}\n]+)\}/g, async (m, _part, raw) => {
+      const text = isNote(m) ? null : await raw(m[3]), kind = m[1] === 'verbatiminput' ? 'verbatim' : 'lstlisting'
+      return text === null ? null : `\n\\begin{${kind}}${kind === 'verbatim' ? '' : m[2] ?? ''}\n${text}\n\\end{${kind}}\n`
+    }],
+    // Macros of the author's own. For the packages of others there is no such file.
+    [/\\usepackage\s*(?:\[[^\]\n]*\])?\s*\{([^{}\n]+)\}/g, async (m, part) => {
+      const own = isNote(m) ? [] : (await Promise.all(m[1].split(',').map((name) => part(name.trim() + '.sty')))).filter((x) => x !== null)
+      return own.length ? m[0] + '\n' + own.join('\n') + '\n' : null
+    }]
+  ],
+  rst: [
+    [/^([ \t]*)\.\. include::[ \t]+(\S.*)((?:\n\1[ \t]+:[\w-]+:.*)*)/gm, async (m, part, raw) => {
+      const code = /:(?:code|literal):[ \t]*(.*)/.exec(m[3])
+      const text = await (code ? raw : part)(m[2].trim())
+      return text === null ? null : code ? `${m[1]}.. code:: ${code[1]}\n\n${indented(text, m[1] + '   ')}\n` : indented(text, m[1])
+    }],
+    // Pandoc gives up on the whole text if the file of a table is not there.
+    [/^([ \t]*)\.\. csv-table::(.*)(?:\n\1[ \t]+:[\w-]+:.*)*/gm, async (m, _part, raw) => {
+      const file = /\n[ \t]+:file:[ \t]*(.*)/.exec(m[0])
+      const text = file && await raw(file[1].trim())
+      return !file ? null : text === null ? `${m[1]}${m[2].trim()} (${file[1].trim()})\n` : `${m[0].replace(file[0], '')}\n\n${indented(text, m[1] + '   ')}\n`
+    }]
+  ],
+  org: [
+    [/^[ \t]*#\+include:[ \t]+"([^"\n]+)"[ \t]*(?:(src|example|export|quote)\b[ \t]*(.*))?.*$/gim, async (m, part, raw) => {
+      const text = await (m[2] && m[2] !== 'quote' ? raw : part)(m[1])
+      return text === null || !m[2] ? text : `#+begin_${m[2]} ${m[3]}\n${text}\n#+end_${m[2]}`
+    }]
+  ]
+}
+/** Whether it stands behind the sign for a comment in its line. */
+const isNote = (m: RegExpMatchArray): boolean => /(?:^|[^\\])%/.test(m.input!.slice(m.input!.lastIndexOf('\n', m.index) + 1, m.index))
+
+/** Pandoc may not read any file by itself, so the parts of a longer text are put in here. */
+async function withParts(text: string, from: string, dir: string, depth = 0): Promise<string> {
+  const raw: Fetch = async (name) => {
+    const path = resolve(dir, name)
+    if (depth > 8 || isAway(name, join(dir, 'x')) || serverOf(path) && !reachable(path)) return null
+    const buf = await readFile(path).catch(() => null)
+    return buf && decode(buf).content
+  }
+  const part: Fetch = async (name) => { const x = await raw(name); return x === null ? null : withParts(x, from, dir, depth + 1) }
+  for (const [re, make] of INCLUDES[from] ?? []) {
+    const made = await Promise.all([...text.matchAll(re)].map((m) => make(m, part, raw)))
+    let i = 0
+    text = text.replace(re, (all) => made[i++] ?? all)
+  }
+  return text
+}
+
+/** A part of a document as Pandoc writes it in JSON: a kind and what is in it. */
+interface Part { t: string; c: any }
+function eachPart(x: unknown, visit: (part: Part, inTable: boolean) => void, inTable = false): void {
+  if (Array.isArray(x)) { for (const y of x) eachPart(y, visit, inTable); return }
+  if (!x || typeof x !== 'object') return
+  const part = x as Part
+  if (typeof part.t === 'string') visit(part, inTable)
+  for (const y of Object.values(x)) eachPart(y, visit, inTable || part.t === 'Table')
+}
+const percent = (s: string, which: RegExp): string => s.replace(which, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+/** Stands for a bar in a code or formula within a table, which Pandoc writes in a way that ends the cell. */
+const BAR = '\ue37c'
 
 /** Reads a document of another format as Markdown. Its pictures are written to `media`. */
 export async function convertFrom(file: string, media: string): Promise<string> {
   const ext = extname(file).slice(1).toLowerCase()
   const from = ({ tex: 'latex', ltx: 'latex', rest: 'rst', wiki: 'mediawiki', htm: 'html' } as Record<string, string>)[ext] ?? ext
-  const args = ['-f', from, '--wrap=none', '--resource-path', dirname(file), '--extract-media', media]
-  let input: string | null = null
+  const dir = dirname(file)
+  const fetching = ['--resource-path', dir, '--extract-media', media]
+  const run = async (args: string[], input: string | null): Promise<unknown> => JSON.parse(await pandoc([...args, '-t', 'json'], null, input, dir))
+  let doc: unknown
   if (TEXT.has(from)) {
     // Pandoc only reads UTF-8.
     const buf = await readFile(file)
     const named = from === 'html' ? /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(buf.toString('latin1', 0, 2048))?.[1] : undefined
-    input = decode(buf, named && !/^utf-?8$/i.test(named) ? named : undefined).content
-      // Without a page address Pandoc takes `//host/x.png` for a file on another computer, and asking for that sends the Windows login there.
-      .replace(/(?<=["'(\[{=\s])\/\/(?=[\w.-]+\/)/g, 'https://')
-      .replace(from === 'latex' ? AWAY : new RegExp(`${AWAY.source}|\\\\\\\\(?=[\\w.?-]+\\\\)|(?<=["'(\\[{=\\s])[\\\\/]{3,}(?=[\\w.?-]+[\\\\/])`, 'gi'), 'blocked:')
-      .replace(/<iframe\b[\s\S]*?(?:<\/iframe>|$)/gi, '')
-  } else args.push('--sandbox', file)
+    const text = decode(buf, named && !/^utf-?8$/i.test(named) ? named : undefined).content.replace(/<iframe\b[\s\S]*?(?:<\/iframe>|$)/gi, '')
+    // Asking for a file on another computer sends the Windows login there, and there are more ways to name one than can be
+    // found in the text. So it is read without touching anything, and only then the pictures are looked for.
+    doc = await run(['-f', from, '--sandbox'], await withParts(text, from, dir))
+    let pictures = false
+    const away: string[] = []
+    eachPart(doc, ({ t, c }) => {
+      if (t !== 'Image' && t !== 'Link') return
+      const target = c[2] as [string, string]
+      // Without a page address Pandoc takes this for a file on another computer.
+      target[0] = target[0].trim().replace(/^\/\/(?=[\w.-]+(?:\/|$))/, 'https://')
+      if (t !== 'Image') return
+      pictures = true
+      if (isAway(target[0], file)) target[0] = `cinnabar-away-${away.push(target[0]) - 1}`
+    })
+    if (pictures) doc = await run(['-f', 'json', ...fetching], JSON.stringify(doc))
+    eachPart(doc, ({ t, c }) => {
+      if (t !== 'Span') return
+      for (const pair of c[0][2] as [string, string][]) if (pair[0] === 'original-image-src') pair[1] = away[Number(/^cinnabar-away-(\d+)$/.exec(pair[1])?.[1])] ?? pair[1]
+    })
+  } else doc = await run(['-f', from, '--sandbox', ...fetching, file], null)
+  const own = media.replaceAll('\\', '/').toLowerCase()
+  eachPart(doc, (part, inTable) => {
+    // One that was not found. Its address may be of use to the reader.
+    if (part.t === 'Span') {
+      const about = new Map(part.c[0][2] as [string, string][])
+      const src = about.get('original-image-src')
+      if (src !== undefined) Object.assign(part, { t: 'Image', c: [part.c[0], part.c[1], [src, about.get('original-image-title') ?? '']] })
+    }
+    if (part.t === 'Image') {
+      const [src, title] = part.c[2] as [string, string]
+      const path = src.replaceAll('\\', '/')
+      part.c[0] = ['', [], []]
+      part.c[2] = [path.toLowerCase().startsWith(own + '/') ? percent(path, /[\s()<>#%"']/g) : percent(/^data:/i.test(src) ? src : path, /[\s()<>]/g), title]
+    } else if (inTable && (part.t === 'Code' || part.t === 'Math')) part.c[1] = part.c[1].replaceAll('|', BAR)
+  })
   // `$`x`$` and math code blocks are how GitHub writes formulas; older versions do not know the switch for it.
-  const run = (to: string) => pandoc([...args, '-t', to], IMPORT_FILTER, input, dirname(file))
-  return await run('gfm+tex_math_dollars-tex_math_gfm').catch((e: Error) => (/extension/i.test(e.message) ? run('gfm+tex_math_dollars') : Promise.reject(e)))
+  const write = (to: string) => pandoc(['-f', 'json', '-t', to, '--wrap=none', '--sandbox'], IMPORT_FILTER, JSON.stringify(doc), dir)
+  const text = await write('gfm+tex_math_dollars-tex_math_gfm').catch((e: Error) => (/extension/i.test(e.message) ? write('gfm+tex_math_dollars') : Promise.reject(e)))
+  // Some tables become HTML, where a bar is only a bar.
+  return !text.includes(BAR) ? text : text.replace(/^.*$/gm, (line) => line.replaceAll(BAR, /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*\|/.test(line) ? '\\|' : '|'))
 }
 
 export const importName = (file: string): string => basename(file, extname(file))
