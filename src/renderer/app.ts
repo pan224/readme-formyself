@@ -155,6 +155,7 @@ export class App {
       settings: () => this.settings,
       docPath: () => this.file.path,
       docKey: () => this.file.path?.toLowerCase() ?? this.tab.id,
+      docId: () => this.tab.id,
       dark: () => this.themeDark,
       onChange: (doc) => this.onChange(doc),
       onHeadings: (x) => { this.sidebar?.setHeadings(x); this.proofSoon() },
@@ -989,7 +990,7 @@ export class App {
         this.editor.refresh()
         void this.sidebar.refresh()
         // The text now names the copies of the images made for it.
-        if (await this.images.carry(before)) await this.write({ quiet: true, amends: true })
+        if ([await this.images.carry(before), !before && this.nearer()].some(Boolean)) await this.write({ quiet: true, amends: true })
       }
       return true
     }
@@ -1078,7 +1079,7 @@ export class App {
       ].filter(Boolean).join('\n')
       if (await window.cinnabar.confirm(what, detail, [tr('更新', 'Update'), tr('不更新', 'Don’t Update')]) !== 0) return
     }
-    const failed = await window.cinnabar.mendLinks(list)
+    const failed = await window.cinnabar.mendLinks(list, from, to)
     const done = list.length - failed.length
     toast([
       done ? tr(`已更新 ${done} 篇文档里的链接`, `Links updated in ${done} document${done > 1 ? 's' : ''}`) : '',
@@ -1113,7 +1114,6 @@ export class App {
     return true
   }
 
-  /** The folder whose documents belong together with the one in view. */
   /** Asks which document to link to, as `[[` does when it is typed. */
   private async linkDocument(): Promise<void> {
     const root = this.docsRoot()
@@ -1121,6 +1121,7 @@ export class App {
     if (files.some((p) => !samePath(p, this.file.path))) this.editor.run(insertAsk(this.editor, '[['))
     else toast(root ? tr('这个文件夹里没有别的文档。', 'There is no other document in this folder.') : tr('先保存文档，才能链接到旁边的文档。', 'Save the document first, so that it can link to those beside it.'))
   }
+  /** The folder whose documents belong together with the one in view. */
   private docsRoot(): string | null {
     const { file: { path }, sidebar: { folder } } = this
     return folder && (!path || isInside(path, folder)) ? folder : path && dirname(path)
@@ -1131,6 +1132,19 @@ export class App {
     const root = this.docsRoot()
     const address = own && root && isInside(path, root) ? relativePath(dirname(own), path) : path
     return `[${stem(path).replace(/[[\]\\]/g, '\\$&')}](${linkAddress(address)})`
+  }
+
+  /** Before the document had a place, links to others had to name the whole path. Now they can go along with it. */
+  private nearer(): boolean {
+    const [own, root] = [this.file.path!, this.docsRoot()]
+    const next: Record<string, string> = {}
+    for (const { address, around } of this.images.addresses()) {
+      const m = /^(?:file:\/\/\/)?([a-z]:[\\/][^?#]*)(.*)$/i.exec(address)
+      let path = m?.[1].replaceAll('/', '\\') ?? ''
+      try { path = decodeURIComponent(path) } catch { /* a plain percent sign */ }
+      if (m && root && isInside(path, root)) next[addressKey(address, around)] = linkAddress(relativePath(dirname(own), path)) + m[2]
+    }
+    return Object.keys(next).length > 0 && this.editor.readdress(next)
   }
 
   private dropSidebarPath(e: DragEvent, pos: number): boolean {

@@ -6,11 +6,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getLocale: () => 'zh', on: () => {} }, nativeTheme: {}, shell: {} }))
 const { linksIn, linksTo, targetsOf } = await import('../../src/main/links')
 const { chaptersOf, outlineOf } = await import('../../src/shared/outline')
-const { linkAddress, relativePath } = await import('../../src/renderer/editor/paths')
+const { linkAddress, movedAddress, relativePath } = await import('../../src/renderer/editor/paths')
 const { parseInline } = await import('../../src/renderer/editor/inline')
 const { rank } = await import('../../src/renderer/ui/suggest')
 
 const found = (text: string) => linksIn(text, 'C:\\笔记\\甲').map((x) => [x.line, x.to.replace('c:\\笔记\\', ''), `${x.text.slice(0, x.start)}[${x.text.slice(x.start, x.end)}]${x.text.slice(x.end)}`])
+
+describe('an address in another document', () => {
+  it('leads to the same place', () => {
+    const at = (a: string, to: string | null = 'D:\\笔记\\乙\\二.md') => movedAddress(a, 'D:\\笔记\\甲\\一.md', to)
+    expect(at('图/a%20b.png')).toBe('../甲/图/a%20b.png')
+    expect(at('三.md#节 一')).toBe('../甲/三.md#节 一')
+    // It goes the long way round already.
+    expect(at('../乙/丙.md')).toBeNull()
+    expect(at("it's (1).md?x")).toBe('../甲/it%27s%20%281%29.md?x')
+    // On another drive, and in a document without a place.
+    expect(at('图.png', 'E:\\二.md')).toBe('D:/笔记/甲/图.png')
+    expect(at('./图.png', null)).toBe('D:/笔记/甲/图.png')
+    for (const same of ['https://a.b/c', 'mailto:a@b.c', '#节', 'C:/x.md', '/x.md', 'data:x', '']) expect(at(same), same).toBeNull()
+    expect(at('图.png', 'd:\\笔记\\甲\\三.md')).toBeNull()
+  })
+})
 
 describe('links in a text', () => {
   it('are found however they are written', () => {

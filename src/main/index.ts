@@ -16,7 +16,7 @@ import { exportDoc, importDoc, printDoc } from './exporter'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
-import { linksTo, outlines, previewOf, targetsOf } from './links'
+import { addressesIn, linksTo, outlines, previewOf, targetsOf } from './links'
 import { addressesAfter, movedLinks, newAddresses, withFiles } from './moved'
 import { arrangeImages, carryImages, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameBack, renameFolder, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
@@ -455,11 +455,17 @@ function registerIpc(): void {
     return movedLinks({ from, to }, folder, [...texts, ...others])
   })
   handle('addresses-from', (_w, from: string, to: string, addresses: Parameters<Bridge['addressesFrom']>[2]) => newAddresses(to, addresses, { from, to }))
-  handle('mend-links', async (_w, list: MovedLinks[]) => {
+  handle('mend-links', async (_w, list: MovedLinks[], from: string, to: string) => {
+    const mend = async (x: MovedLinks) => {
+      const since = Date.now()
+      await mendLinks(x)
+      // Earlier versions follow, with the links that only they have.
+      void history.readdressed(x.path, x.addresses, (texts) => newAddresses(x.path, [...new Map(texts.flatMap(addressesIn).map((a) => [addressKey(a.address, a.around), a])).values()], { from, to }), since).catch(console.error)
+    }
     const failed: { path: string; message: string }[] = []
     // Each waits for the disk most of the time.
     const rest = [...list]
-    await Promise.all(Array.from({ length: 8 }, async () => { for (let x = rest.shift(); x; x = rest.shift()) { const { path } = x; await mendLinks(x).catch((e) => failed.push({ path, message: reason(e) })) } }))
+    await Promise.all(Array.from({ length: 8 }, async () => { for (let x = rest.shift(); x; x = rest.shift()) { const { path } = x; await mend(x).catch((e) => failed.push({ path, message: reason(e) })) } }))
     return failed
   })
   on('reveal', (_w, path: string) => shell.showItemInFolder(path))

@@ -109,6 +109,8 @@ const VERSION = ' version'
 export interface EditorHost {
   settings(): Settings
   docPath(): string | null
+  /** Stays the same for a document while it is open. */
+  docId(): string
   /** Tells apart the documents that are open. */
   docKey(): string
   dark(): boolean
@@ -482,7 +484,7 @@ export class Editor implements LiveContext {
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
           toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))),
-          pasteImages: (files) => this.host.pasteImages(files)
+          pasteImages: (files) => this.host.pasteImages(files), place: () => ({ doc: this.host.docPath(), tab: this.host.docId() })
         }),
         ...editorKeymaps(this, settings),
         history({ newGroupDelay: 400 }),
@@ -509,7 +511,7 @@ export class Editor implements LiveContext {
         readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), figureNumbers(this), equationNumbers(() => settings().numberAllMath, renumber), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
-          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? []
+          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? [], place: () => ({ doc: this.host.docPath(), tab: this.host.docId() })
         }),
         search(), changeMarks(doc, marks, (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))))
       ]

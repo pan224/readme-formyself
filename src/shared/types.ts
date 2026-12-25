@@ -420,7 +420,7 @@ export interface Bridge {
   /** What addresses in a text have to be once it stands in the document `to` instead of `from`, by `addressKey`. */
   addressesFrom(from: string, to: string, addresses: { address: string; around: 'brackets' | 'bare' | 'attribute' }[]): Promise<Record<string, string>>
   /** Changes these addresses, in the files or in what is open and unsaved. Resolves to what could not be done. */
-  mendLinks(list: MovedLinks[]): Promise<{ path: string; message: string }[]>
+  mendLinks(list: MovedLinks[], from: string, to: string): Promise<{ path: string; message: string }[]>
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
   reveal(path: string): void
   openExternal(url: string, base: string | null): Promise<void>

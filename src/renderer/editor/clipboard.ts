@@ -10,7 +10,9 @@ import { parseMarkdown } from './parse'
 import { plainText } from './plain-text'
 import { Serializer, type SerializeOptions } from './serialize'
 import { inComment } from './remarks'
-import { hasInline, n, schema } from './schema'
+import { hasInline, n, schema, textNodes } from './schema'
+import { movedAddress } from './paths'
+import { mapAddresses, waveEdit } from '../../shared/addresses'
 import { changeCells, deleteSelected, selectLine } from './commands'
 import type { Settings } from '../../shared/types'
 
@@ -22,6 +24,8 @@ export interface ClipboardContext {
   serialize(): SerializeOptions
   toHtml(doc: PMNode): string
   pasteImages(files: File[], pos?: number): void
+  /** Where the document lies, and which it is. */
+  place(): { doc: string | null; tab: string }
   /** What stands in a version in view, but came later and is no part of it. */
   later?(): { from: number; to: number }[]
 }
@@ -163,8 +167,26 @@ function endingInText(slice: Slice): Slice {
     ? new Slice(slice.content.replaceChild(slice.content.childCount - 1, n.paragraph.create()), slice.openStart, 1) : slice
 }
 
-/** What the private clipboard type holds. */
-interface Own { slice: unknown; markdown: string }
+/** What the private clipboard type holds. `doc` is the path of the document it comes from. */
+interface Own { slice: unknown; markdown: string; doc?: string | null; tab?: string }
+
+/** Text from another document, with addresses that lead where they led there. */
+function fromElsewhere(own: Own, here: { doc: string | null; tab: string }): Own {
+  const { doc } = own
+  // Within one document `AddressHistory` looks after what has got another name since.
+  if (!doc || own.tab === here.tab || doc === here.doc) return own
+  const next = (address: string) => movedAddress(address, doc, here.doc)
+  const change = (node: PMNode): PMNode => {
+    if (!node.isTextblock) return node.isLeaf ? node : node.copy(Fragment.from(node.children.map(change)))
+    const text = node.textContent
+    const drawn = node.type === n.fence && /^wavedrom\b/i.test(node.attrs.lang) ? waveEdit(text.split('\n')[0], 0, next) : null
+    const now = drawn ? text.slice(0, drawn.from) + drawn.text + text.slice(drawn.to) : hasInline(node) || node.type === n.html_block || node.type === n.link_def ? mapAddresses(text, next) : text
+    return now === text ? node : node.copy(Fragment.from(textNodes(now)))
+  }
+  const slice = Slice.fromJSON(schema, own.slice)
+  const content = Fragment.from(slice.content.content.map((x) => (x.isText ? schema.text(mapAddresses(x.text!, next)) : change(x))))
+  return { ...own, slice: new Slice(content, slice.openStart, slice.openEnd).toJSON(), markdown: mapAddresses(own.markdown, next) }
+}
 
 /** An address pasted over selected words links them. False when the selection is more, or less, than plain words. */
 function linkSelection(view: EditorView, text: string, opts: InlineOptions): boolean {
@@ -255,7 +277,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
     data.setData('text/html', html)
     // Part of one block is copied as text, without the list item, quote or heading around it.
     const slice = doc ? endingInText(state.selection.content()) : state.doc.slice(state.selection.from, state.selection.to)
-    data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown } satisfies Own))
+    data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown, ...ctx.place() } satisfies Own))
     if (cut) deleteSelected(view.state, view.dispatch)
     return true
   }
@@ -291,7 +313,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
           if (files.length && !text.trim()) { ctx.pasteImages(files); return true }
           const ours = data.getData(MIME)
           if (ours) {
-            const { slice: json, markdown } = JSON.parse(ours) as Own
+            const { slice: json, markdown } = fromElsewhere(JSON.parse(ours) as Own, ctx.place())
             const slice = Slice.fromJSON(schema, json)
             if (pasteInComment(view, text) || pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)

@@ -12,6 +12,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
 import { bytesOf, textOf } from '../shared/bytes'
+import { addressKey, mapAddresses } from '../shared/addresses'
 import { countChars } from '../shared/count'
 import type { DocVersion, ImageMove } from '../shared/types'
 
@@ -35,6 +36,10 @@ interface Renaming {
   names: Record<string, string>
   /** Or files that went to another folder: their paths, as seen from the document. */
   files?: Record<string, string>
+  /** Or addresses of links, by `addressKey`, after something was moved that they lead to, or the document itself. */
+  addresses?: Record<string, string>
+  /** What was replaced from here on is the text from before that change of addresses, and shows them as they were. */
+  since?: number
 }
 /** Two pictures may have changed names with each other, so all of one time are replaced at once. */
 const rewrite = (text: string, { names }: Renaming): string => {
@@ -89,20 +94,20 @@ export class History {
     return names.flatMap((id): Kept[] => { const m = NAME.exec(id); return m ? [{ id, time: +m[1], replaced: +m[2], chars: +m[3] }] : [] }).sort((a, b) => b.time - a.time || b.replaced - a.replaced)
   }
   private async textIn(folder: string, id: string): Promise<string | null> {
-    const time = NAME.exec(id)?.[1]
+    const [, time, replaced] = NAME.exec(id) ?? []
     if (!time) return null
     try {
       const text = textOf(await promisify(gunzip)(await readFile(join(folder, id))))
       // The document may have moved as well since then, and its files with it: only the way from one to the other counts.
       const at = (path: string) => join('C:\\_', path)
-      return (await this.names(folder)).filter((x) => x.time > +time).reduce((t, x) =>
-        (x.files ? this.withFiles(t, at('_.md'), Object.entries(x.files).map(([from, to]) => ({ from: at(from), to: at(to) }))) : rewrite(t, x)), text)
+      return (await this.names(folder)).filter((x) => x.time > +time && !(x.since && +replaced >= x.since)).reduce((t, x) =>
+        (x.addresses ? mapAddresses(t, (address, around) => x.addresses![addressKey(address, around)]) : x.files ? this.withFiles(t, at('_.md'), Object.entries(x.files).map(([from, to]) => ({ from: at(from), to: at(to) }))) : rewrite(t, x)), text)
     } catch { return null }
   }
   private async names(folder: string): Promise<Renaming[]> {
     try {
       const list: Renaming[] = JSON.parse(await readFile(join(folder, 'names.json'), 'utf8'))
-      return list.filter((x) => Number.isFinite(x.time) && [x.names, x.files ?? {}].every((all) => Object.values(all).every((to) => typeof to === 'string')))
+      return list.filter((x) => Number.isFinite(x.time) && [x.names, x.files ?? {}, x.addresses ?? {}].every((all) => Object.values(all).every((to) => typeof to === 'string')))
     } catch { return [] }
   }
   /** Pictures of a document have other file names now. */
@@ -112,15 +117,22 @@ export class History {
     const seen = (file: string) => relative(dirname(path), file)
     return this.note(path, { time: now, names: {}, files: Object.fromEntries(moves.map((m) => [seen(m.from), seen(m.to)])) })
   }
-  private note(path: string, what: Renaming): Promise<void> {
+  /** Its links are others now. `more` finds out the same for those that only the versions have. */
+  readdressed(path: string, addresses: Record<string, string>, more: (texts: string[]) => Promise<Record<string, string>>, since: number, now = Date.now()): Promise<void> {
     return this.inTurn(async () => {
-      if (!Object.keys(what.files ?? what.names).length) return
       const folder = this.folder(path)
-      await mkdir(folder, { recursive: true })
-      await writeFile(join(folder, 'path.txt'), path)
-      const list = (await this.names(folder)).filter((x) => what.time - x.time < 366 * DAY)
-      await writeFile(join(folder, 'names.json'), JSON.stringify([...list, what]))
+      const texts = (await Promise.all((await this.read(folder)).map(({ id }) => this.textIn(folder, id)))).filter((x) => x !== null)
+      if (texts.length) await this.write(path, { time: now, since, names: {}, addresses: { ...await more(texts), ...addresses } })
     })
+  }
+  private note(path: string, what: Renaming): Promise<void> { return this.inTurn(() => this.write(path, what)) }
+  private async write(path: string, what: Renaming): Promise<void> {
+    if (!Object.keys(what.addresses ?? what.files ?? what.names).length) return
+    const folder = this.folder(path)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'path.txt'), path)
+    const list = (await this.names(folder)).filter((x) => what.time - x.time < 366 * DAY)
+    await writeFile(join(folder, 'names.json'), JSON.stringify([...list, what]))
   }
 
   /**

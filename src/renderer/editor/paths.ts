@@ -18,6 +18,19 @@ export function relativePath(dir: string, path: string): string {
 /** A path as the address of a link: only what would end or change it is written with percent signs. */
 export const linkAddress = (path: string): string => path.replace(/\\/g, '/').replace(/[\s()<>#?%&`]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
 
+/** What an address in the document `from` has to be in the document `to`, or in one that has no place yet. Null if it can stay as it is. */
+export function movedAddress(address: string, from: string, to: string | null): string | null {
+  if (/^(?:[a-z][a-z0-9+.-]*:|[\\/#?]|$)/i.test(address)) return null
+  const at = address.search(/[?#]/)
+  let path = at < 0 ? address : address.slice(0, at)
+  try { path = decodeURIComponent(path) } catch { /* a plain percent sign */ }
+  const file = resolvePath(dirname(from), path)
+  if (to && resolvePath(dirname(to), path).toLowerCase() === file.toLowerCase()) return null
+  // No way leads from one drive to another.
+  const root = (p: string) => /^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/i.exec(p)?.[0].toLowerCase()
+  return linkAddress(to && root(to) === root(file) ? relativePath(dirname(to), file) : file).replaceAll("'", '%27') + (at < 0 ? '' : address.slice(at))
+}
+
 const IS_ABS = /^(?:[a-z]:[\\/]|\\\\)/i
 
 export function resolvePath(dir: string, rel: string): string {

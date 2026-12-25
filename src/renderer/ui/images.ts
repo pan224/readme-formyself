@@ -194,7 +194,7 @@ export class ImageActions {
   }
 
   /** Every address in the document, as it is written. */
-  private addresses(): { address: string; around: Around }[] {
+  addresses(): { address: string; around: Around }[] {
     const found: { address: string; around: Around }[] = this.editor.imageRefs().map((r) => ({ address: r.written, around: r.around }))
     mapAddresses(this.editor.getText(), (address, around) => { found.push({ address, around }); return null })
     return found

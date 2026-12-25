@@ -46,6 +46,17 @@ describe('which texts are kept', () => {
 })
 
 describe('the store', () => {
+  it('gives out texts with the links of today', async () => {
+    await history.keep(path, '见[乙](乙.md)和[丙](<丙 丙.md>)，`[乙](乙.md)`\n', now - 3 * HOUR, undefined, now - 2 * HOUR)
+    // What the present text has is known; the rest is asked for with all the texts.
+    await history.readdressed(path, { 'bare 乙.md': '../乙.md' }, async (all) => { expect(all).toHaveLength(1); return { 'brackets 丙 丙.md': '../丙%20丙.md', 'bare 乙.md': 'x' } }, now - HOUR - MIN, now - HOUR)
+    expect(await texts()).toEqual(['见[乙](../乙.md)和[丙](<../丙%20丙.md>)，`[乙](乙.md)`\n'])
+    // What that change itself has replaced shows what it did.
+    await history.keep(path, '新的[乙](乙.md)\n', now - 2 * HOUR, undefined, now - HOUR - MIN)
+    expect((await texts())[0]).toBe('新的[乙](乙.md)\n')
+    await history.readdressed('D:\\Notes\\没有.md', { a: 'b' }, async () => { throw new Error('nothing to ask') }, 0)
+    expect(await history.versions('D:\\Notes\\没有.md')).toEqual([])
+  })
   it('gives back what it was given, the newest first', async () => {
     await history.keep(path, '一\r\n二\r\n', now - 3 * HOUR, '一', now - 2 * HOUR)
     await history.keep(path, '一', now - 2 * HOUR, '一二三', now - HOUR)
