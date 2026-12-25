@@ -20,8 +20,8 @@ export interface AppState {
   /** The windows that were open when the app ended for an update: their files, and the one in view. */
   reopen: { files: string[]; shown: string | null }[]
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
-  /** The app is new here, and has not asked yet which AI programs should learn to write for it. */
-  offerSkill: boolean
+  /** The AI programs, by id, for which somebody has seen the question whether they should learn to write for this app. */
+  skillAsked: string[]
 }
 
 export const userDir = (...p: string[]) => join(app.getPath('userData'), ...p)
@@ -43,7 +43,7 @@ function replaceFile(path: string, text: string): void {
 
 export let settings: Settings = { ...defaultSettings }
 export let state: AppState = {
-  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], reopen: [], bounds: { width: 1000, height: 720 }, offerSkill: false
+  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], reopen: [], bounds: { width: 1000, height: 720 }, skillAsked: []
 }
 /** Keeps what has the right form: the app must start whatever the file holds. */
 function sanitizeState(raw: Record<string, unknown>): AppState {
@@ -56,8 +56,7 @@ function sanitizeState(raw: Record<string, unknown>): AppState {
       const b = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
       const n = (key: string) => (Number.isFinite(b[key]) ? Math.round(b[key] as number) : undefined)
       out.bounds = { x: n('x'), y: n('y'), width: Math.max(400, n('width') ?? 1000), height: Math.max(300, n('height') ?? 720), maximized: b.maximized === true }
-    } else if (typeof v === 'boolean') out[k] = x === true
-    else out[k] = typeof x === 'string' ? x : null
+    } else out[k] = typeof x === 'string' ? x : null
   }
   return out as unknown as AppState
 }
@@ -88,7 +87,6 @@ export function loadStore(): void {
   nativeTheme.themeSource = settings.colorMode
   const raw = readJson(userDir('state.json'))
   if (raw && typeof raw === 'object') state = sanitizeState(raw as Record<string, unknown>)
-  else if (!existsSync(userDir('settings.json'))) state.offerSkill = true
   const conf = readJson(userDir('conf.user.json')) as { keyBinding?: unknown } | null
   if (conf?.keyBinding && typeof conf.keyBinding === 'object') keyOverrides = Object.fromEntries(Object.entries(conf.keyBinding).filter(([, k]) => typeof k === 'string'))
   setLocale(locale())

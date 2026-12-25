@@ -19,20 +19,24 @@ export async function skillFiles(): Promise<Record<string, string>> {
   return { 'SKILL.md': a.default, 'references/syntax.md': b.default, 'scripts/check.mjs': c.default }
 }
 
-/** The programs, each with the folder that is there if somebody uses it, and the one for skills of all projects, by their own documentation. */
-export function toolsIn(home: string, env: NodeJS.ProcessEnv = {}): { id: string; name: string; sign: string; dir: string }[] {
-  const own = (id: string, name: string, folder: string) => ({ id, name, sign: folder, dir: join(folder, 'skills') })
+interface Tool { id: string; name: string; sign: string; dir: string; reads: string[] }
+/**
+ * The programs, each with the folder that is there if somebody uses it (`sign`), the one for skills of all projects, and
+ * the others whose folder it reads as well, all by their own documentation.
+ */
+export function toolsIn(home: string, env: NodeJS.ProcessEnv = {}): Tool[] {
+  const own = (id: string, name: string, folder: string, ...reads: string[]): Tool => ({ id, name, sign: folder, dir: join(folder, 'skills'), reads })
   return [
     own('claude', 'Claude Code', env.CLAUDE_CONFIG_DIR || join(home, '.claude')),
-    // Codex has none of its own any more. Most of the others read this one as well.
-    { id: 'codex', name: 'Codex', sign: env.CODEX_HOME || join(home, '.codex'), dir: join(home, '.agents', 'skills') },
-    own('dsh', 'DeepSeek Harness', env.DSH_HOME || join(home, '.dsh')),
-    own('cursor', 'Cursor', join(home, '.cursor')),
-    own('gemini', 'Gemini CLI', join(home, '.gemini')),
-    own('copilot', 'GitHub Copilot', join(home, '.copilot')),
-    own('opencode', 'OpenCode', join(env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode')),
-    own('qwen', 'Qwen Code', join(home, '.qwen')),
-    own('kimi', 'Kimi CLI', join(home, '.kimi')),
+    // Codex has none of its own any more, but the one that several share.
+    { id: 'codex', name: 'Codex', sign: env.CODEX_HOME || join(home, '.codex'), dir: join(home, '.agents', 'skills'), reads: [] },
+    own('dsh', 'DeepSeek Harness', env.DSH_HOME || join(home, '.dsh'), 'codex'),
+    own('cursor', 'Cursor', join(home, '.cursor'), 'codex'),
+    own('gemini', 'Gemini CLI', join(home, '.gemini'), 'codex'),
+    own('copilot', 'GitHub Copilot', join(home, '.copilot'), 'codex'),
+    own('opencode', 'OpenCode', join(env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'), 'claude', 'codex'),
+    own('qwen', 'Qwen Code', join(home, '.qwen'), 'codex'),
+    own('kimi', 'Kimi CLI', join(home, '.kimi'), 'claude'),
     own('codewhale', 'CodeWhale', join(home, '.codewhale'))
   ]
 }
@@ -85,15 +89,22 @@ async function takeAway(folder: string, files: Record<string, string>, trash: (p
 export class Skills {
   constructor(private home: string, private version: string, private trash: (path: string) => Promise<void>, private env: NodeJS.ProcessEnv = {}, private files = skillFiles) {}
 
-  async places(): Promise<SkillPlace[]> {
+  /** `asked`: the ids of those the user has been shown before. */
+  async places(asked: string[] = []): Promise<SkillPlace[]> {
     const files = await this.files()
-    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir }) => ({
-      id, name, folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, found: await exists(sign), state: await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const)
-    })))
+    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir, reads }) => {
+      const found = await exists(sign)
+      return { id, name, reads, found, fresh: found && !asked.includes(id), folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, state: await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const) }
+    }))
   }
 
-  /** Whether somebody here uses one of the programs. */
-  async anybody(): Promise<boolean> { return (await Promise.all(toolsIn(this.home, this.env).map((t) => exists(t.sign)))).some(Boolean) }
+  /** Whether there is a program that has not got the skill, neither in its own folder nor in another that it reads, and that nobody has been asked about. */
+  async missing(asked: string[]): Promise<boolean> {
+    const here = await Promise.all(toolsIn(this.home, this.env).map((t) => !asked.includes(t.id) && exists(t.sign)))
+    if (!here.some(Boolean)) return false
+    const places = await this.places(asked)
+    return places.some((p) => p.fresh && p.state === 'none' && !places.some((q) => p.reads.includes(q.id) && q.state !== 'none'))
+  }
 
   /** Puts it where it is wanted and takes it away everywhere else. Returns what went wrong. */
   async set(wanted: string[]): Promise<string[]> {
