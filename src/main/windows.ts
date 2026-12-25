@@ -186,20 +186,26 @@ export function createWindow(init: Partial<Win['init']> & { shown?: string } = {
   win.on('focus', () => { last = w; onFocusChange() })
   win.on('enter-full-screen', () => win.webContents.send('fullscreen', true))
   win.on('leave-full-screen', () => win.webContents.send('fullscreen', false))
+  const { session } = win.webContents
   win.on('close', (e) => {
+    // Now and then the window is gone by the time it hears that it is to close, though it was there a moment before, and then everything of it throws.
+    let there = false
+    try { there = !win.isDestroyed() && !!win.webContents } catch { /* gone */ }
     // Only the editor knows for certain whether text is unsaved, so ask it unless it cannot answer (a draft is kept then).
-    if (w.ready && !w.hung && !w.forceClose) {
+    if (there && w.ready && !w.hung && !w.forceClose) {
       e.preventDefault()
       win.webContents.send('cmd', 'requestClose', agreed ? 'agreed' : undefined)
       return
     }
-    // Reading places: the browser writes them out only now and then. This comes first: the window can be gone once something was written to the disk.
-    win.webContents.session.flushStorageData()
-    const now = win.getNormalBounds()
-    // Nobody has moved it: the place to remember is that of the first one, or the app would begin a little lower each time.
-    const { put } = w
-    if (put && Math.abs(now.x - put.x) < 3 && Math.abs(now.y - put.y) < 3) Object.assign(now, { x: put.home.x, y: put.home.y })
-    saveState({ bounds: { ...now, maximized: win.isMaximized() } })
+    const bounds = there && { ...win.getNormalBounds(), maximized: win.isMaximized() }
+    // Reading places: the browser writes them out only now and then.
+    session.flushStorageData()
+    if (bounds) {
+      // Nobody has moved it: the place to remember is that of the first one, or the app would begin a little lower each time.
+      const { put } = w
+      if (put && Math.abs(bounds.x - put.x) < 3 && Math.abs(bounds.y - put.y) < 3) Object.assign(bounds, { x: put.home.x, y: put.home.y })
+      saveState({ bounds })
+    }
     for (const { path } of w.docs.values()) if (path) rememberClosed(path)
   })
   win.on('closed', () => {

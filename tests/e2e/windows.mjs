@@ -47,6 +47,17 @@ await suite('windows', {
     await t.page.waitForTimeout(100)
     assert.equal((await t.text()).trim(), 'beta\n\ngammaalpha')
   },
+  'a window that is gone already when it is to close does no harm': async (t) => {
+    const said = await t.app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const gone = () => { throw new TypeError('Object has been destroyed') }
+      Object.defineProperty(win, 'webContents', { configurable: true, get: gone })
+      for (const x of ['getNormalBounds', 'isMaximized']) Object.defineProperty(win, x, { configurable: true, value: gone })
+      let asked = false
+      try { win.emit('close', { preventDefault: () => { asked = true } }); return { asked } } catch (e) { return { error: e.message } } finally { for (const x of ['webContents', 'getNormalBounds', 'isMaximized']) delete win[x] }
+    })
+    assert.deepEqual(said, { asked: false })
+  },
   'autosave writes without asking': async (t) => {
     await t.load('')
     await t.page.evaluate((p) => { window.cinnabar.setSettings({ autoSave: true }); return window.__app.openPath(p) }, join(t.work, 'b.md'))
