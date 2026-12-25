@@ -32,6 +32,7 @@ function suggest(kind: Kind): Plugin {
   let index = 0
   let start = -1
   let dismissed = -1
+  let asked = ''
 
   const hide = () => { box.hidden = true; items = []; start = -1 }
   const accept = (view: EditorView, c: Choice) => {
@@ -49,7 +50,9 @@ function suggest(kind: Kind): Plugin {
   }
   const show = (view: EditorView, query: string) => {
     const at = start
-    items = kind.choices(query, () => { if (start === at && view.hasFocus()) show(view, query) })
+    asked = query
+    // By then more may have been typed.
+    items = kind.choices(query, () => { if (start === at && view.hasFocus()) show(view, asked) })
     index = 0
     if (!items.length) { box.hidden = true; return }
     draw(view)

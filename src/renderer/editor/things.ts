@@ -2,6 +2,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
 import { DIAGRAMS } from './diagrams'
+import { aboutWave } from './wave-source'
 import { firstLine, numbersOf, type Equation, type Equations } from './equations'
 import { langOf } from './highlight'
 import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
@@ -36,9 +37,9 @@ export function byChapter(things: readonly Thing[], kind: ThingKind, headings: r
     return [{ thing, index, chapter, nth }]
   })
 }
-export interface ThingOptions { captions: boolean; diagrams: boolean; equations: Equations }
+export interface ThingOptions { captions: boolean; diagrams: ReadonlySet<string>; equations: Equations }
 
-type Found = Omit<Thing, 'pos' | 'number'> & { at: number; numbered?: boolean; diagram?: boolean }
+type Found = Omit<Thing, 'pos' | 'number'> & { at: number; numbered?: boolean; /** Its language. */ diagram?: string }
 
 const squeeze = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const fileName = (src: string): string => {
@@ -76,7 +77,7 @@ const inBlock = perBlock((block, opts) => {
     look(tree)
   }
   const look = (node: PMNode, at: number, before?: PMNode | null) => {
-    if (node.type === n.fence) { if (DIAGRAMS.has(langOf(node.attrs.lang))) out.push({ kind: 'figure', at, diagram: true, text: aboutDiagram(node.textContent) }) } else if (node.type === n.html_block) {
+    if (node.type === n.fence) { const lang = langOf(node.attrs.lang); if (DIAGRAMS.has(lang)) out.push({ kind: 'figure', at, diagram: lang, text: lang === 'wavedrom' ? aboutWave(node.textContent) : aboutDiagram(node.textContent) }) } else if (node.type === n.html_block) {
       for (const m of node.textContent.matchAll(/<img\b([^>]*)>/gi)) { const a = parseAttrs(m[1]); out.push({ kind: 'figure', at, src: a.src ?? '', text: squeeze(a.alt ?? '') || fileName(a.src ?? '') }) }
     } else if (node.type === n.table) out.push({ kind: 'table', at, text: titleOf(before, opts) || headOf(node, opts) })
     else if (node.type === n.list_item && node.attrs.checked === false) {
@@ -110,7 +111,7 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
   }
   doc.forEach((block, pos) => {
     for (const { at, numbered, diagram, ...x } of inBlock(block, opts)) {
-      if (diagram && !o.diagrams) continue
+      if (diagram && !o.diagrams.has(diagram)) continue
       // In the order of the document, so that those of one chapter are together.
       formulas(pos + at)
       if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text

@@ -98,7 +98,11 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
         cmd('tableCopy', tr('复制表格', 'Copy Table')), cmd('tableDelete', tr('删除表格', 'Delete Table'))
       ]),
       sub(tr('对齐', 'Alignment'), [cmd('align', tr('靠左', 'Left'), 'left'), cmd('align', tr('居中', 'Centre'), 'center'), cmd('align', tr('靠右', 'Right'), 'right')]), sep,
-      cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')), sep,
+      cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')),
+      ...(settings.wavedrom || settings.mermaid ? [sub(tr('图表', 'Diagram'), [
+        ...(settings.wavedrom ? [cmd('diagram', tr('时序图', 'Timing Diagram'), 'wave'), cmd('diagram', tr('寄存器图', 'Register'), 'register')] : []),
+        ...(settings.mermaid ? [cmd('diagram', tr('流程图', 'Flowchart'), 'flow')] : [])
+      ])] : []), sep,
       sub(tr('提示框', 'Alert'), ([['note', '备注'], ['tip', '提示'], ['important', '重要'], ['warning', '警告'], ['caution', '注意']] as const)
         .map(([a, z]) => cmd('alert', tr(z, a[0].toUpperCase() + a.slice(1)), a))), sep,
       cmd('quote', tr('引用', 'Quote')), sep,

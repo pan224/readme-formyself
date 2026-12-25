@@ -58,6 +58,13 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
   const key = `${lang}|${dark}|${code}`
   const cached = diagramCache.get(key)
   if (cached !== undefined) return Promise.resolve(cached)
+  const keep = (svg: string) => {
+    if (diagramCache.size > 300) diagramCache.clear()
+    diagramCache.set(key, svg)
+    return svg
+  }
+  // Takes a few milliseconds, and need not wait for those that take long.
+  if (lang === 'wavedrom') return import('./wave').then(({ drawWave }) => keep(purify.sanitize(drawWave(code), { USE_PROFILES: { svg: true } })))
   const job = queue.then(async () => {
     let svg: string
     if (lang === 'flow' || lang === 'flowchart') {
@@ -82,9 +89,7 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
       // Drawn in the colours of the page (content.css), unless the author has chosen others.
       if (!/\btheme(?:Variables|CSS)?["']?\s*:/.test(code)) svg = svg.replace('<svg ', '<svg data-paper ')
     }
-    if (diagramCache.size > 300) diagramCache.clear()
-    diagramCache.set(key, svg)
-    return svg
+    return keep(svg)
   })
   queue = job.catch(() => {})
   return job

@@ -118,6 +118,38 @@ svg[data-paper] {
 }
 /* Written on each of them, a colour for every person. */
 svg[data-paper] rect.actor { fill: var(--code-bg-color); stroke: var(--mermaid-primaryBorderColor); }
+/* Timing diagrams, registers and logic (editor/wave.ts). The boxes with the signs 3 to 9 keep the hues that WaveDrom gives them. */
+svg.md-wave {
+  --w-ink: var(--text-color); --w-paper: var(--paper, var(--bg-color)); --w-accent: var(--primary-color); --w-soft: color-mix(in srgb, var(--text-color) 58%, var(--w-paper)); --w-blank: color-mix(in srgb, var(--text-color) 9%, var(--w-paper));
+  --w-red: #e0524c; --w-orange: #e8862c; --w-amber: #d9a514; --w-green: #3a9d52; --w-cyan: #1a9fb0; --w-blue: #3a7fe0; --w-purple: #9561dc; --w-pink: #d6489c;
+  --w-box3: color-mix(in srgb, #f0c419 34%, var(--w-paper)); --w-box4: color-mix(in srgb, #f0872b 32%, var(--w-paper)); --w-box5: color-mix(in srgb, #3a86f0 28%, var(--w-paper)); --w-box6: color-mix(in srgb, #14b1bf 27%, var(--w-paper));
+  --w-box7: color-mix(in srgb, #3cae55 29%, var(--w-paper)); --w-box8: color-mix(in srgb, #a262ea 28%, var(--w-paper)); --w-box9: color-mix(in srgb, #ea5650 28%, var(--w-paper)); --w-box10: color-mix(in srgb, #9cbf1a 32%, var(--w-paper));
+  font: 400 13px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; letter-spacing: normal; font-variant: normal; text-autospace: no-autospace; text-spacing-trim: space-all; text-indent: 0;
+}
+svg.md-wave text { fill: var(--w-ink); }
+svg.md-wave :is(.w-line, .w-hatch, .w-dash) { fill: none; stroke: var(--w-ink); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+svg.md-wave .w-hatch { stroke: var(--w-soft); stroke-width: .6; }
+svg.md-wave .w-dash { stroke-dasharray: 1 3; }
+svg.md-wave .w-ink { fill: var(--w-ink); }
+svg.md-wave.w-signal > g > g > text[x="0"], svg.md-wave .muted text, svg.md-wave .muted { fill: var(--w-soft); }
+svg.md-wave .muted { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+svg.md-wave .w-arrow > .w-line { stroke: var(--w-accent); }
+svg.md-wave .w-arrow > .w-head { fill: var(--w-accent); }
+svg.md-wave .w-wrong > .w-line { stroke: var(--w-red); }
+/* A halo of paper around the words lets no line run through them. */
+svg.md-wave .w-label text { paint-order: stroke; stroke: var(--w-paper); stroke-width: 5px; stroke-linejoin: round; }
+svg.md-wave .w-title { font-size: 14px; font-weight: 600; }
+svg.md-wave .h1 { font-size: 30px; font-weight: 600; } svg.md-wave .h2 { font-size: 25px; font-weight: 600; } svg.md-wave .h3 { font-size: 20px; font-weight: 600; }
+svg.md-wave .h4 { font-size: 16px; font-weight: 600; } svg.md-wave .h5 { font-size: 14px; font-weight: 600; } svg.md-wave .h6 { font-size: 11px; font-weight: 600; }
+svg.md-wave .warning { fill: var(--w-orange); } svg.md-wave .error { fill: var(--w-red); } svg.md-wave .success { fill: var(--w-green); }
+svg.md-wave :is(.gate, .dff, .port, .bind) { fill: var(--w-blank); stroke: var(--w-ink); stroke-width: 1.2; stroke-linejoin: round; }
+svg.md-wave .wire { fill: none; stroke: var(--w-ink); stroke-width: 1.2; }
+svg.md-wave .wire.vector { stroke-width: 2.6; }
+svg.md-wave .wire.zeroer { stroke-width: .6; stroke-dasharray: 2 2; }
+svg.md-wave :is(.siglabel, .grid) { fill: none; stroke: none; }
+svg.md-wave :is(.pinname, .wirename, .slicelabel, .bodylabel) { font: 12px var(--monospace); }
+svg.md-wave .pinname { text-anchor: end; }
+svg.md-wave :is(.slicelabel, .bodylabel) { text-anchor: middle; }
 :where(#write) .md-table-fig { margin: 1.2em 0; overflow-x: auto; container-type: inline-size; }
 :where(#write) table { width: 100%; border-collapse: collapse; border-spacing: 0; word-break: initial; text-align: left; }
 :where(#write) table th, :where(#write) table td { padding: 6px 13px; border: solid var(--table-border-color); border-width: var(--table-edges); }

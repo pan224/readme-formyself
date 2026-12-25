@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { collectHeadings } from '../../src/renderer/editor/headings'
 import { collectEquations } from '../../src/renderer/editor/equations'
+import { DIAGRAMS } from '../../src/renderer/editor/diagrams'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { byChapter, collectThings, type ThingKind } from '../../src/renderer/editor/things'
 
 const opts = { math: true, sub: true, sup: true, highlight: true, refs: new Map() } as Parameters<typeof collectThings>[1]
-const things = (md: string, o = {}) => { const { doc } = parseMarkdown(md); return collectThings(doc, opts, { captions: true, diagrams: true, equations: collectEquations(doc, false), ...o }) }
+const things = (md: string, o = {}) => { const { doc } = parseMarkdown(md); return collectThings(doc, opts, { captions: true, diagrams: DIAGRAMS, equations: collectEquations(doc, false), ...o }) }
 const list = (md: string, kind: ThingKind, o = {}) => things(md, o).filter((x) => x.kind === kind).map((x) => (x.number ? `[${x.number}] ` : '') + x.text)
 
 describe('what a document has besides headings', () => {
@@ -13,7 +14,7 @@ describe('what a document has besides headings', () => {
     const md = '![滤波前后](a.png)\n\n文字 ![](图/1-2-%E6%9E%B6%E6%9E%84.png) 和 [![徽章](b.svg)](x)\n\n![图 7 旧编号](c.png)\n\n| ![表里的](d.png) |\n| --- |\n| 1 |\n\n> <img src="e.png" alt="引用里" width="50%">\n\n' +
       '```mermaid\ngraph LR\n  A[采样] --> B{够了?}\n  B --> C[(存储)]\n```\n\n```js\nx\n```\n\n<div class="x"><img src="f.png"><p>更多</p></div>\n'
     expect(list(md, 'figure')).toEqual(['[图 1] 滤波前后', '1-2-架构.png', '徽章', '[图 7] 旧编号', '表里的', '[图 2] 引用里', '采样、够了?、存储', 'f.png'])
-    expect(list(md, 'figure', { captions: false, diagrams: false })).toEqual(['滤波前后', '1-2-架构.png', '徽章', '[图 7] 旧编号', '表里的', '引用里', 'f.png'])
+    expect(list(md, 'figure', { captions: false, diagrams: new Set<string>() })).toEqual(['滤波前后', '1-2-架构.png', '徽章', '[图 7] 旧编号', '表里的', '引用里', 'f.png'])
     expect(list('```mermaid\n---\ntitle: "状态机"\n---\nstateDiagram-v2\n  空闲 --> 运行\n```\n\n```mermaid\nsequenceDiagram\n  title 握手\n  A->>B: 你好\n```\n', 'figure')).toEqual(['状态机', '握手'])
   })
   it('tables, by the title above them or else by their head', () => {

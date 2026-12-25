@@ -73,7 +73,11 @@ export interface Settings {
   subscript: boolean
   superscript: boolean
   highlight: boolean
-  diagrams: boolean
+  mermaid: boolean
+  /** Timing diagrams. */
+  wavedrom: boolean
+  /** The older ones, `flow` and `sequence`. */
+  flowcharts: boolean
   alerts: boolean
   emojiAutocomplete: boolean
   headingStyle: 'atx' | 'setext'

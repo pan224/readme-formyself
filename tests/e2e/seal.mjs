@@ -61,7 +61,8 @@ await suite('seal', { open: 'a.md', files: { 'a.md': '# 信\n\n正文\n', 'b.md'
     await t.cmd('theme', 'night')
     await until(t, () => document.body.classList.contains('dark'))
     assert.deepEqual(await t.page.evaluate(() => window.__veils), [])
-    await t.page.emulateMedia({ reducedMotion: null })
+    // Not what the system says: over a remote desktop Windows asks for less motion.
+    await t.page.emulateMedia({ reducedMotion: 'no-preference' })
   },
   'day and night fade into each other, and the page can be used meanwhile': async (t) => {
     await t.cmd('theme', 'sujian')

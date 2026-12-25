@@ -50,7 +50,7 @@ const file = (key: Key<string>, label: string, placeholder: string, command: str
   return el
 }
 const button = (label: string, action: string, command: string, note?: string) => row(label, h('button', { type: 'button', onclick: () => cinnabar.mainCommand(command) }, action), note)
-const title = (t: string) => h('h3', null, t)
+const title = (t: string, note = '') => h('h3', null, t, note && h('small', null, note))
 /** Shows the seal while its name is being written. */
 const sealRow = () => {
   const picture = h('span', { id: 'seal-preview', ariaHidden: 'true' })
@@ -140,7 +140,11 @@ const pages: [string, () => HTMLElement[]][] = [
   ['Markdown', () => [
     title(tr('语法扩展', 'Syntax Extensions')),
     check('inlineMath', tr('内联公式', 'Inline math'), '$x^2$'), check('subscript', tr('下标', 'Subscript'), 'H~2~O'), check('superscript', tr('上标', 'Superscript'), 'X^2^'), check('highlight', tr('高亮', 'Highlight'), '==key=='),
-    check('diagrams', tr('图表', 'Diagrams'), 'mermaid, flow, sequence'), check('alerts', tr('警告框', 'Alerts'), '> [!NOTE]'),
+    check('alerts', tr('警告框', 'Alerts'), '> [!NOTE]'),
+    title(tr('图表插件', 'Diagrams'), tr('文档里有这种图时才载入。关掉后不再载入，图显示为代码。', 'Each is loaded only for a document that has such a diagram. Switched off, it is never loaded, and its diagrams are shown as code.')),
+    check('wavedrom', tr('时序图（WaveDrom）', 'Timing diagrams (WaveDrom)'), tr('代码块的语言写 wavedrom：时序图、寄存器、逻辑电路', 'Code blocks in the language wavedrom: timing, registers, logic')),
+    check('mermaid', tr('流程图等（Mermaid）', 'Flowcharts and more (Mermaid)'), tr('代码块的语言写 mermaid：流程图、顺序图、状态图、甘特图……', 'Code blocks in the language mermaid: flowcharts, sequences, states, Gantt …')),
+    check('flowcharts', tr('旧式流程图', 'Older flowcharts'), tr('代码块的语言写 flow 或 sequence', 'Code blocks in the languages flow and sequence')),
     title(tr('批注和脚注', 'Notes')),
     check('marginNotes', tr('显示在页边', 'Show them in the margin'), tr('注释 <!-- … --> 在正文里只留一个朱红小圈，内容写在页边；窗口窄时把鼠标停在圈上看。导出时不带批注。', 'Of a comment <!-- … --> only a small red ring stays in the text, and its words are in the margin. In a narrow window, point at the ring. Comments are never exported.')),
     title(tr('公式', 'Formulas')),

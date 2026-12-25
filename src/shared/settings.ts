@@ -52,7 +52,9 @@ export const defaultSettings: Settings = {
   subscript: false,
   superscript: false,
   highlight: true,
-  diagrams: true,
+  mermaid: true,
+  wavedrom: true,
+  flowcharts: true,
   alerts: true,
   emojiAutocomplete: true,
   headingStyle: 'atx',
@@ -92,7 +94,7 @@ export function sanitizeSettings(raw: unknown): Settings {
 }
 
 /** Written into the settings file, so that files of older versions can be told apart. */
-export const SETTINGS_VERSION = 3
+export const SETTINGS_VERSION = 4
 
 /**
  * Brings the settings file of an older version up to date. The file holds every setting, chosen or not,
@@ -103,6 +105,8 @@ export function migrateSettings(raw: unknown): unknown {
   const out = { ...raw } as Record<string, unknown>
   const version = 'version' in out ? Number(out.version) : 1
   if (version < 3 && out.onLaunch === 'new') delete out.onLaunch
+  // Up to 0.9.1 there was one switch for all diagrams.
+  if (version < 4 && out.diagrams === false) Object.assign(out, { mermaid: false, wavedrom: false, flowcharts: false })
   if (version >= 2) return out
   if ('separateDarkTheme' in out) {
     const dark = ['night', 'dengxia', 'ciqing', 'beita'].includes(String(out.theme))

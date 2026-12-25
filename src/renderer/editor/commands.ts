@@ -10,6 +10,7 @@ import {
   moveTableColumn, moveTableRow, selectedRect, TableMap
 } from 'prosemirror-tables'
 import { nodesAt, type InlineNode, type InlineType } from './inline'
+import { starters } from './diagrams'
 import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
 import { inlineOptions, treeAt, type LiveContext } from './live'
 import { plainPart, toggleAt, toggleParts, trimmed, type Rewritten, type Sign } from './restyle'
@@ -258,6 +259,12 @@ export const insertSource = (type: NodeType, attrs: Record<string, unknown> | nu
   const tr = state.tr.replaceWith(range.start, range.end, type.create(attrs, textNodes(lines.join('\n'))))
   dispatch?.(tr.setSelection(TextSelection.near(tr.doc.resolve(range.start + 1))).scrollIntoView())
   return true
+}
+
+/** A diagram to begin with, below the place of the caret. */
+export const insertDiagram = (kind: string): Command => (state, dispatch, view) => {
+  const [lang, code] = starters()[kind] ?? starters().wave
+  return insertBlock(n.fence.create({ lang }, textNodes(code)))(state, dispatch, view)
 }
 
 export function makeTable(rows: number, cols: number, header: string[] = []): PMNode {

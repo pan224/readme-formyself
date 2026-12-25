@@ -305,6 +305,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .tool-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 #toolbox .tool-pairs button { justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .tool-pairs .icon { opacity: .75; }
+.no-waves #toolbox [data-id=diagram] { display: none; }
 .tool-alerts span { font-size: 12px; line-height: 17px; border-bottom: 2px solid var(--kind); }
 /* The kinds of a box belong to the button above them. */
 #toolbox:not(.strip) .tool-drawer:has(> .tool-body .tool-alerts) { margin-top: -10px; }

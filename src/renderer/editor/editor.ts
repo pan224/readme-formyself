@@ -26,6 +26,7 @@ import { nodesAt, parseInline } from './inline'
 import { collectDocLinks, type DocLink } from './doc-links'
 import { proofread, putRight, type Issue, type Rule } from './proof'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
+import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
 import { headingFor } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
@@ -479,7 +480,7 @@ export class Editor implements LiveContext {
   }
 
   htmlOptions(standalone: boolean, src: (s: string) => string = (s) => s, dark = this.host.dark()): HtmlOptions {
-    return { inline: this.inlineOptions(), diagrams: this.host.settings().diagrams, dark, src, standalone, equations: equationsOf(this.view.state) }
+    return { inline: this.inlineOptions(), diagrams: drawnBy(this.host.settings()), dark, src, standalone, equations: equationsOf(this.view.state) }
   }
 
   private showState(state: EditorState): void {
@@ -777,10 +778,10 @@ export class Editor implements LiveContext {
   }
   /** Pictures, tables, formulas and open tasks. */
   things(): Thing[] {
-    const { pictureCaptions, diagrams, numberAllMath } = this.host.settings()
+    const { pictureCaptions, numberAllMath } = this.host.settings()
     const doc = this.source && this.sourceDoc || this.view.state.doc
     const equations = doc === this.view.state.doc ? equationsOf(this.view.state) : collectEquations(doc, numberAllMath)
-    const things = collectThings(doc, this.inlineOptions(), { captions: pictureCaptions, diagrams, equations })
+    const things = collectThings(doc, this.inlineOptions(), { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations })
     return this.source && this.sourceOrigin ? this.withOffsets(things, this.sourceOrigin) : things
   }
   showThing(i: number): void {

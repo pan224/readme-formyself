@@ -10,14 +10,14 @@ import { captionOf, captionText, placeImage } from './picture'
 import { collectEquations, equationId, finder, NO_EQUATIONS, texOf, withRefs, type Equations } from './equations'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
-import { DIAGRAMS } from './diagrams'
 import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 import { headingFor } from '../../shared/outline'
 
 export interface HtmlOptions {
   inline: InlineOptions
-  diagrams: boolean
+  /** Languages of code blocks that are drawn. */
+  diagrams: ReadonlySet<string>
   dark: boolean
   /** Maps image URLs; identity for HTML files, a loadable URL for PDF and image output. */
   src: (src: string) => string
@@ -194,7 +194,7 @@ export async function docToHtml(doc: PMNode, o: HtmlOptions): Promise<string> {
     if (node.type === n.fence) {
       const lang = langOf(node.attrs.lang)
       const code = async () => { ready.set(node, fenceHtml(lang, await highlightToHtml(node.textContent, node.attrs.lang))) }
-      jobs.push(o.diagrams && DIAGRAMS.has(lang)
+      jobs.push(o.diagrams.has(lang)
         ? renderDiagram(lang, node.textContent, o.dark).then((svg) => { ready.set(node, `<div class="md-diagram">${svg}</div>\n`) }, code)
         : code())
     }

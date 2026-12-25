@@ -7,7 +7,7 @@ const START = '# Title\n\nSome **bold** text and `code`.\n\n- a\n- b\n  1. c\n\n
 const KEYS = ['Enter', 'Enter', 'Backspace', 'Delete', 'Tab', 'Shift+Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Shift+ArrowRight', 'Shift+ArrowDown', 'Control+a', 'Control+z', 'Control+y', 'Control+Enter', 'Shift+Enter', 'Control+Home', 'Control+End', 'Control+Backspace']
 const TEXT = ['word ', '**b** ', '*', '`', '# ', '- ', '1. ', '> ', '[ ] ', '```', '$$', '| x | y |', '---', '中文', '[l](u)', '![i](a.png)', '(', '"', '\\', '<b>', ':', '[toc]', '~~']
 const CMDS = ['strong', 'em', 'code', 'strike', 'underline', 'highlight', 'quote', 'bulletList', 'orderedList', 'taskList', 'taskDone', 'codeBlock', 'mathBlock', 'paragraph', 'heading1', 'heading2', 'indent', 'outdent', 'moveUp', 'moveDown', 'deleteBlock', 'selectLine', 'selectScope', 'selectWord', 'insertAfter', 'insertBefore', 'hr', 'clearFormat', 'tableRowBelow', 'tableColAfter', 'tableDeleteRow', 'tableDeleteCol', 'footnote', 'sourceMode', 'alert',
-  ['align', 'center'], ['align', 'center'], ['align', 'right'], ['align', 'left'], ['textColor', '#d0402b'], ['textColor', '#3a76d2'], ['textColor', null], ['textSize', '150%'], ['textSize', null], ['imageWidth', 50], ['imageWidth', 0]]
+  ['diagram', 'wave'], ['diagram', 'register'], ['align', 'center'], ['align', 'center'], ['align', 'right'], ['align', 'left'], ['textColor', '#d0402b'], ['textColor', '#3a76d2'], ['textColor', null], ['textSize', '150%'], ['textSize', null], ['imageWidth', 50], ['imageWidth', 0]]
 
 await suite('monkey', {}, {
   ['random editing, seed ' + seedBase]: async (t) => {

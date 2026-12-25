@@ -100,9 +100,11 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 #write .md-rawblock.md-editing { text-align: initial; overflow: visible; }
 #write .md-rawblock.md-editing > .md-source { padding: 8px 12px; border: 1px solid var(--code-border-color); border-radius: 4px 4px 0 0; background: var(--code-bg-color); font-size: .9em; }
 #write .md-rawblock.md-editing > .md-preview { padding: 10px 12px; border: 1px solid var(--code-border-color); border-top: 0; border-radius: 0 0 4px 4px; }
-#write .md-has-preview.md-fences.md-editing > .md-preview { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--code-border-color); }
+#write .md-has-preview.md-fences.md-editing > .md-preview { --paper: var(--code-bg-color); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--code-border-color); }
 .md-math-block .md-preview:empty { min-height: 1.5em; }
 .md-diagram-error { text-align: left !important; color: light-dark(#b52e24, #f3837d); font: 12px/1.5 var(--monospace); white-space: pre-wrap; }
+.md-diagram-old > svg { opacity: .45; }
+.md-diagram-old > .md-diagram-error { margin-top: 6px; }
 .md-preview-source { color: var(--meta-content-color); font: .85em var(--monospace); white-space: pre-wrap; text-align: left; }
 .md-htmlblock { margin: 1em 0; white-space: normal; }
 .md-htmlblock .md-source { white-space: pre-wrap; }

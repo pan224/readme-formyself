@@ -18,7 +18,7 @@ export async function checker() {
     build: { ssr: join(root, 'src/check/main.ts'), write: false, minify: true, target: 'node20', rollupOptions: { output: { format: 'es', codeSplitting: false } } }
   })
   if (output.length !== 1) throw new Error('more than one file: ' + output.map((x) => x.fileName))
-  return `#!/usr/bin/env node\n// Made by build/skill.mjs from src/check; do not edit. Contains KaTeX, markdown-it, markdown-it-emoji and ProseMirror (all MIT).\n${output[0].code.trimEnd()}\n`
+  return `#!/usr/bin/env node\n// Made by build/skill.mjs from src/check; do not edit. Contains KaTeX, JSON5, markdown-it, markdown-it-emoji and ProseMirror (all MIT).\n${output[0].code.trimEnd()}\n`
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {

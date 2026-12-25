@@ -34,7 +34,7 @@ export const cmHighlighter = tagHighlighter([
   { tag: t.invalid, class: 'cm-error' }
 ])
 
-const EXTRA: Record<string, string> = { shell: 'shell', bash: 'shell', zsh: 'shell', console: 'shell', vue: 'vue', jsonc: 'json', golang: 'go', 'c#': 'c#', csharp: 'c#', objc: 'objective-c', plaintext: '', text: '', txt: '' }
+const EXTRA: Record<string, string> = { shell: 'shell', bash: 'shell', zsh: 'shell', console: 'shell', vue: 'vue', jsonc: 'json', wavedrom: 'javascript', golang: 'go', 'c#': 'c#', csharp: 'c#', objc: 'objective-c', plaintext: '', text: '', txt: '' }
 
 export const languageNames = [...new Set(languages.flatMap((l) => [l.name.toLowerCase(), ...l.alias]))].sort()
 

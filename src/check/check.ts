@@ -17,6 +17,7 @@ import { proofread } from '../renderer/editor/proof'
 import { remarkOf } from '../renderer/editor/remarks'
 import { n } from '../renderer/editor/schema'
 import { offsetInBlock } from '../renderer/editor/source-map'
+import { readWave, waveIssues } from '../renderer/editor/wave-source'
 import { headingFor, outlineOf } from '../shared/outline'
 
 /** `error`: something is missing on the page or stands there as source. `warn`: probably not what was meant. `hint`: could be better. */
@@ -170,7 +171,18 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
       if (!MERMAID.test(first)) say('error', lineAt(start), `Mermaid 不认识这种图：${first.slice(0, 40)}`)
       const bad = /(?:^|[\s>&])[A-Za-z_]\w*\[(?![["(/\\])([^\]"]*[()（）{}][^\]"]*)\]/m.exec(/^(?:graph|flowchart)/.test(first) ? node.textContent : '')
       if (bad && /[(){}]/.test(bad[1])) say('error', lineAt(start + bad.index + 1), `节点文字里有括号，要加引号：["${bad[1]}"]`)
-    } else if (['flowchart', 'graph', 'sequencediagram', 'gantt', 'plantuml', 'puml', 'dot', 'graphviz'].includes(lang) && !DIAGRAMS.has(lang)) say('warn', lineAt(start) - 1, `${lang} 不会画成图，用 mermaid`)
+    } else if (lang === 'wavedrom') {
+      const src = node.textContent
+      try {
+        const wave = readWave(src)
+        for (const { level, text, near } of waveIssues(wave)) say(level, lineAt(start + Math.max(0, src.indexOf(near))), text)
+      } catch (e) {
+        const text = (e as Error).message
+        const line = Number(/^第 (\d+) 行/.exec(text)?.[1] ?? 1)
+        say('error', lineAt(start) + line - 1, `时序图画不出来：${text.replace(/^第 \d+ 行/, '')}`)
+      }
+    } else if (['wave', 'wavejson', 'timing', 'bitfield'].includes(lang) && /[{[]/.test(node.textContent)) say('warn', lineAt(start) - 1, `${lang} 不会画成图，时序图和寄存器用 wavedrom`)
+    else if (['flowchart', 'graph', 'sequencediagram', 'gantt', 'plantuml', 'puml', 'dot', 'graphviz'].includes(lang) && !DIAGRAMS.has(lang)) say('warn', lineAt(start) - 1, `${lang} 不会画成图，用 mermaid`)
   }
 
   const html = (node: PMNode, start: number) => {

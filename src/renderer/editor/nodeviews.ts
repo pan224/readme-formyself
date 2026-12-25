@@ -17,13 +17,13 @@ import { isReadOnly } from './read-only'
 import { REMARK_DRAWN, remarkOf, remarkRing } from './remarks'
 import { equationsOf } from './equation-numbers'
 import { equationAt, texOf, withRefs } from './equations'
-import { DIAGRAMS } from './diagrams'
+import { DIAGRAMS, drawnBy } from './diagrams'
 import { mathPlaceholder, renderDiagram, renderHtmlBlock, renderMath } from './render'
 import type { PathContext } from './paths'
 import { tr } from '../../shared/i18n'
 
 export interface NodeViewContext {
-  settings(): { indentSize: number; codeLineNumbers: boolean; codeWrap: boolean; diagrams: boolean; marginNotes: boolean; autoPairBrackets: boolean }
+  settings(): { indentSize: number; codeLineNumbers: boolean; codeWrap: boolean; mermaid: boolean; wavedrom: boolean; flowcharts: boolean; marginNotes: boolean; autoPairBrackets: boolean }
   dark(): boolean
   paths(): PathContext
   headings(): Heading[]
@@ -322,7 +322,7 @@ export class SourceBlockView implements NodeView {
 
   private get hasPreview(): boolean {
     return this.node.type === n.math_block || this.node.type === n.html_block ||
-      (this.node.type === n.fence && this.ctx.settings().diagrams && DIAGRAMS.has(langOf(this.node.attrs.lang)))
+      (this.node.type === n.fence && drawnBy(this.ctx.settings()).has(langOf(this.node.attrs.lang)))
   }
 
   private loadLang(): void {
@@ -363,13 +363,20 @@ export class SourceBlockView implements NodeView {
         try {
           const svg = text.trim() ? await renderDiagram(langOf(this.node.attrs.lang), text, this.ctx.dark()) : ''
           if (id !== this.renderId) return
-          el.classList.remove('md-diagram-error')
+          el.classList.remove('md-diagram-error', 'md-diagram-old')
           if (svg) el.innerHTML = svg
           else el.textContent = tr('<空图表>', '<Empty Diagram>')
         } catch (e) {
           if (id !== this.renderId) return
-          el.classList.add('md-diagram-error')
-          el.textContent = (e as Error).message
+          // While somebody writes, what is there is hardly ever complete: the last drawing stays, or the page would jump at every sign.
+          const last = this.dom.classList.contains('md-editing') ? el.querySelector('svg') : null
+          const said = document.createElement('div')
+          said.className = 'md-diagram-error'
+          said.textContent = (e as Error).message
+          el.classList.toggle('md-diagram-error', !last)
+          el.classList.toggle('md-diagram-old', !!last)
+          if (last) el.replaceChildren(last, said)
+          else el.textContent = said.textContent
         }
       }
     }

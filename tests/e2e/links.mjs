@@ -68,6 +68,22 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.press('End', 'Enter')
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.doc.childCount), 2)
   },
+  'what is typed before the names are there counts as well': async (t) => {
+    await t.app.evaluate(({ ipcMain }) => {
+      const real = ipcMain._invokeHandlers.get('file-names')
+      ipcMain.removeHandler('file-names')
+      ipcMain.handle('file-names', async (...a) => { await new Promise((done) => { globalThis.__go = done }); ipcMain.removeHandler('file-names'); ipcMain.handle('file-names', real); return real(...a) })
+    })
+    await t.load('一\n')
+    await t.press('Control+End')
+    await t.type('[[安装')
+    assert.equal(await list(t), null)
+    await t.app.evaluate(() => globalThis.__go())
+    await shown(t)
+    assert.equal((await list(t)).some((x) => x.startsWith('十')), false)
+    await t.press('Enter')
+    assert.match(await t.text(), /^一\[安装 入门\]\(/)
+  },
   'a name that does not exist becomes a link to a new document': async (t) => {
     await t.load('一\n')
     await t.press('Control+End')

@@ -1,0 +1,135 @@
+/** Timing diagrams, registers and logic: code blocks in the language `wavedrom`. */
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { assert, output, suite } from './harness.mjs'
+
+const fence = (code, lang = 'wavedrom') => '```' + lang + '\n' + code + '\n```\n'
+const WAVE = `{ signal: [
+  { name: "clk", wave: "P....." },
+  ["地址通道", { name: "一个相当长的中文信号名", wave: "x3..4x", data: ["0xDEADBEEF_CAFE", "很长的中文数据名很长的中文数据名"], node: ".a..b" }, { name: "x", wave: "01....", node: ".C" }]
+], edge: ["a~>b 说明", "a-|>C"], head: { text: "标题", tick: 0 } }`
+const REG = '{ reg: [ { bits: 4, name: "EN", type: 4 }, { bits: 4 } ] }'
+const LOGIC = '{ assign: [["out", ["&", "a", ["~", "b"]]]] }'
+
+const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 5000 })
+const drawn = (t, n) => wait(t, (n) => document.querySelectorAll('#write svg.md-wave').length === n, n)
+const loaded = (t) => t.page.evaluate(() => performance.getEntriesByType('resource').map((x) => x.name.split('/').pop()).filter((x) => /^(wave-(?!source)|mermaid)/.test(x)))
+const set = (t, patch) => t.page.evaluate((p) => window.cinnabar.setSettings(p), patch)
+const menu = (t) => t.app.evaluate(({ Menu }) => {
+  const all = (items) => items.flatMap((i) => [i.label, ...(i.submenu ? all(i.submenu.items) : [])])
+  return all(Menu.getApplicationMenu().items)
+})
+
+await suite('waves', {}, {
+  'nothing of it is loaded before a document has one': async (t) => {
+    await t.load('# 甲\n\n' + fence('let x', 'js'))
+    await t.page.waitForTimeout(300)
+    assert.deepEqual(await loaded(t), [])
+    await t.load(fence(WAVE) + '\n' + fence(REG) + '\n' + fence(LOGIC))
+    await drawn(t, 3)
+    assert.equal((await loaded(t)).filter((x) => x.startsWith('mermaid')).length, 0)
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].map((x) => x.classList[1])), ['w-signal', 'w-reg', 'w-logic'])
+    await t.shot('waves')
+  },
+  'all words are inside the drawing, and those of a box inside the box': async (t) => {
+    const out = await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].flatMap((svg) => {
+      const s = svg.getBoundingClientRect()
+      return [...svg.querySelectorAll('text')].filter((x) => { const r = x.getBoundingClientRect(); return r.left < s.left - 1 || r.right > s.right + 1 || r.top < s.top - 1 || r.bottom > s.bottom + 1 }).map((x) => x.textContent)
+    }))
+    assert.deepEqual(out, [])
+    const widths = await t.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#write svg.w-signal text')].map((x) => [x.textContent, x.getBBox().width])))
+    // Three periods of 40 for the first; the other has one, in which it is not legible at any size.
+    assert.ok(widths['0xDEADBEEF_CAFE'] < 128, String(widths['0xDEADBEEF_CAFE']))
+    const [cut] = Object.keys(widths).filter((x) => x.includes('…'))
+    assert.match(cut, /^很长的中文数据名很.*…$/)
+    assert.ok(widths[cut] <= 48.5, String(widths[cut]))
+    assert.ok(widths['一个相当长的中文信号名'] > 130)
+  },
+  'it takes the colours of the page, without being drawn again': async (t) => {
+    const look = () => t.page.evaluate(() => { const svg = document.querySelector('#write svg.md-wave'); return { ink: getComputedStyle(svg.querySelector('.w-line')).stroke, text: getComputedStyle(document.getElementById('write')).color, box: getComputedStyle(svg.querySelector('path[style*=box3]')).fill } })
+    const day = await look()
+    await t.page.evaluate(() => { document.querySelector('#write svg.md-wave').dataset.same = '1' })
+    await set(t, { colorMode: 'dark' })
+    await wait(t, (c) => getComputedStyle(document.querySelector('#write svg.md-wave .w-line')).stroke !== c, day.ink)
+    await t.page.waitForTimeout(400)
+    const night = await look()
+    for (const x of [day, night]) assert.equal(x.ink, x.text)
+    assert.notEqual(day.box, night.box)
+    await set(t, { colorMode: 'light' })
+  },
+  'nothing in it leads out of the page': async (t) => {
+    await t.load(fence(`{ signal: [ { name: ["a", { "xlink:href": "javascript:alert(1)" }, "甲"], wave: "=", data: [["image", { href: "//server/share/x.png" }], ["tspan", { onclick: "alert(1)", style: "fill:url(//server/a);font-weight:bold" }, "乙"]] }, { name: ["style", "body{display:none}"], wave: "p" } ], config: { skin: "__proto__" } }`))
+    await drawn(t, 1)
+    const html = await t.page.evaluate(() => document.querySelector('#write svg.md-wave').outerHTML)
+    assert.doesNotMatch(html, /javascript|server|onclick|<style|<image|<a[ >]|display:none/)
+    assert.doesNotMatch(html, / id=/)
+  },
+  'while one writes, the last drawing stays above what is wrong': async (t) => {
+    await t.load(fence('{ signal: [ { name: "clk", wave: "p.." } ] }') + '\n后\n')
+    await drawn(t, 1)
+    await t.page.locator('#write svg.md-wave').click()
+    await wait(t, () => document.querySelector('.md-fences.md-editing'))
+    await t.press('End'); await t.press('Backspace')
+    await wait(t, () => document.querySelector('.md-diagram-old svg.md-wave') && /少了/.test(document.querySelector('.md-diagram-old .md-diagram-error').textContent))
+    await t.type('}')
+    await wait(t, () => !document.querySelector('.md-diagram-old, .md-diagram-error') && document.querySelector('#write svg.md-wave'))
+    // Opened as it is, there is nothing but the words.
+    await t.load(fence('{ signal: [ }'))
+    await wait(t, () => /第 1 行第 13 列/.test(document.querySelector('.md-diagram-error')?.textContent ?? ''))
+  },
+  'the menu writes one to begin with': async (t) => {
+    await t.load('前\n')
+    await t.press('Control+End')
+    await t.cmd('diagram', 'wave')
+    await drawn(t, 1)
+    assert.match(await t.text(), /^前\n\n```wavedrom\n\{ signal: \[\n[^]*\] ?[^]*\n```\n$/)
+    await t.press('Control+z')
+    assert.equal(await t.text(), '前\n')
+    const labels = await menu(t)
+    for (const x of ['图表', '时序图', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
+  },
+  'it can be switched off, and is code then': async (t) => {
+    await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))
+    await drawn(t, 1)
+    await set(t, { wavedrom: false })
+    await wait(t, () => !document.querySelector('#write svg.md-wave') && /signal/.test(document.querySelector('#write .md-fences .cm-content')?.textContent ?? ''))
+    await wait(t, () => document.querySelector('#write svg[id^=mermaid]'))
+    // The menu follows a moment later.
+    for (let i = 0; i < 40 && (await menu(t)).includes('时序图'); i++) await t.page.waitForTimeout(50)
+    const labels = await menu(t)
+    assert.ok(!labels.includes('时序图') && labels.includes('流程图'))
+    await t.page.getByText('段落', { exact: true }).first().click()
+    await t.page.getByText('图表', { exact: true }).hover()
+    await t.page.getByText('流程图', { exact: true }).waitFor()
+    assert.equal(await t.page.getByText('时序图', { exact: true }).filter({ visible: true }).count(), 0)
+    await t.press('Escape'); await t.press('Escape'); await t.press('Escape')
+    assert.doesNotMatch(await t.page.evaluate(() => window.__app.exportHtml('html')), /class="md-wave/)
+    await set(t, { wavedrom: true })
+    await drawn(t, 1)
+  },
+  'it is in exported pages, and a picture for Word': async (t) => {
+    await t.load(fence(WAVE))
+    await drawn(t, 1)
+    await t.saveTo(join(t.work, 'out.html'))
+    assert.ok(await t.page.evaluate(() => window.__app.export('html')))
+    const html = readFileSync(join(t.work, 'out.html'), 'utf8')
+    assert.match(html, /<svg[^>]*class="md-wave w-signal"/)
+    assert.match(html, /一个相当长的中文信号名/)
+    if (spawnSync('pandoc', ['-v']).status !== 0) return
+    const { readZip, unpack } = await import('../../src/main/docx.ts')
+    await t.saveTo(join(t.work, 'out.docx'))
+    assert.ok(await t.page.evaluate(() => window.__app.export('docx')))
+    const [picture, ...more] = readZip(readFileSync(join(t.work, 'out.docx'))).filter((e) => e.name.toString().startsWith('word/media/')).map(unpack)
+    assert.ok(picture && !more.length)
+    writeFileSync(join(output, 'waves-word.png'), picture)
+    const seen = await t.page.evaluate(async (src) => {
+      const i = new Image(); i.src = src; await i.decode()
+      const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d'); c.drawImage(i, 0, 0)
+      const { data } = c.getImageData(0, 0, i.width, i.height); let dark = 0, yellow = 0
+      for (let k = 0; k < data.length; k += 4) { const [r, g, b] = data.subarray(k, k + 3); if (r + g + b < 300) dark++; if (r > 230 && g > 210 && b < 200) yellow++ }
+      return { dark: dark / data.length * 4, yellow: yellow / data.length * 4, corner: [...data.subarray(0, 4)].join() }
+    }, 'data:image/png;base64,' + picture.toString('base64'))
+    assert.ok(seen.dark > .005 && seen.yellow > .005 && seen.corner === '255,255,255,255', JSON.stringify(seen))
+  }
+})

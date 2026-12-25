@@ -293,6 +293,7 @@ export class App {
     if ($('sidebar').hidden === s.sidebarVisible) this.editor.keepPlace(sideBar)
     else sideBar()
     $('statusbar').hidden = !s.showStatusBar
+    document.body.classList.toggle('no-waves', !s.wavedrom)
     // The corner buttons keep their size at every zoom level, so the title bar must too.
     $('titlebar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
@@ -1280,6 +1281,7 @@ export class App {
     },
     codeBlock: this.pm(cmd.insertSource(n.fence)),
     mathBlock: this.pm(cmd.insertSource(n.math_block)),
+    diagram: (kind) => this.pm(cmd.insertDiagram(String(kind ?? 'wave')))(),
     quote: this.pm(cmd.toggleQuote),
     alert: (k) => this.pm(cmd.setAlert(String(k ?? 'note')))(),
     orderedList: this.pm(cmd.toggleList(n.ordered_list)),
@@ -1576,7 +1578,7 @@ export class App {
         { id: 'quote', label: tr('引用', 'Quote') }, { id: 'orderedList', label: tr('有序列表', 'Ordered List') }, { id: 'bulletList', label: tr('无序列表', 'Unordered List') }, { id: 'taskList', label: tr('任务列表', 'Task List') }] },
       { label: tr('插入', 'Insert'), submenu: [
         { id: 'localImage', label: tr('图像…', 'Image…') }, { id: 'footnote', label: tr('脚注', 'Footnote') }, { id: 'remark', label: tr('批注', 'Note to Myself') }, { id: 'linkRef', label: tr('链接引用', 'Link Reference') }, { id: 'hr', label: tr('水平分割线', 'Horizontal Line') }, { separator: true },
-        { id: 'table', label: tr('表格', 'Table') }, { id: 'codeBlock', label: tr('代码块', 'Code Fences') }, { id: 'mathBlock', label: tr('公式块', 'Math Block') }, { id: 'toc', label: tr('内容目录', 'Table of Contents') }, { id: 'frontMatter', label: 'YAML Front Matter' }, { separator: true },
+        { id: 'table', label: tr('表格', 'Table') }, { id: 'codeBlock', label: tr('代码块', 'Code Fences') }, { id: 'mathBlock', label: tr('公式块', 'Math Block') }, ...(this.settings.wavedrom ? [{ id: 'diagram:wave', label: tr('时序图', 'Timing Diagram') }] : []), { id: 'toc', label: tr('内容目录', 'Table of Contents') }, { id: 'frontMatter', label: 'YAML Front Matter' }, { separator: true },
         { id: 'insertBefore', label: tr('段落（上方）', 'Paragraph (before)') }, { id: 'insertAfter', label: tr('段落（下方）', 'Paragraph (after)') }] }
     ]
     const id = await window.cinnabar.popupMenu(items)

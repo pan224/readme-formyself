@@ -139,6 +139,12 @@ After a rename or move in the side bar, `App.follow` asks `main/moved.ts` which 
 
 `ui/places.ts` keeps where the reader was in each file, in `localStorage`: the block at the upper edge, how much of it is above, the caret, and how that block and the next two begin, by which `blockOf` finds them again when another program has changed the file. It works in source mode as well. `tests/e2e/places.mjs` closes and reopens the app for real.
 
+### Timing diagrams
+
+Code blocks in the language `wavedrom` hold WaveJSON. `editor/wave-source.ts` (pure, also in the checker) reads it, says what is wrong for the author and refuses what would never end; `editor/wave.ts` lets the library `wavedrom` place everything and draws the result anew: its parts, which are `<use>` of 220 elements with ids, become a few paths for each signal, its colours variables (`--w-…` on `svg.md-wave` in `content.css`), and names and data are measured, because the library knows only the widths of Latin letters. Only elements and attributes in `TAGS` and `KEPT` get through, as an author can write any into a text. After an update of the library compare drawings with its own, pixel by pixel: random waves in every skin differed by 0.05 % at most.
+
+`PLUGINS` in `editor/diagrams.ts` lists what draws diagrams, each with the setting that switches it off; code asks `drawnBy(settings)` for the languages. Each is imported when a document has one of its blocks and not before. While a block is being edited an error leaves the last drawing where it is.
+
 ### Table columns
 
 `editor/columns.ts` estimates how wide each column wants to be, and its longest word, and hands that to the stylesheet as `--w` and `--word` (cells of the first row) and `--fill` and `--words` (that row, not the figure: every element below inherits them and would be restyled at a letter); `content.css` makes a `min-width` of them, relative to the figure with `cqw`. Cells break anywhere (`overflow-wrap`), so these widths are all that keeps words whole. The editor sets them as decorations (`tableColumns` in `live.ts`), exported pages as `style` attributes (`columns: true` in `html.ts`). `CELL_EDGE` there must match the padding of cells in `content.css`. Numbers in a column aligned to the right meet at the point because each is followed by the places it lacks, unseen (`decimalTails`, `data-tail`), which is exact in every font.
