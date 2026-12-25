@@ -62,6 +62,8 @@ const bridge: Bridge = {
   unarrangeImages: call('unarrange-images'),
   carryImages: call('carry-images'),
   cleanImages: call('clean-images'),
+  skillPlaces: call('skill-places'),
+  setSkill: call('set-skill'),
   imageFileOp: call('image-file-op'),
   pathForFile: (f) => webUtils.getPathForFile(f),
 

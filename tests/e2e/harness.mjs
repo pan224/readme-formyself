@@ -34,7 +34,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     args: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--force-device-scale-factor=${process.env.CINNABAR_SCALE ?? 1}`, ...(packaged ? [] : [root]), ...args, ...(open ? [join(work, open)] : [])],
     cwd: cwd && join(work, cwd),
     executablePath: packaged ?? join(root, 'node_modules/electron/dist/electron.exe'),
-    env: { ...process.env, CINNABAR_USER_DATA: profile, CINNABAR_E2E: '1', ...env }
+    env: { ...process.env, CINNABAR_USER_DATA: profile, CINNABAR_HOME: join(dir, 'home'), CINNABAR_E2E: '1', ...env }
   })
   const child = app.process()
   // A step can wait for ever, for example on an app that has gone. Ends below the limit in run.mjs, and takes the app along.

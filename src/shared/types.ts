@@ -237,6 +237,17 @@ export interface InitialState {
   update: UpdateState
 }
 
+/** One of the programs that can learn to write for this editor, see `main/skill.ts`. */
+export interface SkillPlace {
+  id: string
+  name: string
+  /** Where it looks for skills, for people to read. */
+  folder: string
+  /** It seems to be used on this computer. */
+  found: boolean
+  state: 'none' | 'current' | 'old' | 'changed'
+}
+
 /** How it stands with a newer version of the app. */
 export interface UpdateState {
   phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'failed'
@@ -383,6 +394,10 @@ export interface Bridge {
   /** Moves the images in the document's image folder that no document mentions to the Recycle Bin, after asking. `text` is the document as it is now. */
   cleanImages(req: { docPath: string; copyTo: string | null; text: string }): Promise<{ removed: string[]; message?: string }>
   /** `path` is the local file that the address leads to, if any. */
+  /** `first`: nobody has been asked yet, which is only once. */
+  skillPlaces(): Promise<{ places: SkillPlace[]; first: boolean }>
+  /** Has the skill where it is wanted, and nowhere else. */
+  setSkill(ids: string[]): Promise<{ failed: string[] }>
   imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
   pathForFile(f: File): string
 

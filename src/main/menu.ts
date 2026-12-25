@@ -153,7 +153,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('openThemeFolder', tr('打开主题文件夹', 'Open Theme Folder'))
     ]),
     sub(tr('帮助(&H)', '&Help'), [
-      cmd('quickStart', tr('快速上手', 'Quick Start')), cmd('markdownReference', tr('Markdown 语法参考', 'Markdown Reference')), sep,
+      cmd('quickStart', tr('快速上手', 'Quick Start')), cmd('markdownReference', tr('Markdown 语法参考', 'Markdown Reference')), cmd('skills', tr('给 AI 工具安装写作 skill…', 'Install the Writing Skill for AI Tools…')), sep,
       cmd('checkUpdate', tr('检查更新', 'Check for Updates')), cmd('about', tr('关于', 'About'))
     ])
   ]

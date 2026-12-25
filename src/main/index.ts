@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +17,7 @@ import { movedLinks } from './moved'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
+import { Skills } from './skill'
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, rememberClosed, saveState, settings, state, userDir } from './store'
 import {
@@ -31,6 +33,9 @@ registerScheme()
 Menu.setApplicationMenu(null)
 let prefs: BrowserWindow | null = null
 const history = new History(userDir('history'))
+/** Tests have a home of their own, or none: the real one holds what the user's programs work with. */
+const home = process.env.CINNABAR_HOME ?? (process.env.CINNABAR_E2E ? null : homedir())
+const skills = new Skills(home ?? join(app.getPath('userData'), 'home'), app.getVersion(), (path) => shell.trashItem(path), process.env.CINNABAR_HOME ? {} : process.env)
 let menuTimer: NodeJS.Timeout | undefined
 const refreshMenu = () => {
   clearTimeout(menuTimer)
@@ -437,6 +442,13 @@ function registerIpc(): void {
     void history.renamed(docPath, Object.fromEntries(moves.map((m) => [name(m.from), name(m.to).replace(/[\s()]/g, (c) => '%' + c.charCodeAt(0).toString(16))]))).catch(console.error)
   }
   handle('arrange-images', async (w, req: Parameters<Bridge['arrangeImages']>[0]) => { const moves = await arrangeImages(req, w.folder); noteNames(req.docPath, moves); return moves })
+  handle('skill-places', async () => {
+    const first = state.offerSkill
+    const places = await skills.places()
+    if (first) saveState({ offerSkill: false })
+    return { places, first }
+  })
+  handle('set-skill', async (_w, ids: string[]) => ({ failed: await skills.set(ids) }))
   handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
     const found = await unusedImages(req, w.folder)
     if ('message' in found) return { removed: [], message: found.message }
@@ -501,7 +513,8 @@ async function startFolder(): Promise<string | null> {
   return null
 }
 
-async function launch(argv: string[]): Promise<void> {
+/** Whether nobody has asked for a document. */
+async function launch(argv: string[]): Promise<boolean> {
   /** Undefined if there is no answer. */
   const read = async (path: string | null, encoding?: string) => {
     const there = path ? await lookFor(path, 8000) : null
@@ -526,10 +539,11 @@ async function launch(argv: string[]): Promise<void> {
   }
   if (before.length) saveState({ reopen: [] })
   for (const p of await pathArgs(argv)) await openPath(p)
-  if (allWins().length) return
+  if (allWins().length) return false
   if (settings.onLaunch === 'lastFile' && state.lastFile && await lookFor(state.lastFile, 4000)) await openPath(state.lastFile)
   else createWindow({ folder: await startFolder() })
   if (!allWins().length) createWindow()
+  return true
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -555,8 +569,11 @@ else {
     nativeTheme.on('updated', () => { if (settings.colorMode === 'system') { broadcastSettings(); refreshMenu() } })
     // A native menu bar takes room in the window; the page asks for its own when it needs one.
     if (settings.windowStyle === 'classic') await buildMenu(dispatch)
-    await launch(process.argv)
+    const alone = await launch(process.argv)
     watchForUpdates()
+    // On a new computer, but not in front of a document that somebody has opened.
+    if (alone && state.offerSkill && await skills.anybody()) dispatch('skills', undefined, allWins()[0])
+    if (home && (app.isPackaged || process.env.CINNABAR_E2E)) setTimeout(() => void skills.refresh().catch(console.error), process.env.CINNABAR_E2E ? 0 : 8000)
     // Later: nothing may hold up the first window.
     setTimeout(() => void history.tidy().catch(console.error), 60_000)
   })

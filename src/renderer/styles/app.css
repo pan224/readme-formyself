@@ -400,6 +400,19 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .md-dialog h3 { margin: 0 0 12px; font-size: 15px; }
 .md-dialog label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0; }
 .md-dialog input { width: 140px; padding: 5px 8px; font: inherit; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
+.md-dialog.skills { width: min(520px, calc(100vw - 40px)); box-sizing: border-box; }
+.md-dialog.skills p { margin: 0 0 12px; color: var(--meta-content-color); }
+.skill-list { max-height: calc(100vh - 300px); margin: 0 -8px; overflow: auto; }
+.md-dialog .skill-list label { justify-content: flex-start; gap: 10px; margin: 0; padding: 5px 8px; border-radius: 5px; }
+.skill-list label:hover { background: var(--item-hover-bg-color); }
+.skill-list label.absent:not(:has(:checked)) b { font-weight: 400; color: var(--meta-content-color); }
+.md-dialog .skill-list input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--primary-color); }
+.skill-list span { flex: 1; min-width: 0; }
+.skill-list b { display: block; font-weight: 600; }
+.skill-list small { display: block; color: var(--meta-content-color); overflow-wrap: anywhere; }
+.skill-list em { flex: none; font-style: normal; color: var(--meta-content-color); }
+.md-dialog-buttons span { flex: 1; align-self: center; color: var(--meta-content-color); }
+.md-dialog-buttons button:disabled { opacity: .45; cursor: default; }
 .md-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .md-dialog-buttons button { padding: 5px 16px; font: inherit; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }
 .md-dialog-buttons .primary { color: var(--on-primary-color); background: var(--primary-color); border-color: transparent; }
