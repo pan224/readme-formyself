@@ -30,6 +30,7 @@ import { HistoryPanel, versionName } from './ui/history'
 import { ImageActions, type Pictures } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
 import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
+import { ProofPanel } from './ui/proof'
 import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
@@ -100,6 +101,7 @@ export class App {
   private keys: Map<string, string>
   private menuBar: MenuBar | null = null
   private themePanel: ThemePanel | null = null
+  private proof: ProofPanel
   private history: HistoryPanel
   private historyOpen = false
   /** The earlier version in view, in place of the document, which waits in `tab.left` meanwhile. */
@@ -139,7 +141,7 @@ export class App {
       docKey: () => this.file.path?.toLowerCase() ?? this.tab.id,
       dark: () => this.themeDark,
       onChange: (doc) => this.onChange(doc),
-      onHeadings: (x) => { this.sidebar?.setHeadings(x) },
+      onHeadings: (x) => { this.sidebar?.setHeadings(x); this.proofSoon() },
       openLink: (href) => this.openLink(href),
       pasteImages: (files) => void this.hold(this.images.insertFiles(files)),
       dropFiles: (files, pos) => this.dropFiles(files, pos),
@@ -164,7 +166,16 @@ export class App {
       step: (by) => this.stepChange(by),
       open: (open) => void this.inTurn(() => this.openHistory(open))
     })
+    this.proof = new ProofPanel({
+      doc: () => this.tab.id,
+      issues: (choice) => (this.tab.left ? null : this.editor.issues(choice)),
+      mark: (issues, now) => this.editor.markIssues(issues, now),
+      show: (x) => this.editor.showPlace(x.from),
+      apply: (x) => this.editor.change(x.edits),
+      leave: () => this.editor.focus()
+    })
     this.sidebar = new Sidebar($('sidebar'), {
+      proof: this.proof,
       settings: () => this.settings,
       setSettings: (p) => this.patch(p),
       open: (path, o = {}) => void this.openPath(path, o),
@@ -400,6 +411,8 @@ export class App {
 
   // Document state --------------------------------------------------------------------------------
 
+  /** What has been found belongs to the text as it was read. */
+  private proofSoon = debounce(() => this.proof.refresh(), 400, 2000)
   private onChange(doc: boolean): void {
     if (doc) {
       this.syncState()
@@ -408,6 +421,7 @@ export class App {
       this.draftSoon()
       if (this.settings.autoSave && this.file.path) this.autoSaveSoon()
       if (this.find?.isOpen) this.recountSoon()
+      this.proofSoon()
     } else this.countSoon()
     this.placeSoon()
     this.sidebar?.setActiveHeading(this.editor.currentHeading())
@@ -1272,6 +1286,7 @@ export class App {
     },
     toggleToolStrip: () => this.patch({ toolboxStrip: !this.settings.toolboxStrip }),
     outline: () => this.sidebar.show('outline'),
+    proofread: this.visual(() => { this.sidebar.show('proof'); this.proof.focus() }),
     fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
     searchFiles: () => this.sidebar.show('search'),
@@ -1514,7 +1529,7 @@ const ROOM_WITH_STRIP = 340
 
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
-  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
+  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
 const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
   'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'toggleToolStrip',

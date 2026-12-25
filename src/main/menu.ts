@@ -78,7 +78,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('换行符', 'Line Endings'), [
         radio('lineEnding', 'Windows (CRLF)', m?.lineEnding === 'crlf', 'crlf'), radio('lineEnding', 'Unix (LF)', m?.lineEnding !== 'crlf', 'lf')
       ]),
-      check('toggleSpellcheck', tr('拼写检查', 'Check Spelling'), settings.spellcheck), sep,
+      check('toggleSpellcheck', tr('拼写检查', 'Check Spelling'), settings.spellcheck), cmd('proofread', tr('校对', 'Proofread')), sep,
       sub(tr('查找和替换', 'Find and Replace'), [
         cmd('find', tr('查找', 'Find')), cmd('findNext', tr('查找下一个', 'Find Next')), cmd('findPrev', tr('查找上一个', 'Find Previous')), cmd('replace', tr('替换', 'Replace'))
       ]),

@@ -20,6 +20,8 @@ export interface SidebarHost {
   things(): Thing[]
   /** Goes to one of them, by its index. */
   showThing(index: number): void
+  /** The list of the proofreading, and whether it is in view now. */
+  proof: { el: HTMLElement; setOpen(open: boolean): void; focus(): void }
   /** Where the page gets a picture from. */
   src(address: string): string
   /** The user chose this folder. */
@@ -52,7 +54,7 @@ const KINDS: [Kind, string, string][] = [
 
 export class Sidebar {
   folder: string | null = null
-  private mode: 'files' | 'outline' | 'search' = 'files'
+  private mode: 'files' | 'outline' | 'search' | 'proof' = 'files'
   private expanded = new Set<string>()
   /** The same for the folders shown before: the tabs of a window may lie in different ones. */
   private expandedIn = new Map<string, Set<string>>()
@@ -87,12 +89,12 @@ export class Sidebar {
   private linksId = 0
   private linksOf: string | null = null
   private stale = false
-  private tabs: Record<'files' | 'outline', HTMLElement>
+  private tabs: Record<'files' | 'outline' | 'proof', HTMLElement>
   private foot: HTMLElement
 
   constructor(root: HTMLElement, private host: SidebarHost) {
-    const tab = (m: 'files' | 'outline', label: string) => h('button', { className: 'sidebar-tab', onclick: () => this.show(m) }, label)
-    this.tabs = { files: tab('files', tr('文件', 'Files')), outline: tab('outline', tr('大纲', 'Outline')) }
+    const tab = (m: 'files' | 'outline' | 'proof', label: string) => h('button', { className: 'sidebar-tab', onclick: () => this.show(m) }, label)
+    this.tabs = { files: tab('files', tr('文件', 'Files')), outline: tab('outline', tr('大纲', 'Outline')), proof: tab('proof', tr('校对', 'Proof')) }
     this.foot = h('div', { className: 'sidebar-footer' })
     const flags = { caseSensitive: false, wholeWord: false, regexp: false }
     const flag = (id: keyof typeof flags, text: string, title: string) => h('button', {
@@ -102,7 +104,7 @@ export class Sidebar {
     this.search = { input, flags, results: h('div', { className: 'search-results' }) }
     this.searchBox = h('div', { className: 'search-box' }, h('div', { className: 'search-input' }, input, flag('caseSensitive', 'Aa', tr('区分大小写', 'Match Case')), flag('wholeWord', 'W', tr('全字匹配', 'Whole Word')), flag('regexp', '.*', tr('正则表达式', 'Regular Expression'))), this.search.results)
     root.append(
-      h('div', { className: 'sidebar-tabs' }, this.tabs.files, this.tabs.outline,
+      h('div', { className: 'sidebar-tabs' }, this.tabs.files, this.tabs.outline, this.tabs.proof,
         h('button', { className: 'sidebar-search-btn', title: tr('在文件夹中搜索 (Ctrl+Shift+F)', 'Search in folder (Ctrl+Shift+F)'), onclick: () => this.show(this.mode === 'search' ? 'files' : 'search') }, icon('search'))),
       this.kinds, this.body, this.links, this.foot, h('div', { className: 'sidebar-resizer', onmousedown: (e: MouseEvent) => this.resize(e, root) }))
     this.body.addEventListener('contextmenu', (e) => { if (e.target === this.body && this.mode === 'files') void this.menu(null) })
@@ -135,13 +137,14 @@ export class Sidebar {
     window.addEventListener('mouseup', up)
   }
 
-  show(mode: 'files' | 'outline' | 'search'): void {
+  show(mode: 'files' | 'outline' | 'search' | 'proof'): void {
     // Who asks for what is there already wants to go into it.
     const { sidebarVisible, fileView } = this.host.settings()
     const again = sidebarVisible && mode === this.mode && this.shown.view === (mode === 'files' ? fileView : mode === 'outline' ? this.outlineView : mode) && !this.body.parentElement!.contains(document.activeElement)
+    if (again && mode === 'proof') { this.host.proof.focus(); return }
     if (again && mode !== 'search' && enterRows(this.body)) return
     this.mode = mode
-    if (mode !== 'search') this.host.setSettings({ sidebarMode: mode, sidebarVisible: true })
+    if (mode === 'files' || mode === 'outline') this.host.setSettings({ sidebarMode: mode, sidebarVisible: true })
     else this.host.setSettings({ sidebarVisible: true })
     void this.draw()
     if (mode === 'search') { this.search.input.focus(); this.search.input.select() }
@@ -212,6 +215,10 @@ export class Sidebar {
     const s = this.host.settings()
     this.tabs.files.classList.toggle('active', this.mode === 'files')
     this.tabs.outline.classList.toggle('active', this.mode === 'outline')
+    this.tabs.proof.classList.toggle('active', this.mode === 'proof')
+    // It is there while it is used.
+    this.tabs.proof.hidden = this.mode !== 'proof'
+    this.host.proof.setOpen(this.mode === 'proof' && s.sidebarVisible)
     this.foot.hidden = this.mode !== 'files' || !this.folder
     if (this.mode !== 'outline') this.kinds.hidden = true
     // Whatever is still being read for an earlier drawing must not replace this one.
@@ -219,6 +226,7 @@ export class Sidebar {
     if (this.mode !== 'outline' || this.linksOf !== this.host.current()) this.links.hidden = true
     if (!s.sidebarVisible) return
     if (this.mode === 'search') { this.fill('search', [this.searchBox]); return }
+    if (this.mode === 'proof') { this.fill('proof', [this.host.proof.el]); return }
     if (this.mode === 'outline') { this.drawOutline(); if (this.links.hidden) this.linksSoon(); return }
     if (!this.folder) {
       this.fill('none', [h('div', { className: 'sidebar-empty' }, h('p', null, tr('没有打开的文件夹', 'No folder open')),

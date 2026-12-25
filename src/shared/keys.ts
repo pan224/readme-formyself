@@ -34,6 +34,7 @@ export const defaultKeys: Record<string, string> = {
   findNext: 'F3',
   findPrev: 'Shift+F3',
   replace: 'Ctrl+H',
+  proofread: 'F7',
 
   heading1: 'Ctrl+1',
   heading2: 'Ctrl+2',

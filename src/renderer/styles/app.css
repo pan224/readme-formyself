@@ -168,6 +168,33 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .article-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .article-group { padding: 10px 14px 4px; font-size: 11px; font-weight: 600; }
 
+/* Proofreading */
+.proof { --gone: 214, 57, 57; --came: 30, 150, 70; display: flex; flex-direction: column; min-height: 100%; }
+.dark .proof { --gone: 255, 105, 97; --came: 63, 185, 100; }
+.proof-head { padding: 2px 14px 6px; color: var(--control-text-hover-color); font-weight: 600; }
+.proof-list { flex: 1; }
+.proof-list p { margin: 10px 14px; font-size: 12px; line-height: 1.7; }
+.proof-row { padding: 6px 12px 6px 14px; border-left: 3px solid transparent; cursor: pointer; }
+.proof-row:hover { background: var(--item-hover-bg-color); }
+.proof-row.active { padding-block: 9px 8px; background: var(--active-file-bg-color); border-left-color: var(--active-file-border-color); cursor: default; }
+.proof-row:focus { outline: none; }
+.proof-row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+.proof-text { overflow: hidden; line-height: 1.65; }
+.proof-row:not(.active) .proof-text { text-overflow: ellipsis; white-space: nowrap; }
+.proof-text > span { opacity: .82; }
+.proof-text :is(del, ins, mark) { padding: 0 2px; border-radius: 2px; color: var(--control-text-hover-color); }
+.proof-row.active .proof-text { white-space: pre-wrap; }
+.proof-text del { background: rgba(var(--gone), .16); text-decoration-color: rgb(var(--gone)); }
+.proof-text ins { margin-left: 2px; background: rgba(var(--came), .2); text-decoration: none; }
+.proof-text mark { background: rgba(var(--gone), .16); box-shadow: 0 1.5px 0 rgba(var(--gone), .75); }
+.proof-why { margin-top: 3px; font-size: 12px; }
+.proof-do { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.sidebar .proof-do button { padding: 2px 11px; color: var(--control-text-hover-color); border: 1px solid rgba(128, 128, 128, .4); }
+.sidebar .proof-do .proof-fix { color: var(--on-primary-color); background: var(--primary-color); border-color: transparent; }
+.sidebar .proof-do .proof-fix:hover { filter: brightness(1.08); }
+.proof-foot { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 10px 10px 0; }
+.sidebar .proof-foot button { font-size: 12px; text-align: left; }
+
 .search-box { padding: 4px 10px; }
 .search-input { display: flex; align-items: center; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .35); border-radius: 4px; padding: 0 3px; }
 .search-input:focus-within { border-color: var(--primary-color); }

@@ -108,6 +108,10 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 - Choosing a version moves nothing: the bar lies over the margin above the text (`COVER` in `editor.ts` is its height), `#content` always keeps room for a scroll bar, and `keepStill` finds a block that is the same in both texts and puts it where it was.
 - `Editor.replaceText` keeps the `origin` of the text it replaces (`past`), so that undoing a restore writes untouched blocks back verbatim.
 
+### Proofreading
+
+`editor/proof.ts` (pure, once per block) finds what is wrong with the punctuation, the spaces, the brackets and the words of a Chinese text; `ui/proof.ts` is the list in the side bar, `proof-marks.ts` underlines the same in the text. The rules read `Prose`: the text without its signs, a formula or code being one `OBJECT`, with the place of each letter in the Markdown. An issue without `edits` can only be ignored, and none is changed but by the user, one at a time. A rule that is wrong often is worse than none: try a new one on real documents, and put what it must leave alone in `tests/unit/proof.test.ts`. An issue is remembered as ignored by its words and those around it (`id`), because places change.
+
 ### Links between documents
 
 `[[` (`docSuggest` in `ui/suggest.ts`) writes an ordinary Markdown link; `[[…]]` itself is no syntax here. `App.linkTo` makes it relative within `docsRoot`, the folder of the side bar if the document lies in it. `main/links.ts` finds the documents that lead to one, for the list below the outline: it reads all of the folder once, by regular expressions rather than the parser, and then only what has changed. It resolves addresses as `openExternal` does when one is clicked; keep the two in step. The same reading gives the titles and headings for quick open (`ui/quickopen.ts`); `shared/outline.ts` finds those line by line, and a test compares the names it gives them with those of the editor (`collectHeadings`). The part of an address after `#` goes along with the document (`OpenDoc.heading`, `showDoc`), and `App.jump` goes there once it is in view.

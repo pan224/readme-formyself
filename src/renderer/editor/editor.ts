@@ -21,6 +21,8 @@ import { equationNumbers, equationsOf } from './equation-numbers'
 import { collectEquations, equationAt, equationId, texOf, withRefs } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
+import { proofread, type Issue } from './proof'
+import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { collectThings, type Thing } from './things'
 import { slug } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
@@ -417,6 +419,7 @@ export class Editor implements LiveContext {
         ...editorKeymaps(this, settings),
         history({ newGroupDelay: 400 }),
         search(),
+        proofMarks(),
         dropCursor({ class: 'md-dropcursor', width: 2, color: false }),
         gapCursor(),
         tableEditing(),
@@ -537,7 +540,7 @@ export class Editor implements LiveContext {
     if (!this.source) this.findOrigin()
     const { source: cm, view, origin, past, savedDoc, savedText, look, reading } = this
     // What is typed when it is back is an undo step of its own.
-    const state = view.state.apply(closeHistory(view.state.tr))
+    const state = view.state.apply(markIssues(closeHistory(view.state.tr), [], null))
     const sheet: Sheet = { state, origin, past, savedDoc, savedText, look, reading, renames: this.addresses.take(), top: cm ? null : this.atTop(), source: null }
     if (cm) {
       const edge = this.sourceHost.getBoundingClientRect().top - cm.documentTop
@@ -706,6 +709,30 @@ export class Editor implements LiveContext {
     this.headings = this.withOffsets(collectHeadings(doc, this.inlineOptions()), origin)
     this.host.onHeadings(this.headings)
     this.host.onChange(false)
+  }
+  /** What a proofreader would mark. Only for the page that can be edited. */
+  issues(choice: ReadonlyMap<string, string>): Issue[] | null { return this.source || this.peeking ? null : proofread(this.view.state.doc, this.inlineOptions(), choice) }
+  markIssues(issues: Issue[], now: Issue | null): void {
+    const { state } = this.view
+    if (!this.peeking && (issues.length || hasMarks(state))) this.view.dispatch(markIssues(state.tr, issues, now))
+  }
+  /** Changes the text without taking the focus; one step for undoing. */
+  change(edits: { from: number; to: number; text: string }[]): void {
+    const tr = closeHistory(this.view.state.tr)
+    for (const e of [...edits].sort((a, b) => b.from - a.from)) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
+    this.view.dispatch(tr)
+    this.view.dispatch(closeHistory(this.view.state.tr))
+  }
+  /** Brings a place in the text into view, unless it is there. The caret stays where it is, since it would show the signs around it. */
+  showPlace(pos: number): void {
+    const { view, content } = this
+    this.offscreen.drawAround(view.state.doc.resolve(pos).index(0))
+    const [at, room] = [view.coordsAtPos(pos), content.getBoundingClientRect()]
+    if (at.top < room.top + this.cover + 30 || at.bottom > room.bottom - 60) {
+      content.scrollTo({ top: content.scrollTop + at.top - room.top - this.cover - room.height / 3 })
+      this.offscreen.aimAt(view.domAtPos(pos).node)
+    }
+    this.offscreen.arrived()
   }
   /** Pictures, tables, formulas and open tasks. */
   things(): Thing[] {

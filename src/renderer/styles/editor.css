@@ -145,6 +145,9 @@
 #write .md-text-new { background: rgba(var(--came), .2); border-radius: 2px; text-decoration: none; box-shadow: 0 1.5px 0 rgba(var(--came), .75); white-space: pre-wrap; }
 #write :is(.md-was-gone, .md-was-new, .md-was-changed):not(tr, td, th) { box-shadow: -3px 0 0 var(--was); }
 #write :is(.md-was-gone, .md-was-new):not(tr) { background: rgba(var(--was-color), .13); }
+/* What the proofreading has found. */
+#write .md-proof { border-radius: 2px; box-shadow: 0 1.5px 0 rgba(var(--gone), .65); }
+#write .md-proof-now { background: rgba(var(--gone), .2); }
 #write .md-was-gone { --was-color: var(--gone); --was: rgba(var(--gone), .8); }
 #write .md-was-new { --was-color: var(--came); --was: rgba(var(--came), .8); }
 #write .md-was-changed { --was: rgba(200, 140, 20, .8); }
