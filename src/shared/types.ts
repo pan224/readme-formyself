@@ -345,6 +345,12 @@ export type SaveResult =
   | { ok: false; reason: 'cancelled' | 'conflict' | 'gone' | 'error'; message?: string; /** Of the file, if the attempt has changed it. */ mtime?: number }
 
 /** The API the preload script exposes as `window.cinnabar`. */
+/** A file of a simulator (`main/vcd.ts`). Times are in units of `second` seconds. */
+export interface VcdInfo { name: string; second: number; end: number; signals: { name: string; scope: string; width: number }[] }
+/** What a signal is at the beginning, and what it becomes when. */
+export interface VcdTrace { id: number; name: string; width: number; real: boolean; start: string; changes: [time: number, value: string][]; /** More often than anybody could see, so not all of it is here. */ many?: boolean }
+export interface VcdView { from: number; /** The length of a cell. */ step: number; cells: number; second: number; clock: number; traces: VcdTrace[]; /** There is more after this, but too much of it. */ until: number | null }
+
 export interface Bridge {
   init(): Promise<InitialState>
   onCommand(cb: (id: string, arg?: unknown) => void): void
@@ -421,6 +427,11 @@ export interface Bridge {
   themeCss(id: string): Promise<string>
 
   pickImages(): Promise<string[]>
+  /** Asks for what a simulator has written. `null` if nobody chose one, a message if it cannot be read. */
+  openVcd(): Promise<VcdInfo | string | null>
+  vcdView(ids: number[], at: number, cells: number, clock?: number): Promise<VcdView>
+  vcdNext(id: number, at: number, way: 1 | -1): Promise<number | null>
+  closeVcd(): void
   /** `original` in the answer is set when the image was copied to the image folder under a name made from `place`; `waits` when that has to happen once the document has a path. */
   importImage(req: { source?: string; data?: ArrayBuffer; mime?: string; docPath: string | null; copyTo: string | null; inserted?: boolean; place?: ImagePlace }): Promise<{ ok: boolean; src?: string; original?: string; waits?: boolean; message?: string }>
   /** Renames images in the image folder to match their places, given in document order. Resolves with the addresses that changed. */

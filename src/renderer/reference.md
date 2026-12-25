@@ -421,6 +421,11 @@ config: { cycle: "5ns" }, head: { text: "同步接口的时间参数", time: tru
 - 不带单位的数，按 `cycle` 的单位算。`"0.35tCK"` 是几分之几格。
 - `head: { time: true }` 画出时间刻度，`config: { table: false }` 不要下面的表，数值直接写在图上。
 
+仿真跑完了，不用照着波形窗口手写：**段落 → 图表 → 从仿真波形导入（VCD）** 选信号、起点和格数，就写成上面这样的一段。VCD 是各家仿真器都能写的波形文件：
+
+- 在 testbench 里加 `initial begin $dumpfile("tb.vcd"); $dumpvars(0, tb); end`，`tb` 是顶层模块的名字。
+- Vivado 也可以在 Tcl 控制台里依次执行 `open_vcd tb.vcd`、`log_vcd [get_objects -r *]`、`run 10 us`、`close_vcd`。
+
 #### 寄存器与逻辑电路
 
 `reg` 画寄存器，从最低位写起。`type` 是底色，`attr` 写在下面，`config: { lanes: 2 }` 分成两行：

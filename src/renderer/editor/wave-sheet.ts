@@ -120,12 +120,13 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
   kept = { parts, step: 0, label: 0, named: new Set([...t.nodes.keys()].filter((c) => c === c.toLowerCase())) }
   const cells = t.to - t.from
   const narrow = { narrow: 0.5, narrower: 0.25, narrowerer: 0.125 }[String(config.skin)] ?? 1
-  // Unless somebody says how wide, a few cells take the room there is, and what is short gets enough to be seen.
-  const needed = Math.max(40, Math.min(110, 400 / cells), ...t.lanes.map(({ lane, changes }) => {
-    const shortest = Math.min(...changes.slice(2).map((c, i) => c.at - changes[i + 1].at))
-    return shortest > 0 && (lane.freq !== undefined || lane.ddr || lane.times) ? (lane.data ? 30 : 9) / shortest : 0
+  // Unless somebody says how wide, a few cells take the room there is, many of them share it, and what is short gets enough to be seen.
+  const least = Math.max(16, Math.min(40, 760 / cells))
+  const needed = Math.max(least, Math.min(110, 400 / cells), ...t.lanes.map(({ changes }) => {
+    const lengths = changes.slice(1, -1).map((c, i) => [changes[i + 2].at - c.at, c.text === undefined ? 9 : 30])
+    return Math.max(0, ...lengths.map(([long, room]) => (long > 0 ? room / long : 0)))
   }), Math.min(620 / cells, 44 / Math.min(...t.spans.map((s) => Math.abs(s.to.x - s.from.x)).filter((x) => x > 0.02))))
-  const cell = Number(config.hscale) > 0 ? 40 * narrow * Math.min(100, Number(config.hscale)) : narrow * Math.max(40, Math.min(needed, 1400 / cells))
+  const cell = Number(config.hscale) > 0 ? 40 * narrow * Math.min(100, Number(config.hscale)) : narrow * Math.max(least, Math.min(needed, 1400 / cells))
   const X = (at: number) => (at - t.from) * cell
   const width = X(t.to)
   let [left, right] = [-4, width + 4]

@@ -126,11 +126,64 @@ await suite('waves', {}, {
     await t.press('Control+z')
     assert.equal(await t.text(), '前\n')
     const labels = await menu(t)
-    for (const x of ['图表', '时序图', '带时间参数的时序图', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
+    for (const x of ['图表', '时序图', '带时间参数的时序图', '从仿真波形导入（VCD）…', '寄存器图', '流程图']) assert.ok(labels.includes(x), x)
     await t.cmd('diagram', 'timing')
     await drawn(t, 1)
     assert.equal(await t.page.locator('#write svg.w-timed').count(), 1)
     await t.press('Control+z')
+  },
+  'the signals of a simulation become a diagram': async (t) => {
+    const choose = (name) => t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: p ? [p] : [] }) }, name && join(t.work, name))
+    const body = ['#0', '0!', 'b0 "', '0#', '0$']
+    for (let k = 1; k < 400; k++) body.push('#' + k * 5, (k % 2) + '!', ...(k % 40 === 1 ? ['b' + (k >> 1).toString(2) + ' "'] : []), ...(k === 201 ? ['1#'] : k === 205 ? ['0#'] : []))
+    writeFileSync(join(t.work, 'tb.vcd'), '$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$var wire 8 " data [7:0] $end\n$scope module uut $end\n$var wire 1 # valid $end\n$var wire 1 $ idle $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n' + body.join('\n') + '\n')
+    writeFileSync(join(t.work, 'no.vcd'), 'nothing')
+    await t.load('前\n')
+    await t.press('Control+End')
+    const text = await t.text()
+    await choose(null); await t.cmd('importVcd')
+    await choose('no.vcd'); await t.cmd('importVcd')
+    await wait(t, () => /这不是仿真波形/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    assert.equal(await t.page.locator('.vcd').count(), 0)
+    await choose('tb.vcd'); void t.cmd('importVcd')
+    // Those of the first module are chosen, and the clock is found.
+    const drawing = t.page.locator('.vcd-drawing svg')
+    await drawing.waitFor()
+    assert.deepEqual(await t.page.locator('.vcd-names label').evaluateAll((l) => l.map((x) => x.textContent + (x.querySelector('input').checked ? ' *' : ''))), ['clk *', 'data[7:0] *', 'valid', 'idle'])
+    assert.match(await t.page.locator('.vcd-fields select').first().evaluate((x) => x.selectedOptions[0].textContent), /自动（clk）/)
+    await t.page.locator('.vcd-signals input[type=search]').fill('uut val')
+    await t.page.locator('.vcd-names label').click()
+    await wait(t, () => /valid/.test(document.querySelector('.vcd-drawing svg').textContent))
+    await t.page.locator('.vcd-jump select').selectOption({ label: 'valid' })
+    await t.page.locator('.vcd-jump button').last().click()
+    // Two cycles before it, so that one sees it change.
+    await wait(t, () => document.querySelector('.vcd-start').value === '985 ns' && document.querySelector('.vcd-drawing .w-moment'))
+    await t.shot('waves-vcd')
+    await t.page.locator('.vcd-fields [type=number]').fill('8')
+    await wait(t, () => document.querySelectorAll('.vcd-drawing .muted text').length === 9)
+    await t.press('Enter')
+    await drawn(t, 1)
+    assert.equal(await t.text(), text.trimEnd() + `
+
+\`\`\`wavedrom
+// tb.vcd，从 985 ns 起
+{ signal: [
+  { name: "clk",       wave: "p......." },
+  { name: "data[7:0]", wave: "=.=.....", data: ["50", "64"] },
+  { name: "valid",     wave: "0.1.0..." }
+], config: { cycle: "10ns" }, head: { time: true } }
+\`\`\`
+`)
+    assert.equal(await t.page.locator('.md-diagram-error').count(), 0)
+    await t.press('Control+z')
+    assert.equal(await t.text(), text)
+    // The same signals next time, and nothing is written if one thinks better of it.
+    void t.cmd('importVcd')
+    await drawing.waitFor()
+    assert.equal(await t.page.locator('.vcd-names :checked').count(), 3)
+    await t.press('Escape')
+    await wait(t, () => !document.querySelector('.vcd'))
+    assert.equal(await t.text(), text)
   },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))
@@ -141,11 +194,12 @@ await suite('waves', {}, {
     // The menu follows a moment later.
     for (let i = 0; i < 40 && (await menu(t)).includes('时序图'); i++) await t.page.waitForTimeout(50)
     const labels = await menu(t)
-    assert.ok(!labels.includes('时序图') && labels.includes('流程图'))
+    assert.ok(!labels.includes('时序图') && !labels.some((x) => /VCD/.test(x)) && labels.includes('流程图'))
     await t.page.getByText('段落', { exact: true }).first().click()
     await t.page.getByText('图表', { exact: true }).hover()
     await t.page.getByText('流程图', { exact: true }).waitFor()
     assert.equal(await t.page.getByText('时序图', { exact: true }).filter({ visible: true }).count(), 0)
+    assert.equal(await t.page.getByText('仿真波形', { exact: true }).filter({ visible: true }).count(), 0)
     await t.press('Escape'); await t.press('Escape'); await t.press('Escape')
     assert.doesNotMatch(await t.page.evaluate(() => window.__app.exportHtml('html')), /class="md-wave/)
     await set(t, { wavedrom: true })

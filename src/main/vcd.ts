@@ -1,0 +1,268 @@
+/** Reads what simulators write (VCD, IEEE 1364): the signals first, and the changes of those that somebody has chosen. Such files can have hundreds of megabytes, so they are read in pieces. */
+import { open } from 'node:fs/promises'
+import type { VcdTrace, VcdView } from '../shared/types'
+
+export interface VcdSignal { name: string; scope: string; width: number; real: boolean; /** What it is called in the file. Several can be one and the same. */ code: string }
+export interface VcdHeader { signals: VcdSignal[]; /** Of one unit of time, in seconds. */ second: number }
+
+const UNITS: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, ns: 1e-9, ps: 1e-12, fs: 1e-15 }
+
+/** The text is read as bytes, so that places in it are places in the file. */
+const words = (text: string) => (/[\x80-\xff]/.test(text) ? Buffer.from(text, 'latin1').toString() : text)
+/** `null`: this is not all of it. */
+export function readHeader(text: string): VcdHeader | null {
+  const end = /\$enddefinitions\s+\$end/.exec(text)
+  if (!end) return null
+  const signals: VcdSignal[] = []
+  const scopes: string[] = []
+  let second = 1e-9
+  for (const [, word, rest] of text.slice(0, end.index).matchAll(/\$(\w+)((?:\s+(?!\$end\b)\S+)*)\s+\$end(?!\S)/g)) {
+    const parts = rest.trim().split(/\s+/)
+    if (word === 'scope') scopes.push(parts[1] ?? '?')
+    else if (word === 'upscope') scopes.pop()
+    else if (word === 'timescale') { const m = /^(\d+)\s*([munpf]?s)$/.exec(parts.join('')); if (m) second = Number(m[1]) * UNITS[m[2]] }
+    else if (word === 'var' && parts.length >= 4 && !/^(?:parameter|event|string)$/.test(parts[0])) {
+      signals.push({ name: words(parts[3].replace(/^\\/, '') + parts.slice(4).join('')), scope: words(scopes.join('.')), width: Number(parts[1]) || 1, real: /^real/.test(parts[0]), code: parts[2] })
+    }
+  }
+  return { signals, second }
+}
+
+/** The changes of one signal. For one of a single bit the values are letters, by their code. */
+export interface Changes { times: Float64Array; bits: Uint8Array | null; words: string[]; count: number }
+/** Of one signal, and of all of them, where a value of several bits takes as much memory as five of one. Whoever has more has to look at an earlier part. */
+const MOST = 6_000_000
+export const ROOM = 60_000_000
+/** So many changes of a signal are handed out for a drawing. With more of them nobody would see anything in it. */
+const DRAWN = 4000
+const NUMBERED = 1 << 20
+/** Each name is a number: its letters are digits. */
+const numberOf = (code: string) => { let n = 0; for (let i = 0; i < code.length; i++) n = n * 94 + code.charCodeAt(i) - 32; return n }
+
+/** Takes the part after the definitions, in pieces that end anywhere. */
+export class VcdReader {
+  readonly found = new Map<string, Changes>()
+  time = 0
+  /** Up to here everything has been kept. */
+  until = Infinity
+  private readonly near = new Int32Array(NUMBERED)
+  private readonly far = new Map<number, number>()
+  private readonly list: Changes[] = []
+  private rest: Buffer | null = null
+  private word: { from: number; to: number; text: string } | null = null
+  private quiet = false
+  /** What is left of `ROOM`. */
+  room: number
+
+  constructor(signals: Iterable<Pick<VcdSignal, 'code' | 'width' | 'real'>>, room = ROOM) {
+    this.room = room
+    for (const s of signals) {
+      if (this.found.has(s.code)) continue
+      const own: Changes = { times: new Float64Array(256), bits: s.width === 1 && !s.real ? new Uint8Array(256) : null, words: [], count: 0 }
+      this.found.set(s.code, own)
+      const n = numberOf(s.code)
+      if (n < NUMBERED) this.near[n] = this.list.push(own)
+      else this.far.set(n, this.list.push(own))
+    }
+  }
+
+  push(piece: Buffer): void {
+    // The last word may go on in the next piece.
+    let end = piece.length
+    while (end > 0 && piece[end - 1] > 32) end--
+    if (!end) { this.rest = this.rest ? Buffer.concat([this.rest, piece]) : Buffer.from(piece); return }
+    const b = this.rest ? Buffer.concat([this.rest, piece.subarray(0, end)]) : piece.subarray(0, end)
+    this.rest = end < piece.length ? Buffer.from(piece.subarray(end)) : null
+    this.read(b)
+  }
+  end(): void { if (this.rest) { this.read(this.rest); this.rest = null } }
+
+  private read(b: Buffer): void {
+    const { near, far, list } = this
+    const long = b.length
+    let i = 0
+    while (i < long) {
+      const c = b[i]
+      if (c <= 32) { i++; continue }
+      const from = i
+      if (this.word) {
+        // The name after a value of several bits.
+        let n = 0
+        while (i < long && b[i] > 32) n = n * 94 + b[i++] - 32
+        const at = n < NUMBERED ? near[n] : far.get(n) ?? 0
+        if (at) this.keep(list[at - 1], 0, this.word.text || b.toString('latin1', this.word.from, this.word.to))
+        this.word = null
+      } else if (c === 35 /* # */) {
+        let t = 0
+        for (i++; i < long && b[i] > 32; i++) t = t * 10 + b[i] - 48
+        this.time = t
+      } else if (c === 98 || c === 66 || c === 114 || c === 82 || c === 115 || c === 83 /* b r s */) {
+        while (i < long && b[i] > 32) i++
+        this.word = { from: from + 1, to: i, text: '' }
+      } else if (c === 36 /* $ */) {
+        while (i < long && b[i] > 32) i++
+        const word = b.toString('latin1', from, i)
+        if (word === '$comment') this.quiet = true
+        else if (word === '$end') this.quiet = false
+      } else {
+        let n = 0
+        for (i++; i < long && b[i] > 32; i++) n = n * 94 + b[i] - 32
+        const at = n < NUMBERED ? near[n] : far.get(n) ?? 0
+        if (at && !this.quiet) this.keep(list[at - 1], c, '')
+      }
+    }
+    if (this.word && !this.word.text) this.word.text = b.toString('latin1', this.word.from, this.word.to)
+  }
+
+  private keep(own: Changes, bit: number, word: string): void {
+    if (!bit && own.bits) bit = word.charCodeAt(0)
+    if (bit > 64 && bit < 91) bit += 32
+    // In the same moment only the last counts, and what does not change is no change.
+    let k = own.count
+    if (k && own.times[k - 1] === this.time) k--
+    if (k && (own.bits ? own.bits[k - 1] === bit : own.words[k - 1] === word)) { own.count = k; own.words.length = own.bits ? 0 : k; return }
+    if (k >= MOST || this.room <= 0) { this.until = Math.min(this.until, this.time); return }
+    if (k === own.times.length) {
+      const [times, bits] = [new Float64Array(k * 2), own.bits && new Uint8Array(k * 2)]
+      times.set(own.times); own.times = times
+      if (bits) { bits.set(own.bits!); own.bits = bits }
+    }
+    own.times[k] = this.time
+    if (own.bits) own.bits[k] = bit
+    else own.words[k] = word
+    if (k === own.count) this.room -= own.bits ? 1 : 5
+    own.count = k + 1
+  }
+}
+
+const valueAt = (c: Changes, i: number) => (i < 0 ? 'x' : c.bits ? String.fromCharCode(c.bits[i]) : c.words[i])
+/** The last change that is not later. */
+export function lastBefore(c: Changes, time: number): number {
+  let [a, b] = [0, c.count]
+  while (a < b) { const m = (a + b) >> 1; if (c.times[m] <= time) a = m + 1; else b = m }
+  return a - 1
+}
+
+/** Rising edges from the last one before `at` on. */
+export function risesFrom(c: Changes, at: number, count: number): number[] {
+  const out: number[] = []
+  if (!c.bits) return out
+  let i = lastBefore(c, at)
+  while (i >= 0 && c.bits[i] !== 49) i--
+  for (i = Math.max(0, i); i < c.count && out.length < count; i++) if (c.bits[i] === 49) out.push(c.times[i])
+  return out
+}
+/** How long a cycle of a clock is, or 0 if it is none. `pauses`: somebody says that it is one, and it need not go on all the time. */
+export function cycleOf(rises: number[], pauses = false): number {
+  if (rises.length < (pauses ? 2 : 3)) return 0
+  const gaps = rises.slice(1).map((t, i) => t - rises[i]).sort((a, b) => a - b)
+  const usual = gaps[gaps.length >> 1]
+  return usual > 0 && pauses ? usual : usual > 0 && gaps[0] > usual * 0.98 && gaps.at(-1)! < usual * 1.02 ? usual : 0
+}
+
+export class VcdFile {
+  header!: VcdHeader
+  /** The last moment in it. */
+  end = 0
+  /** Changes that cannot be shown come after this. */
+  until = Infinity
+  private begin = 0
+  private room = ROOM
+  private readonly known = new Map<string, Changes>()
+  private busy: Promise<unknown> = Promise.resolve()
+  readonly path: string
+  constructor(path: string) { this.path = path }
+
+  async open(): Promise<this> {
+    const file = await open(this.path)
+    try {
+      const { size } = await file.stat()
+      const pieces: string[] = []
+      let last = ''
+      const piece = Buffer.alloc(1 << 20)
+      for (let at = 0; ;) {
+        const { bytesRead } = await file.read(piece, 0, piece.length, at)
+        pieces.push(piece.toString('latin1', 0, bytesRead))
+        // The word may be cut in two.
+        last = last.slice(-60) + pieces.at(-1)
+        at += bytesRead
+        // Long before that it would have said so.
+        if (at === bytesRead && !/\$(?:date|version|comment|timescale|scope|var|enddefinitions)\b/.test(last)) throw new Error('not a VCD')
+        if (last.includes('$enddefinitions')) {
+          const text = pieces.join('')
+          const header = readHeader(text)
+          const end = /\$enddefinitions\s+\$end/.exec(text)
+          if (header && end) { this.header = header; this.begin = end.index + end[0].length; break }
+        }
+        if (!bytesRead || at > 256e6) throw new Error('not a VCD')
+      }
+      for (let back = 1 << 16; ; back *= 8) {
+        const from = Math.max(this.begin, size - back)
+        const tail = Buffer.alloc(size - from)
+        await file.read(tail, 0, tail.length, from)
+        const moment = [...tail.toString('latin1').matchAll(/(?:^|\s)#(\d+)(?=\s|$)/g)].at(-1)
+        if (moment) this.end = Number(moment[1])
+        if (moment || from === this.begin) return this
+      }
+    } finally { await file.close() }
+  }
+
+  /** The changes of these signals. What has been read before is not read again. */
+  load(ids: number[]): Promise<Changes[]> {
+    const signals = ids.map((i) => this.header.signals[i])
+    const run = this.busy.then(async () => {
+      const missing = signals.filter((s) => !this.known.has(s.code))
+      if (missing.length) {
+        const reader = new VcdReader(missing, this.room)
+        const file = await open(this.path)
+        try { for await (const piece of file.createReadStream({ start: this.begin, highWaterMark: 1 << 20, autoClose: false })) reader.push(piece as Buffer) } finally { await file.close() }
+        reader.end()
+        this.room = reader.room
+        this.until = Math.min(this.until, reader.until)
+        for (const [code, c] of reader.found) this.known.set(code, c)
+      }
+      return signals.map((s) => this.known.get(s.code)!)
+    })
+    this.busy = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * What these signals do in `cells` cycles from the last edge of the clock before `at`. `clock` is one of them, or -1 for none;
+   * without it the most likely one is taken. Without any the time goes in even steps.
+   */
+  async view(ids: number[], at: number, cells: number, clock?: number): Promise<VcdView> {
+    const all = await this.load(ids)
+    const { signals, second } = this.header
+    const cycle = (i: number) => (i < 0 ? 0 : cycleOf(risesFrom(all[i], at, 17), clock !== undefined))
+    const byName = ids.map((id, i) => ({ i, named: /cl(?:oc)?k/i.test(signals[id].name) })).filter(({ i }) => all[i].bits).sort((a, b) => Number(b.named) - Number(a.named))
+    const own = clock === undefined ? byName.find(({ i }) => cycle(i))?.i ?? -1 : ids.indexOf(clock)
+    let step = cycle(own)
+    let from = at
+    if (step) from = risesFrom(all[own], at, 1)[0]
+    else {
+      // As long as it takes for something to happen a few times, in a round number.
+      const next = all.flatMap((c) => { const i = lastBefore(c, at) + 1; return Array.from({ length: 8 }, (_v, k) => c.times[i + k]).slice(0, Math.max(0, c.count - i)) }).sort((a, b) => a - b)
+      const span = Math.max(1, ((next[Math.min(next.length - 1, 11)] ?? this.end) - at) / cells)
+      const ten = 10 ** Math.floor(Math.log10(span))
+      step = ten * ([1, 2, 5, 10].find((n) => n * ten >= span * 0.999) ?? 10)
+    }
+    const to = from + step * cells
+    const traces = all.map((c, k): VcdTrace => {
+      const first = lastBefore(c, from)
+      const changes: [number, string][] = []
+      for (let i = first + 1; i < c.count && c.times[i] < to && changes.length <= DRAWN; i++) changes.push([c.times[i], valueAt(c, i)])
+      const s = signals[ids[k]]
+      return { id: ids[k], name: s.name, width: s.width, real: s.real, start: valueAt(c, first), changes, many: changes.length > DRAWN }
+    })
+    return { from, step, cells, second, clock: own < 0 || !cycle(own) ? -1 : ids[own], traces, until: Number.isFinite(this.until) ? this.until : null }
+  }
+
+  /** The next change of a signal after a moment, or the one before it. */
+  async next(id: number, at: number, way: 1 | -1): Promise<number | null> {
+    const [c] = await this.load([id])
+    const i = lastBefore(c, at)
+    if (way > 0) return i + 1 < c.count ? c.times[i + 1] : null
+    return i >= 0 && c.times[i] < at ? c.times[i] : i > 0 ? c.times[i - 1] : null
+  }
+}

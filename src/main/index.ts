@@ -4,7 +4,8 @@ import { homedir } from 'node:os'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings } from '../shared/types'
+import { VcdFile } from './vcd'
+import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings, VcdInfo } from '../shared/types'
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
@@ -37,6 +38,8 @@ const history = new History(userDir('history'))
 const home = process.env.CINNABAR_HOME ?? (process.env.CINNABAR_E2E ? null : homedir())
 const skills = new Skills(home ?? join(app.getPath('userData'), 'home'), app.getVersion(), (path) => shell.trashItem(path), process.env.CINNABAR_HOME ? {} : process.env)
 let menuTimer: NodeJS.Timeout | undefined
+/** The file of a simulator that a window is just taking signals from. */
+const simulations = new WeakMap<Win, VcdFile>()
 const refreshMenu = () => {
   clearTimeout(menuTimer)
   menuTimer = setTimeout(() => void buildMenu(dispatch), 30)
@@ -436,6 +439,21 @@ function registerIpc(): void {
   handle('pick-images', async (w) => (await dialog.showOpenDialog(w.win, {
     properties: ['openFile', 'multiSelections'], filters: [{ name: tr('图片', 'Images'), extensions: IMAGE_EXT }]
   })).filePaths)
+  handle('open-vcd', async (w): Promise<VcdInfo | string | null> => {
+    const [path] = (await dialog.showOpenDialog(w.win, { properties: ['openFile'], filters: [{ name: tr('仿真波形（VCD）', 'Simulation (VCD)'), extensions: ['vcd'] }] })).filePaths
+    if (!path) return null
+    try {
+      const file = await new VcdFile(path).open()
+      const { signals, second } = file.header
+      if (!signals.length) return tr('这个文件里没有信号', 'There are no signals in this file')
+      simulations.set(w, file)
+      return { name: basename(path), second, end: file.end, signals: signals.map(({ name, scope, width }) => ({ name, scope, width })) }
+    } catch (e) { return (e as NodeJS.ErrnoException).code ? reason(e) : tr('这不是仿真波形（VCD）文件', 'This is not a VCD file') }
+  })
+  // It may have been deleted or be on a disk that is gone.
+  handle('vcd-view', (w, ...args: Parameters<Bridge['vcdView']>) => simulations.get(w)?.view(...args).catch((e) => { throw new Error(reason(e)) }))
+  handle('vcd-next', (w, ...args: Parameters<Bridge['vcdNext']>) => simulations.get(w)?.next(...args) ?? null)
+  on('close-vcd', (w) => simulations.delete(w))
   handle('import-image', (_w, req) => importImage(req))
   /** The names as they stand in the text; spaces and brackets are written so that they need no brackets around them. */
   const noteNames = (docPath: string, moves: ImageMove[]) => {

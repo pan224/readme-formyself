@@ -305,7 +305,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .tool-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 #toolbox .tool-pairs button { justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .tool-pairs .icon { opacity: .75; }
-.no-waves #toolbox [data-id=diagram] { display: none; }
+.no-waves #toolbox :is([data-id=diagram], [data-id=importVcd]) { display: none; }
 .tool-alerts span { font-size: 12px; line-height: 17px; border-bottom: 2px solid var(--kind); }
 /* The kinds of a box belong to the button above them. */
 #toolbox:not(.strip) .tool-drawer:has(> .tool-body .tool-alerts) { margin-top: -10px; }
@@ -461,6 +461,29 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .skill-list b { display: block; font-weight: 600; }
 .skill-list small { display: block; color: var(--meta-content-color); overflow-wrap: anywhere; }
 .skill-list em { flex: none; font-style: normal; color: var(--meta-content-color); }
+.md-dialog.vcd { width: min(1040px, calc(100vw - 40px)); box-sizing: border-box; }
+.vcd h3 small { margin-left: 10px; color: var(--meta-content-color); font-weight: 400; }
+.vcd-parts { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; height: min(430px, calc(100vh - 250px)); }
+.vcd-signals { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.md-dialog .vcd-signals > input { width: 100%; box-sizing: border-box; }
+.vcd-names { flex: 1; min-height: 0; overflow: auto; }
+.vcd-scope { padding: 8px 6px 2px; color: var(--meta-content-color); font-size: 12px; overflow-wrap: anywhere; }
+.md-dialog .vcd-names label { justify-content: flex-start; gap: 8px; margin: 0; padding: 3px 6px; border-radius: 4px; }
+.md-dialog .vcd-names label:hover { background: var(--item-hover-bg-color); }
+.md-dialog .vcd-names input { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--primary-color); }
+.vcd-names span { overflow-wrap: anywhere; }
+.vcd-names p, .vcd-drawing p { margin: 8px 6px; color: var(--meta-content-color); }
+.vcd-drawing { overflow: hidden auto; border: 1px solid rgba(128, 128, 128, .28); border-radius: 5px; padding: 12px; }
+/* As wide as the text of a document lets it be. */
+.vcd-drawing svg { display: block; max-width: 100%; height: auto; margin: auto; }
+.vcd-fields { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
+.md-dialog .vcd-fields label, .vcd-jump { display: flex; align-items: center; gap: 7px; margin: 0; }
+.md-dialog .vcd-fields .vcd-start { width: 130px; }
+.md-dialog .vcd-fields [type=number] { width: 56px; }
+.vcd-fields select { max-width: 170px; padding: 5px 6px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
+.vcd-jump button { width: 28px; height: 28px; padding: 0; font: inherit; font-size: 16px; line-height: 1; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }
+.vcd-jump button:hover { background: var(--item-hover-bg-color); }
+.vcd-jump button:disabled { opacity: .45; cursor: default; }
 .md-dialog-buttons span { flex: 1; align-self: center; color: var(--meta-content-color); }
 .md-dialog-buttons button:disabled { opacity: .45; cursor: default; }
 .md-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

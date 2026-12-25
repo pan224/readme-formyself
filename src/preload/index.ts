@@ -59,6 +59,10 @@ const bridge: Bridge = {
   themeCss: call('theme-css'),
 
   pickImages: call('pick-images'),
+  openVcd: call('open-vcd'),
+  vcdView: call('vcd-view'),
+  vcdNext: call('vcd-next'),
+  closeVcd: send('close-vcd'),
   importImage: call('import-image'),
   arrangeImages: call('arrange-images'),
   unarrangeImages: call('unarrange-images'),

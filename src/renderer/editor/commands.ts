@@ -262,8 +262,8 @@ export const insertSource = (type: NodeType, attrs: Record<string, unknown> | nu
 }
 
 /** A diagram to begin with, below the place of the caret. */
-export const insertDiagram = (kind: string): Command => (state, dispatch, view) => {
-  const [lang, code] = starters()[kind] ?? starters().wave
+export const insertDiagram = (kind: string, own?: string): Command => (state, dispatch, view) => {
+  const [lang, code] = own === undefined ? starters()[kind] ?? starters().wave : [kind, own]
   return insertBlock(n.fence.create({ lang }, textNodes(code)))(state, dispatch, view)
 }
 

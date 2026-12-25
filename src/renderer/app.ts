@@ -46,6 +46,7 @@ import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { chooseSkills } from './ui/skills'
+import { importVcd } from './ui/vcd'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean }
@@ -1282,6 +1283,7 @@ export class App {
     codeBlock: this.pm(cmd.insertSource(n.fence)),
     mathBlock: this.pm(cmd.insertSource(n.math_block)),
     diagram: (kind) => this.pm(cmd.insertDiagram(String(kind ?? 'wave')))(),
+    importVcd: this.visual(() => this.hold(importVcd().then((code) => { if (code !== null) this.pm(cmd.insertDiagram('wavedrom', code))() }))),
     quote: this.pm(cmd.toggleQuote),
     alert: (k) => this.pm(cmd.setAlert(String(k ?? 'note')))(),
     orderedList: this.pm(cmd.toggleList(n.ordered_list)),
