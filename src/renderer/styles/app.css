@@ -203,7 +203,6 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .proof-all:empty { display: none; }
 .proof-all span { width: 100%; font-size: 12px; }
 .sidebar .proof-all button { padding: 1px 7px; font-size: 12px; color: var(--control-text-hover-color); border: 1px solid rgba(128, 128, 128, .4); }
-.proof-all small { margin-left: 4px; opacity: .7; }
 .proof-list { flex: 1; }
 .proof-list p { margin: 10px 14px; font-size: 12px; line-height: 1.7; }
 .proof-row { padding: 6px 12px 6px 14px; border-left: 3px solid transparent; cursor: pointer; }

@@ -34,6 +34,17 @@ export class FindBar {
         h('button', { type: 'button', title: tr('下一个 (F3)', 'Next (F3)'), onclick: () => this.step(1) }, icon('down')),
         h('button', { type: 'button', title: tr('关闭 (Esc)', 'Close (Esc)'), onclick: () => this.close() }, icon('close'))),
       this.replaceRow)
+    // From what is looked for to what comes instead, as everywhere, and round again: Esc leads out.
+    this.bar.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.isComposing) return
+      const [first, ...rest] = [...this.bar.querySelectorAll<HTMLElement>('input, button')].filter((x) => x.checkVisibility())
+      const second = rest.filter((x) => this.replaceRow.contains(x))
+      const all = [first, ...second, ...rest.filter((x) => !second.includes(x))]
+      e.preventDefault()
+      const next = all[(all.indexOf(e.target as HTMLElement) + (e.shiftKey ? -1 : 1) + all.length) % all.length]
+      next.focus()
+      if (next instanceof HTMLInputElement) next.select()
+    })
     host.append(this.bar)
   }
 

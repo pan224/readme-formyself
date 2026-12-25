@@ -460,7 +460,7 @@ export class Sidebar {
     const row = (...parts: Parameters<typeof h>[2][]) => h('div', { className: `outline-item thing thing-${x.kind}`, title: [[chapter, called].filter(Boolean).join(' '), x.text, other].filter(Boolean).join('　'), data: { i: String(i) }, onclick: () => this.host.showThing(i) }, ...parts)
     if (x.kind === 'figure') {
       const small = x.src !== undefined && h('img', { loading: 'lazy', src: this.host.src(x.src), alt: '', ondragstart: (e: Event) => e.preventDefault(), onerror: () => small && small.replaceWith(icon('image')) })
-      return row(h('span', { className: 'thing-picture' }, small || icon('diagram')), h('span', { className: 'thing-text' }, name, text))
+      return row(h('span', { className: 'thing-picture' }, small || icon(x.wave ? 'wave' : 'diagram')), h('span', { className: 'thing-text' }, name, text))
     }
     if (x.kind === 'task') return row(h('span', { className: 'thing-box' }), text)
     if (x.kind === 'table') return row(icon('table'), h('span', { className: 'thing-text' }, name, text))

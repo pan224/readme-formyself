@@ -2,7 +2,7 @@
 import tspan from 'tspan'
 import { tr } from '../../shared/i18n'
 import { clean } from '../../shared/time'
-import { arrow, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, scaleOf, type Tag, isTag, tone, widthOf, write } from './wave-parts'
+import { arrow, aside, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, scaleOf, type Tag, isTag, tone, widthOf, write } from './wave-parts'
 import { lanesOf, type Wave } from './wave-source'
 import { type Change, type Point, type Span, type TimedLane, type Timeline, timeline } from './wave-time'
 
@@ -272,7 +272,7 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
     const x = -wide - 18 - (deepest - g.level) * 25
     const [a, b] = [rows[g.first] + 4, (rows[g.last + 1] ?? bottom) - 4]
     out.push(['path', { class: 'w-group', d: `M${round(x)} ${a}c-3 0-5 2-5 5V${b - 5}c0 3 2 5 5 5` }])
-    if (g.name !== undefined) out.push(['g', { transform: `translate(${round(x - 11)},${(a + b) / 2}) rotate(270)` }, fitted(text(0, 0, said(g.name), { 'text-anchor': 'middle' }), b - a)])
+    if (g.name !== undefined) out.push(aside(text(0, 0, said(g.name), { 'text-anchor': 'middle' }), x - 11, (a + b) / 2, b - a))
     see(x - 24, 0)
   }
 

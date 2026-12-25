@@ -13,7 +13,7 @@ function summary(places: SkillPlace[]): HTMLElement {
   const from = (p: SkillPlace) => places.find((q) => p.reads.includes(q.id) && has(q))
   const line = (kind: string, title: string, text: string) => text && h('div', { className: kind }, h('b', null, title), h('span', null, text))
   return h('div', { className: 'skill-summary' },
-    line('there', tr('已装上', 'Installed'), names(places.filter(has)) || tr('还没有', 'none yet')),
+    line('there', tr('已装上', 'Installed'), names(places.filter(has)) || tr('无', 'none yet')),
     line('through', tr('不用装', 'Not needed'), without.filter(from).map((p) => tr(`${p.name}（会读 ${from(p)!.name} 那份）`, `${p.name} (reads the one of ${from(p)!.name})`)).join(tr('、', ', '))),
     line('missing', tr('还没装', 'Not installed'), names(without.filter((p) => !from(p)))))
 }

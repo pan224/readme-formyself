@@ -274,7 +274,7 @@ await suite('waves', {}, {
     await said('100MHz 或 10ns')
     assert.ok(await t.page.locator('.vcd .primary').isDisabled())
     await t.page.locator('.vcd-rate').fill('100MHz')
-    await said('一格 10 ns（1 个采样点），最后的变化在 9 us')
+    await said('一格 10 ns（1 个采样点），最后的变化在 9 μs')
     await t.shot('waves-ila')
     await t.page.locator('.vcd-fields [type=number]').fill('8')
     await wait(t, () => /80 ns/.test(document.querySelector('.vcd-drawing svg').textContent))
@@ -300,7 +300,7 @@ await suite('waves', {}, {
     assert.match(await t.text(), /\/\/ asset\/board\/other\/cap-5\.08us\.vcd，从 5\.08 us 起，采样时钟 100MHz/)
     await choose('asset/board/other/cap-5.08us.vcd'); void t.cmd('importVcd')
     await said('一格 10 ns')
-    assert.equal(await t.page.locator('.vcd-start').inputValue(), '5.08 us')
+    assert.equal(await t.page.locator('.vcd-start').inputValue(), '5.08 μs')
     await t.press('Escape')
     // Nothing that was unpacked is left behind.
     const temp = await t.app.evaluate(({ app }) => app.getPath('temp'))

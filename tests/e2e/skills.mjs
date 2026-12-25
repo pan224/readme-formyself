@@ -34,7 +34,7 @@ try {
       const all = await rows(t)
       assert.deepEqual(all.slice(0, 4), [['claude', true, '会装上'], ['codex', true, '会装上'], ['dsh', false, '会读 Codex 那份，不用另装'], ['codewhale', true, '会装上']])
       assert.ok(all.length > 8 && all.slice(4).every((x) => !x[1] && /没找到/.test(x[2])), JSON.stringify(all))
-      assert.deepEqual(await above(t), ['已装上: 还没有', '还没装: Claude Code、Codex、DeepSeek Harness、CodeWhale'])
+      assert.deepEqual(await above(t), ['已装上: 无', '还没装: Claude Code、Codex、DeepSeek Harness、CodeWhale'])
       // Whether another is read changes with it.
       await t.page.click('.skill-list [data-id="codex"]')
       assert.deepEqual((await rows(t))[2], ['dsh', false, '还没装'])

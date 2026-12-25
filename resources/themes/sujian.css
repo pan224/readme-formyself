@@ -11,7 +11,7 @@
   --heading-font: "Sitka Heading", Cambria, var(--song);
 }
 #write { max-width: 760px; padding-top: 44px; font-family: "Segoe UI Variable Text", "Segoe UI", var(--cjk-font); line-height: 1.85; caret-color: #b3372a; }
-#write :is(h1, h2, h3, h4, h5, h6) { color: #111417; font-weight: 700; }
+#write :is(h1, h2, h3, h4, h5, h6) { color: #111417; font-weight: 700; font-variant-numeric: lining-nums; }
 #write h1 { font-size: 2.15em; margin-bottom: .8em; }
 #write h2 { font-size: 1.55em; margin-top: 1.7em; }
 #write em, #write blockquote:not(.md-alert) { font-family: "Sitka Text", Cambria, var(--kai); }

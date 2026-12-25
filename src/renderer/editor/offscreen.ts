@@ -232,7 +232,7 @@ export class Offscreen {
     this.measureSoon()
   }
   /** The first block that ends below a line. */
-  private firstBelow(y: number, all = this.dom.children): number {
+  firstBelow(y: number, all = this.dom.children): number {
     let from = 0
     for (let to = all.length; from < to;) { const mid = (from + to) >> 1; if (all[mid].getBoundingClientRect().bottom <= y) from = mid + 1; else to = mid }
     return from

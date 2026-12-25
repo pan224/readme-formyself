@@ -406,7 +406,8 @@ export interface Bridge {
   linkTargets(path: string, addresses: string[]): Promise<(LinkTarget | null)[]>
   linkPreview(path: string, address: string): Promise<LinkPreview | null>
   /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
-  outlines(folder: string | null): Promise<DocOutline[]>
+  /** With `titles`, only those: of thousands of documents the headings are much to hand over. */
+  outlines(folder: string | null, titles?: boolean): Promise<DocOutline[]>
   /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */
   versions(path: string): Promise<{ versions: DocVersion[]; file: DocVersion | null }>
   versionText(path: string, id: string): Promise<string | null>

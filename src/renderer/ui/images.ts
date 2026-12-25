@@ -1,7 +1,7 @@
 /** Image insertion, the names of image files, and the image commands of the Format menu. */
 import type { Editor } from '../editor/editor'
 import { editImage, imageAt } from '../editor/commands'
-import { chapterFinder, imageRefs, isPicture } from '../editor/image-refs'
+import { chapterFinder, imageRefs, isPicture, shownFiles } from '../editor/image-refs'
 import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
@@ -208,6 +208,14 @@ export class ImageActions {
     if (!doc || !moves.length) return
     const { addresses, files } = await window.cinnabar.addressesAfter(doc, this.addresses(), moves)
     await this.follow(files, doc, addresses)
+  }
+
+  /** Whether the document shows files that `gather` would look at. Where that is not known, it may be asked. */
+  get canGather(): boolean {
+    const docPath = this.docPath()
+    if (!docPath || this.editor.source) return true
+    const own = this.folders().slice(0, 2)
+    return !own.length || shownFiles(this.editor.view.state.doc, this.editor.inlineOptions()).some((src) => { const path = this.file(src)?.toLowerCase(); return path !== undefined && !own.some((d) => path.startsWith(d + '\\')) })
   }
 
   /** Before a save: brings files from the folder of older versions into that of the document. Resolves as `arrange` does. */

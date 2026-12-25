@@ -32,7 +32,8 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 .margin-remark > button:hover { color: var(--bg-color); background: var(--remark); border-color: var(--remark); }
 .margin-footnote { padding-left: 15px; color: var(--meta-content-color); font: 13px/1.7 var(--ui-font); }
 .margin-footnote.on { color: var(--text-color); }
-.margin-footnote > b { position: absolute; left: 0; top: -2px; font-size: 10.5px; }
+/* A number hangs beside the note; a longer name pushes the first line aside. */
+.margin-footnote > b { float: left; min-width: 15px; margin-left: -15px; padding-right: 5px; box-sizing: border-box; font-size: 10.5px; line-height: 18px; }
 .margin-footnote :is(img, svg:not(.katex *)) { max-width: 100%; }
 .margin-footnote a { color: inherit; cursor: pointer; }
 .on-focus-mode #margin > :not(.now, .on) { opacity: .28; transition: opacity .15s; }
@@ -116,10 +117,12 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 .md-lang-input::-webkit-calendar-picker-indicator { display: none !important; }
 #write .md-meta-block { margin: 0 0 1.2em; padding: 8px 12px; color: var(--meta-content-color); font-size: .9em; background: var(--code-bg-color); border: 1px solid var(--code-border-color); border-radius: 4px; }
 .md-def-link { margin: .3em 0; color: var(--meta-content-color); font-size: .9em; }
-.md-def-footnote { position: relative; margin: .6em 0; padding-left: 2.8em; font-size: .95em; color: var(--meta-content-color); }
-.md-def-name { position: absolute; left: 0; padding: 0 .5em; border-radius: 3px; background: var(--code-bg-color); font-size: .85em; }
+.md-def-footnote { display: flex; align-items: baseline; gap: .7em; margin: .6em 0; font-size: .95em; color: var(--meta-content-color); }
+.md-def-name { flex: none; min-width: 2.47em; box-sizing: border-box; padding: 0 .5em; border-radius: 3px; background: var(--code-bg-color); font-size: .85em; }
 .md-def-name::before { content: '['; } .md-def-name::after { content: ']'; }
+.md-def-content { flex: 1; min-width: 0; }
 .md-def-content > p { margin: 0 0 .4em; }
+.md-def-content > p:last-child { margin-bottom: 0; }
 
 /* Structure */
 /* The margins of the line inside count as in an exported page, so there is no padding; what can be clicked is wider. */

@@ -21,6 +21,8 @@ export interface Thing {
   offset?: number
   /** The address of a picture. */
   src?: string
+  /** A timing diagram. */
+  wave?: boolean
   /** A formula as KaTeX is to draw it. */
   tex?: string
 }
@@ -116,7 +118,7 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       formulas(pos + at)
       if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text
       const own = OWN_NUMBER.exec(x.text)
-      out.push({ ...x, pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
+      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
     }
     before = block
   })

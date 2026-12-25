@@ -403,10 +403,10 @@ function registerIpc(): void {
   })
   handle('link-targets', (_w, path: string, addresses: string[]) => targetsOf(path, addresses, reachable))
   handle('link-preview', (_w, path: string, address: string) => previewOf(path, address, reachable))
-  handle('outlines', (w, folder: string | null) => {
+  handle('outlines', (w, folder: string | null, titles = false) => {
     w.outlines?.abort()
     w.outlines = new AbortController()
-    return folder ? outlines(folder, w.outlines.signal) : []
+    return folder ? outlines(folder, w.outlines.signal, titles) : []
   })
   handle('choose-folder', async () => {
     const [path] = (await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })).filePaths
@@ -582,14 +582,15 @@ function registerIpc(): void {
   })
   handle('carry-images', (_w, req) => carryImages(req))
   handle('gather-images', async (w, req: Parameters<Bridge['gatherImages']>[0]) => {
-    const r = await gatherImages(req, w.folder, async (folder, all, copies, far, places) => {
+    const r = await gatherImages(req, w.folder, async (folder, all, copies, far, places, waves) => {
+      const what = waves === all ? tr('个波形文件', 'waveform files') : waves ? tr('个图片和波形文件', 'image and waveform files') : tr('张图片', 'images')
       const names = places.slice(0, 3).map((x) => x || tr('文档旁边', 'beside the document')).join(tr('、', ', ')) + (places.length > 3 ? tr(` 等 ${places.length} 处`, ` and ${places.length - 3} more`) : '')
       // Where others use all of them, nothing leaves its place anyway.
       const ways = copies === all ? ['copy' as const] : far ? ['move' as const, 'copy' as const] : ['move' as const]
       const { response } = await dialog.showMessageBox(w.win, {
         type: 'question', message: copies === all
-          ? tr(`把 ${all} 个图片和波形文件复制到 ${folder}？`, `Copy ${all} image and waveform files to ${folder}?`)
-          : tr(`把 ${all} 个图片和波形文件移到 ${folder}？`, `Move ${all} image and waveform files to ${folder}?`),
+          ? tr(`把 ${all} ${what}复制到 ${folder}？`, `Copy ${all} ${what} to ${folder}?`)
+          : tr(`把 ${all} ${what}移到 ${folder}？`, `Move ${all} ${what} to ${folder}?`),
         detail: [
           tr('文中的地址会一起改好，文档随后保存。', 'The addresses in the text are changed as well, and the document is saved.'),
           copies === all ? tr('别处也在用它们，所以原来的留着。', 'They are used elsewhere too, so the originals stay.')

@@ -141,7 +141,7 @@ const pages: [string, () => HTMLElement[]][] = [
   ['Markdown', () => [
     title(tr('语法扩展', 'Syntax Extensions')),
     check('inlineMath', tr('内联公式', 'Inline math'), '$x^2$'), check('subscript', tr('下标', 'Subscript'), 'H~2~O'), check('superscript', tr('上标', 'Superscript'), 'X^2^'), check('highlight', tr('高亮', 'Highlight'), '==key=='),
-    check('alerts', tr('警告框', 'Alerts'), '> [!NOTE]'),
+    check('alerts', tr('提示框', 'Alerts'), '> [!NOTE]'),
     title(tr('图表插件', 'Diagrams'), tr('文档里有这种图时才载入。关掉后不再载入，图显示为代码。', 'Each is loaded only for a document that has such a diagram. Switched off, it is never loaded, and its diagrams are shown as code.')),
     check('wavedrom', tr('时序图（WaveDrom）', 'Timing diagrams (WaveDrom)'), tr('代码块的语言写 wavedrom：时序图、寄存器、逻辑电路', 'Code blocks in the language wavedrom: timing, registers, logic')),
     check('mermaid', tr('流程图等（Mermaid）', 'Flowcharts and more (Mermaid)'), tr('代码块的语言写 mermaid：流程图、顺序图、状态图、甘特图……', 'Code blocks in the language mermaid: flowcharts, sequences, states, Gantt …')),

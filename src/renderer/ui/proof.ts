@@ -151,9 +151,10 @@ export class ProofPanel {
     const rules = RULES.filter(count)
     this.kinds.replaceChildren(...(rules.length > 1 ? [kind(null, tr('全部', 'All')), ...rules.map((r) => kind(r, name(r)))] : []))
     const many = AT_ONCE.map((rule) => ({ rule, count: all.filter((x) => x.rule === rule && atOnce(x)).length })).filter((x) => x.count && (!this.rule || x.rule === this.rule))
-    this.atOnce.replaceChildren(...(many.length ? [h('span', null, tr('一键改正', 'Change all')), ...many.map(({ rule, count }) => h('button', {
-      type: 'button', data: { rule }, title: tr(`把这 ${count} 处${name(rule)}一起改正，可以撤销`, `Changes all ${count} at once; can be undone`), onclick: () => this.fixAll(rule)
-    }, name(rule), h('small', null, String(count))))] : []))
+    // The row above chooses what is listed, so these say what they do and leave the numbers to it.
+    this.atOnce.replaceChildren(...(many.length ? [!this.rule && h('span', null, tr('一键改正', 'Change all')), ...many.map(({ rule, count }) => h('button', {
+      type: 'button', data: { rule, count: String(count) }, title: tr(`把这 ${count} 处${name(rule)}一起改正，可以撤销`, `Changes all ${count} at once; can be undone`), onclick: () => this.fixAll(rule)
+    }, this.rule ? tr(`改正这 ${count} 处`, `Change all ${count}`) : tr(`改${name(rule)}`, name(rule))))].filter((x) => x !== false) : []))
     this.list.replaceChildren(...shown.map((x) => this.row(x, x === now)))
     if (count(this.rule) > shown.length) this.list.append(h('p', null, tr(`还有 ${count(this.rule) - shown.length} 处，看完上面的再列出来。`, `${count(this.rule) - shown.length} more will be listed when these are done.`)))
     if (!all.length) this.list.append(h('p', null, tr('检查了标点、引号、数字和单位之间的空格、重复的字、成对的括号，以及同一个词的不同写法。全部在本机完成。', 'Punctuation, quotes, spaces between numbers and units, repeated words, brackets, and words in several spellings were checked, all on this computer.')))

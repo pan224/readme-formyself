@@ -13,6 +13,8 @@ export interface ToolboxHost {
   state(): FormatState | null
   /** Shortcuts by command. */
   keys: Record<string, string>
+  /** Whether the document shows files that lie elsewhere. */
+  canGather(): boolean
   /** Width of the picture at the caret in percent of the text, as it is on screen. */
   imageWidth(): number | null
   /** Shows a width without writing it into the text. */
@@ -159,7 +161,7 @@ export class Toolbox {
     })))
 
     // About the whole document, whatever is at the caret.
-    const gather = this.tool('imagesGather', tr('全部移到本文档的文件夹', 'Move all to its own folder'), tr('全部移到本文档的文件夹', 'Move all to its own folder'), { can: () => true })
+    const gather = this.tool('imagesGather', tr('全部移到本文档的文件夹', 'Move all to its own folder'), tr('全部移到本文档的文件夹', 'Move all to its own folder'), { can: () => host.canGather() })
     gather.title = tr('把文中放在别处的图片和波形文件，都收进以文档命名的文件夹。先问过才动', 'Brings the images and waveforms of this document that lie elsewhere into the folder called after it. Asks first')
 
     const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)

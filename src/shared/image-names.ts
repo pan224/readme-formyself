@@ -37,13 +37,20 @@ export function ownFolders(s: Settings, copyTo: string | null, docStem: string):
   return [folder, folderBeside(folder), ...(usual ? [OLD_FOLDER] : [])]
 }
 
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+/** A text without the signs that HTML and Markdown know for letters. */
+const spelledOut = (text: string): string => text.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, ten?: string, hex?: string) => {
+  const code = name ? 0 : ten ? Number(ten) : parseInt(hex!, 16)
+  return name ? NAMED[name.toLowerCase()] : code > 31 && code < 0x110000 ? String.fromCodePoint(code) : all
+})
+
 /**
  * Whether a text may name a file in any way: as it is, in a URL, escaped, or in HTML. Says yes when in doubt. `any` is
  * `oneOf` the names (`nameSought`) that will be asked about.
  */
 export function mayMention(text: string, any?: (text: string) => boolean): (name: string) => boolean {
   const decoded = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
-  const all = [text, decoded, decoded.replace(/&amp;/gi, '&'), decoded.replace(/\\([!-/:-@[-`{-~])/g, '$1')].join('\n').normalize().toLowerCase()
+  const all = [text, decoded, spelledOut(decoded), decoded.replace(/\\([!-/:-@[-`{-~])/g, '$1')].join('\n').normalize().toLowerCase()
   if (any && !any(all)) return () => false
   return (name) => all.includes(name.normalize().toLowerCase())
 }
@@ -99,7 +106,7 @@ export function oneOf(words: string[]): (text: string) => boolean {
  */
 export function leadsTo(text: string, dir: string, any?: (text: string) => boolean): (path: string) => boolean {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (x) => { try { return decodeURIComponent(x) } catch { return x } })
-  const all = [...new Set([plain, plain.replace(/&amp;/gi, '&'), plain.replace(/\\([!-/:-@[-`{-~])/g, '$1')])].map((t) => t.normalize().toLowerCase())
+  const all = [...new Set([plain, spelledOut(plain), plain.replace(/\\([!-/:-@[-`{-~])/g, '$1')])].map((t) => t.normalize().toLowerCase())
   if (any && !all.some(any)) return () => false
   const here = parts(dir.normalize().toLowerCase())
   const resolved = (address: string) => {

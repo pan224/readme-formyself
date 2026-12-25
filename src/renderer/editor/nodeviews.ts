@@ -27,6 +27,8 @@ export interface NodeViewContext {
   dark(): boolean
   paths(): PathContext
   headings(): Heading[]
+  /** Goes a page further or back. */
+  page(by: 1 | -1, extend: boolean): boolean
 }
 
 const setMarks = StateEffect.define<{ from: number; to: number; active: boolean }[]>()
@@ -234,6 +236,7 @@ export class SourceBlockView implements NodeView {
     // Refocusing afterwards lets ProseMirror put the caret where the history step says it was.
     const pm = (cmd: typeof undo) => () => { cmd(this.view.state, this.view.dispatch); this.view.focus(); return true }
     return [
+      { key: 'PageDown', run: () => this.ctx.page(1, false), shift: () => this.ctx.page(1, true) }, { key: 'PageUp', run: () => this.ctx.page(-1, false), shift: () => this.ctx.page(-1, true) },
       { key: 'ArrowUp', run: () => this.leave(-1, 'line') },
       { key: 'ArrowLeft', run: () => this.leave(-1, 'char') },
       { key: 'ArrowDown', run: () => this.leave(1, 'line') },

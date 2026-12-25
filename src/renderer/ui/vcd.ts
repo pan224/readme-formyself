@@ -59,6 +59,8 @@ function choose(info: VcdInfo, docPath: string | null, copyTo: string | null): P
     if (ila) setRate()
     /** A moment for people: a time, or the number of a sample. */
     const momentText = (ticks: number) => { if (!second) return String(ticks); const { value, unit } = spell(ticks * second, 12); return `${value} ${unit}` }
+    /** On the screen. In files the letter that every keyboard has is better. */
+    const shown = (ticks: number) => momentText(ticks).replace(/ us$/, ' μs')
     const count = h('input', { type: 'number', min: '1', max: '200', value: String(before.cells), ariaLabel: tr('画多少格', 'Cells'), oninput: () => void draw() })
     const cells = () => Math.max(1, Math.min(200, Math.round(Number(count.value)) || 16))
     const radix = h('select', { ariaLabel: tr('数值', 'Values'), onchange: () => void draw() }, ...([['hex', tr('十六进制', 'Hexadecimal')], ['dec', tr('十进制', 'Decimal')], ['signed', tr('有符号', 'Signed')], ['bin', tr('二进制', 'Binary')]] as const).map(([v, name]) => new Option(name, v, false, v === before.radix)))
@@ -137,13 +139,13 @@ function choose(info: VcdInfo, docPath: string | null, copyTo: string | null): P
         const { scrollTop } = drawing
         drawing.innerHTML = svg
         drawing.scrollTop = scrollTop
-        if (document.activeElement !== start) start.value = momentText(now.from)
+        if (document.activeElement !== start) start.value = shown(now.from)
         if (clock === undefined) clocks.options[0].text = now.clock < 0 ? now.clock === -2 ? tr('自动（一个采样点一格）', 'Automatic (a cell for each sample)') : tr('自动（没有找到）', 'Automatic (none found)') : tr(`自动（${signals[now.clock].name}）`, `Automatic (${signals[now.clock].name})`)
         said.textContent = now.until !== null && now.from + now.step * now.cells > now.until ? tr('这个文件的变化太多，只能看到前面一部分', 'There is too much in this file; only the first part can be shown')
           : rate.ariaInvalid === 'true' ? tr('采样时钟要写成 100MHz 或 10ns 这样', 'Write the sampling clock like this: 100MHz or 10ns')
           : ila && !second ? tr(`一格 ${now.step} 个采样点。填上采样时钟，图上才有时间`, `A cell is ${now.step} samples. With the sampling clock the diagram has times`)
-          : ila ? tr(`一格 ${momentText(now.step)}（${now.step} 个采样点），最后的变化在 ${momentText(info.end)}`, `A cell is ${momentText(now.step)} (${now.step} samples); the last change is at ${momentText(info.end)}`)
-          : tr(`一格 ${momentText(now.step)}，仿真到 ${momentText(info.end)}`, `A cell is ${momentText(now.step)}; the simulation ends at ${momentText(info.end)}`)
+          : ila ? tr(`一格 ${shown(now.step)}（${now.step} 个采样点），最后的变化在 ${shown(info.end)}`, `A cell is ${shown(now.step)} (${now.step} samples); the last change is at ${shown(info.end)}`)
+          : tr(`一格 ${shown(now.step)}，仿真到 ${shown(info.end)}`, `A cell is ${shown(now.step)}; the simulation ends at ${shown(info.end)}`)
         ok.disabled = rate.ariaInvalid === 'true'
       } catch (e) {
         if (own === turn) { drawing.replaceChildren(h('p', null, (e as Error).message.replace(/^Error invoking.*?Error: /, ''))); said.textContent = '' }

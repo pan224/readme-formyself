@@ -148,7 +148,7 @@ await suite('strip', { files: { 'a.md': 'x\n', 'big.svg': svg }, open: 'a.md', s
     // Without a picture at the caret there is what concerns all of them.
     await open(t, '图片')
     assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('.tool-body.open button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)), ['全部移到本文档的文件夹'])
-    assert.equal((await t.asks(2, () => button(t, 'imagesGather').click())).message, '把 1 个图片和波形文件移到 asset/a？')
+    assert.equal((await t.asks(2, () => button(t, 'imagesGather').click())).message, '把 1 张图片移到 asset/a？')
     assert.equal(await opened(t), null)
     const before = await handle(t, '插入').boundingBox()
     await t.page.locator('.md-image').click()

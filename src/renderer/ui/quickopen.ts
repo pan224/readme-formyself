@@ -85,11 +85,14 @@ export async function quickOpen(host: QuickHost): Promise<void> {
 
   const list = h('div', { className: 'qo-list', role: 'listbox' })
   const input = h('input', { type: 'text', placeholder: tr('文件名或标题，# 找章节，> 找命令', 'File name or title, # for headings, > for commands'), spellcheck: false })
-  const remove = () => { if (asked.has('docs')) void window.cinnabar.outlines(null); panel.remove() }
+  const remove = () => { if (asked.has('docs') || asked.has('titles')) void window.cinnabar.outlines(null); panel.remove() }
   const pick = (item: Item | undefined, newWindow: boolean) => { if (item) { remove(); item.run(newWindow) } }
   const place = (dir: string) => (folder && dir.toLowerCase() === folder.toLowerCase() ? '' : folder && isInside(dir, folder) ? dir.slice(folder.length + 1) : dir)
 
-  const needDocs = () => { if (folder) need('docs', async () => { docs = await window.cinnabar.outlines(folder); titles = new Map(docs.map((d) => [d.path.toLowerCase(), d.title])) }) }
+  const called = (list: DocOutline[]) => { titles = new Map(list.map((d) => [d.path.toLowerCase(), d.title])) }
+  const needDocs = () => { if (folder) need('docs', async () => { docs = await window.cinnabar.outlines(folder); called(docs) }) }
+  // Asked for the headings meanwhile, the main process gives up the titles.
+  const needTitles = () => { if (folder && !asked.has('docs')) need('titles', async () => { const list = await window.cinnabar.outlines(folder, true); if (!asked.has('docs')) called(list) }) }
   const find = (): { items: Item[]; none: string } => {
     const kind = SIGNS[input.value.trimStart()[0]]
     const q = input.value.trim().slice(kind ? 1 : 0).trim()
@@ -111,7 +114,7 @@ export async function quickOpen(host: QuickHost): Promise<void> {
         .map(({ d, ...x }): Item => ({ name: x.text, detail: [basename(d.path), place(dirname(d.path))].filter(Boolean).join('  —  '), key: `H${x.level}`, run: () => host.open(d.path, { heading: x.id, line: x.line }) }))
       return { items: [...mine, ...others], none: q && folder && !docs ? '' : tr('没有匹配的章节', 'No matching headings') }
     }
-    if (q) needDocs()
+    if (q) needTitles()
     return {
       items: findFiles(files, titles, q).slice(0, MOST).map((p) => {
         const title = titles.get(p.toLowerCase())

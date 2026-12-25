@@ -5,6 +5,7 @@ import type { Around } from '../../shared/addresses'
 import { vcdIn } from '../../shared/vcd-name'
 import { collectHeadings } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import { perBlock } from './per-block'
 import { hasInline, n } from './schema'
 
 export interface ImageRef {
@@ -60,6 +61,14 @@ export function imageRefs(doc: PMNode, opts: InlineOptions): ImageRef[] {
   })
   return out.sort((a, b) => a.from - b.from)
 }
+
+/** Addresses of what a document shows and does not only link to. Asked after every edit, so each block is read once. */
+export function shownFiles(doc: PMNode, opts: InlineOptions): string[] {
+  const out: string[] = []
+  doc.forEach((block) => { out.push(...shownIn(block, opts)) })
+  return out
+}
+const shownIn = perBlock((block, opts) => imageRefs(block.type.schema.topNodeType.create(null, block), opts).filter((r) => r.kind !== 'link').map((r) => r.src))
 
 /** Section numbers such as 2.1. A single first-level heading at the top is the title and does not count. */
 export function sectionNumbers(levels: number[]): string[] {

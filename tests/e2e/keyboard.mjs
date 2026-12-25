@@ -32,6 +32,58 @@ await suite('keyboard', { files, open: 'a.md', settings: { sidebarVisible: true,
     await t.press('Enter')
     await wait(t, () => window.__app.name === 'b.md' && !!document.activeElement.closest('#write'))
   },
+  'a page further is a page further, and the caret comes along': async (t) => {
+    const code = '```js\n' + Array.from({ length: 45 }, (_, i) => `let a${i} = ${i}`).join('\n') + '\n```\n\n'
+    await t.load('# 题\n\n开头\n\n' + Array.from({ length: 24 }, (_, i) => `## ${i} 节\n\n${'一段正文，看翻页走多远。'.repeat(8 + i % 5 * 9)}\n\n${i % 3 ? '```js\nlet x\n```\n\n$$\nE = mc^2\n$$\n\n' : ''}${i === 12 ? code : ''}`).join('') + '尾\n')
+    await t.caret('开头')
+    await t.page.evaluate(() => { document.getElementById('content').scrollTop = 0 })
+    const now = () => t.page.evaluate(() => {
+      const [c, w] = [document.getElementById('content'), document.getElementById('write')]
+      const { view } = window.__app.editor
+      const { $head, head } = view.state.selection
+      return { top: c.scrollTop - (parseFloat(w.style.top) || 0), end: c.scrollHeight - c.clientHeight, height: c.clientHeight, line: parseFloat(getComputedStyle(w).lineHeight), y: view.coordsAtPos(head).top - c.getBoundingClientRect().top, code: !!document.activeElement.closest('.cm-editor') || $head.parent.type.spec.code, sel: !view.state.selection.empty }
+    })
+    let before = await now()
+    const page = before.height - 2 * before.line
+    let behind = 0
+    for (const [key, by] of [['PageDown', 1], ['PageUp', -1]]) {
+      for (let i = 0; ; i++) {
+        assert.ok(i < 60)
+        await t.press(key)
+        const x = await now()
+        const left = by > 0 ? before.end - before.top : before.top
+        assert.ok(Math.abs(Math.abs(x.top - before.top) - Math.min(page, left)) < 1.5, `${key} ${i}: ${before.top} → ${x.top}, a page is ${page}`)
+        assert.ok(!x.code)
+        if (x.y < 0 || x.y > x.height) behind++
+        before = x
+        if (left < 1) break
+      }
+      assert.equal(await t.page.evaluate(() => { const { selection: s, doc } = window.__app.editor.view.state; return s.head < 4 ? 'start' : s.head > doc.content.size - 4 ? 'end' : s.head }), by > 0 ? 'end' : 'start')
+    }
+    // Only where there is nothing but a long piece of code.
+    assert.ok(behind <= 4, String(behind))
+    await t.press('Shift+PageDown')
+    assert.ok((await now()).sel)
+    // From within a piece of code as well.
+    await t.caret('let x', 2)
+    const inCode = await now()
+    await t.press('PageDown')
+    assert.ok(Math.abs((await now()).top - inCode.top - page) < 1.5)
+  },
+  'Tab goes from what is looked for to what comes instead': async (t) => {
+    await t.cmd('replace')
+    const on = () => t.page.evaluate(() => { const a = document.activeElement; return a.placeholder || a.textContent || a.title })
+    assert.equal(await on(), '查找')
+    await t.press('Tab'); assert.equal(await on(), '替换为')
+    await t.press('Tab', 'Tab', 'Tab'); assert.equal(await on(), 'Aa')
+    await t.press('Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab'); assert.match(await on(), /关闭/)
+    await t.press('Tab'); assert.equal(await on(), '查找')
+    await t.press('Escape')
+    await t.cmd('find')
+    await t.press('Tab'); assert.equal(await on(), 'Aa')
+    await t.press('Escape')
+    await t.load(files['b.md'])
+  },
   'Tab comes to the list once, and leaves it again both ways': async (t) => {
     await t.page.locator('.sidebar-search-btn').focus()
     await t.press('Tab')

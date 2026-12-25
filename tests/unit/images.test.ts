@@ -119,6 +119,8 @@ describe('settings of older versions', () => {
 describe('a file may be mentioned', () => {
   it('in any spelling', () => {
     const used = (text: string, name = 'a b_(1)&c.png') => mayMention(text)(name)
+    expect(used('![](x/a&#32;b_(1)&amp;c.png)') && used('<img src="a&#x20;b_(1)&#38;c.png">')).toBe(true)
+    expect(leadsTo('![](p/c&#32;d.svg)', 'D:\\x')('D:\\x\\p\\c d.svg')).toBe(true)
     expect(used('![](image_md/a b_(1)&c.png)')).toBe(true)
     expect(used('![](image_md/A%20b_%281%29&C.PNG)')).toBe(true)
     expect(used('<img src="a b_(1)&amp;c.png">')).toBe(true)

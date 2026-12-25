@@ -117,7 +117,18 @@ export function dress(x: Tag, o: Drawing): Tag | null {
     return made ? [made] : []
   })
   const uses = tagsIn(x).filter((c) => c[0] === 'use')
+  const [name] = content.filter(isTag)
+  if (attrs.transform === 'rotate(270)' && name?.[0] === 'text' && HAN.test(plain(name))) return aside(name, 0, 0, Infinity)
   return [x[0], attrs, ...(uses.length ? wavesOf(uses, content.filter(isTag), o) : content)]
+}
+
+const HAN = /\p{Script=Han}/u
+/** The name of a group beside it, turned on its side. Chinese stands upright, one sign below the other, as on the spine of a book. */
+export function aside(name: Tag, x: number, y: number, room: number): Tag {
+  const upright = HAN.test(plain(name))
+  const word = fitted(name, room)
+  if (upright) attrsOf(word).style = [attrsOf(word).style, 'writing-mode:vertical-rl'].filter(Boolean).join(';')
+  return ['g', { transform: `translate(${round(upright ? x - 4 : x)},${round(y)})${upright ? '' : ' rotate(270)'}` }, word]
 }
 
 /** A text that is no wider than `room`: smaller first, and then cut short rather than over what is beside it. All of it is there when the mouse rests on it. */

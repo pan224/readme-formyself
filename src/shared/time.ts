@@ -9,16 +9,16 @@ export function spell(seconds: number, places = 7): { value: number; unit: strin
   return { value: clean(seconds / size, places), unit }
 }
 
-const SECONDS: Record<string, number> = { ...Object.fromEntries(UNITS), 'µs': 1e-6 }
+const SECONDS: Record<string, number> = { ...Object.fromEntries(UNITS), 'µs': 1e-6, 'μs': 1e-6 }
 /** In seconds. A number alone is in `unit`. */
 export function readTime(text: string, unit: string): number | null {
-  const m = /^\s*(\d+\.?\d*|\.\d+)\s*([munpfµ]?s)?\s*$/i.exec(text)
+  const m = /^\s*(\d+\.?\d*|\.\d+)\s*([munpfµμ]?s)?\s*$/i.exec(text)
   return m && Number(m[1]) * SECONDS[(m[2] ?? unit).toLowerCase()]
 }
 
 /** How long a sample is in seconds: `100MHz`, `10 ns`, or a number, which is in MHz. Null if it is neither. */
 export function readClock(text: string): number | null {
-  const m = /^\s*(\d+\.?\d*|\.\d+)\s*(?:([kmg]?)(hz)?|([munpfµ]?s))\s*$/i.exec(text)
+  const m = /^\s*(\d+\.?\d*|\.\d+)\s*(?:([kmg]?)(hz)?|([munpfµμ]?s))\s*$/i.exec(text)
   const value = Number(m?.[1])
   if (!m || !value) return null
   if (m[4]) return value * SECONDS[m[4].toLowerCase()]

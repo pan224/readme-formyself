@@ -234,6 +234,7 @@ export class App {
       run: (id, arg) => this.run(id, arg),
       state: () => (this.editor.source ? null : formatAt(this.editor.view.state, this.editor)),
       keys: init.keys,
+      canGather: () => this.images.canGather,
       imageWidth: () => this.images.shownWidth(),
       previewWidth: (percent) => this.images.preview(percent),
       endPreview: () => this.images.endPreview(),

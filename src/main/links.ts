@@ -147,8 +147,8 @@ export async function addressesBelow(root: string): Promise<{ path: string; addr
 }
 
 /** Titles and headings of all documents below `root`. */
-export async function outlines(root: string, stop: AbortSignal): Promise<DocOutline[]> {
+export async function outlines(root: string, stop: AbortSignal, titles = false): Promise<DocOutline[]> {
   const out: DocOutline[] = []
-  await through(root, stop, (_path, { outline }) => { out.push(outline) })
+  await through(root, stop, (_path, { outline }) => { out.push(titles ? { ...outline, headings: [] } : outline) })
   return stop.aborted ? [] : out
 }

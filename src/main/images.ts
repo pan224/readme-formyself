@@ -631,7 +631,7 @@ const gathered = new Map<string, { moves: FileMove[]; keep: string[] }>()
  * many of them others use too, and which come from folders that are not the document's own, with their names: a program may go on
  * writing there. It says whether they are moved, only copied, or neither.
  */
-export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge['gatherImages']>[0], root: string | null, ask: (folder: string, all: number, copies: number, far: number, places: string[]) => Promise<'move' | 'copy' | null>): ReturnType<Bridge['gatherImages']> {
+export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge['gatherImages']>[0], root: string | null, ask: (folder: string, all: number, copies: number, far: number, places: string[], waves: number) => Promise<'move' | 'copy' | null>): ReturnType<Bridge['gatherImages']> {
   const folder = targetFolder(docPath, copyTo)
   const [dir, goals] = [dirname(docPath), foldersOf(docPath, copyTo).slice(0, 2)]
   if (!folder || !goals.length) return { moves: [], message: tr('偏好设置里没有指定文档旁边的图片文件夹。', 'The preferences name no folder for images beside the document.') }
@@ -656,7 +656,7 @@ export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge
   let moves = [...found.values()].map((m) => ({ ...m, copy: m.copy || shared.has(m.from.toLowerCase()) }))
   const named = relative(dir, namedFolder(docPath, copyTo) ?? folder)
   const places = [...new Map([...far.values()].map((d) => [d.toLowerCase(), relative(dir, d).split(sep).join('/')])).values()]
-  const way = await ask(named.split(sep).join('/'), moves.length, moves.filter((m) => m.copy).length, far.size, places)
+  const way = await ask(named.split(sep).join('/'), moves.length, moves.filter((m) => m.copy).length, far.size, places, moves.filter((m) => isWave(m.from)).length)
   if (!way) return { moves: [] }
   if (way === 'copy') moves = moves.map((m) => ({ ...m, copy: true }))
   const done = await moveAlong(moves, docPath, [...far.values()], true)

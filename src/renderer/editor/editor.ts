@@ -204,7 +204,7 @@ export class Editor implements LiveContext {
   private makeView(mount: HTMLElement, state: EditorState): EditorView {
     const { host } = this
     const nodeCtx: NodeViewContext = {
-      settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings
+      settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings, page: (by, extend) => this.page(by, extend)
     }
     const sourceView = (node: PMNode, view: EditorView, getPos: () => number | undefined, deco: any, inner: any) => new SourceBlockView(node, view, getPos, deco, inner, nodeCtx)
     const view: EditorView = new EditorView({ mount }, {
@@ -236,6 +236,7 @@ export class Editor implements LiveContext {
         const old = this.addresses?.track(before, tr, state)
         if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r, old.at) : null), true)
       },
+      handleKeyDown: (_view, e) => /^Page(?:Up|Down)$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && this.page(e.key === 'PageDown' ? 1 : -1, e.shiftKey),
       handleScrollToSelection: () => {
         const { head, $head } = view.state.selection
         this.offscreen.drawAround($head.index(0))
@@ -949,6 +950,46 @@ export class Editor implements LiveContext {
     this.content.scrollTo({ top: this.content.scrollTop + top - 30 - this.cover })
     this.offscreen.aimAt(this.view.domAtPos($from.pos).node)
     this.offscreen.arrived()
+  }
+  /**
+   * Goes a page further, as somebody reads: two lines of the last page stay in view, and the caret comes along. The
+   * browser would move the caret and let the page follow it, which was anything from nothing to more than a page.
+   */
+  page(by: 1 | -1, extend = false): boolean {
+    if (this.source) return false
+    const { content, view, offscreen } = this
+    const line = parseFloat(getComputedStyle(view.dom).lineHeight) || 28
+    const box = content.getBoundingClientRect()
+    const top = box.top + this.cover
+    const { head, anchor, $head } = view.state.selection
+    offscreen.drawAround(offscreen.firstBelow(by > 0 ? box.top + content.clientHeight : top))
+    const caret = isSourceBlock($head.parent) ? null : view.coordsAtPos(head)
+    const from = content.scrollTop
+    offscreen.scrollBy(by * (content.clientHeight - this.cover - 2 * line))
+    const go = (to: number) => {
+      const { doc, tr } = view.state
+      view.dispatch(tr.setSelection(extend ? TextSelection.between(doc.resolve(anchor), doc.resolve(to)) : Selection.near(doc.resolve(to), by)).setMeta('pointer', true))
+      if (!view.hasFocus() || document.activeElement?.closest('.cm-editor')) view.focus()
+    }
+    if (Math.abs(content.scrollTop - from) < 1) { go((by > 0 ? Selection.atEnd(view.state.doc) : Selection.atStart(view.state.doc)).head); return true }
+    // Where it stood on the screen, or the nearest line of text to that. Code, formulas and diagrams would open.
+    const [low, high] = [top + line, box.top + content.clientHeight - line]
+    const middle = this.typewriter ? (low + high) / 2 : Math.min(high, Math.max(low, caret ? (caret.top + caret.bottom) / 2 : low))
+    const left = caret?.left ?? view.dom.getBoundingClientRect().left + parseFloat(getComputedStyle(view.dom).paddingLeft) + 1
+    for (let away = 0; away < high - low; away += line / 2) {
+      for (const y of away ? [middle + away, middle - away] : [middle]) {
+        if (y < low || y > high) continue
+        const at = view.posAtCoords({ left, top: y })
+        // Beside a line, as at the name of a note, it is the line that is meant.
+        const $place = at && view.state.doc.resolve(at.pos)
+        const $at = $place && !$place.parent.isTextblock ? Selection.near($place, 1).$head : $place
+        if (!$at?.parent.isTextblock || isSourceBlock($at.parent)) continue
+        const c = view.coordsAtPos($at.pos)
+        if (c.top >= top && c.bottom <= box.top + content.clientHeight) { go($at.pos); return true }
+      }
+    }
+    // Nothing but a long piece of code: the caret waits where it is.
+    return true
   }
   /** Brings the selection into view while something else has the focus. */
   reveal(): void {
