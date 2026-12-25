@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, type TestContext } from 'vitest'
 import { already, DamagedFile, download, type Progress } from '../../src/main/download'
 
 const file = Buffer.alloc(12_000_000)
@@ -16,9 +16,11 @@ const wanted = { name: 'Setup.exe', size: file.length, sha512: createHash('sha51
 interface Way { speed?: number; status?: number; dead?: boolean; wrong?: boolean; whole?: boolean; breaks?: number; size?: number; crowd?: number }
 const from = (base: string, ids: string[]) => ids.map((id) => ({ url: base + id, official: id === 'official' }))
 const PACE = 20
+/** Milliseconds from one piece of an answer to the next. */
+const WAIT = 20
 
-/** A server and a folder for one test, so that they can run side by side. */
-async function place(ways: Record<string, Way>) {
+/** A server and a folder for one test, so that they can run side by side. `onTestFinished` is that of the test: the one to import belongs to whichever test began last. */
+async function place({ onTestFinished }: TestContext, ways: Record<string, Way>) {
   const dir = mkdtempSync(join(tmpdir(), 'cinnabar-download-'))
   const open: Record<string, number> = {}
   const most: Record<string, number> = {}
@@ -40,17 +42,19 @@ async function place(ways: Record<string, Way>) {
     most[id] = Math.max(most[id] ?? 0, open[id])
     res.on('close', () => { open[id]-- })
     const breaks = way.breaks ? way.breaks-- > 0 : false
-    for (let i = from; i < to && !res.destroyed; i += 16384) {
+    for (let i = from, next = 0; i < to && !res.destroyed; i = next) {
+      // Beyond `crowd` connections all of them together get slower.
+      const speed = way.speed && way.crowd && open[id] > way.crowd ? (way.speed * way.crowd * way.crowd) / open[id] ** 2 : way.speed
+      // All lines wait equally often, so that a busy computer, where a wait takes longer, makes all of them slower alike.
+      next = Math.min(to, i + (speed ? Math.ceil(speed * WAIT / 1000) : 65536))
       if (breaks && i > from + 50_000) { res.destroy(); return }
-      const data = Buffer.from(file.subarray(i, Math.min(to, i + 16384)))
+      const data = Buffer.from(file.subarray(i, next))
       if (way.wrong) data[7] ^= 1
       // What only waits here when somebody hangs up has not been sent.
       if (!res.write(data)) await new Promise<void>((r) => { const go = () => { res.off('drain', go).off('close', go); r() }; res.on('drain', go).on('close', go) })
       if (res.destroyed) return
       sent[id] = (sent[id] ?? 0) + data.length
-      // Beyond `crowd` connections all of them together get slower.
-      const speed = way.speed && way.crowd && open[id] > way.crowd ? (way.speed * way.crowd * way.crowd) / open[id] ** 2 : way.speed
-      if (speed) await new Promise((r) => setTimeout(r, (16384 / speed) * 1000))
+      if (speed) await new Promise((r) => setTimeout(r, WAIT))
     }
     res.end()
   })
@@ -62,8 +66,8 @@ async function place(ways: Record<string, Way>) {
 }
 
 describe.concurrent('the download', () => {
-  it('uses several connections, and the file is right', async () => {
-    const t = await place({ official: { speed: 6_000_000 } })
+  it('uses several connections, and the file is right', async (test) => {
+    const t = await place(test, { official: { speed: 6_000_000 } })
     const seen: number[] = []
     expect(t.good(await t.run(['official'], { progress: (p) => seen.push(p.done) }))).toBe(true)
     expect(t.most.official).toBeGreaterThanOrEqual(4)
@@ -71,16 +75,16 @@ describe.concurrent('the download', () => {
     // Hardly anything is fetched twice.
     expect(t.sent.official).toBeLessThan(file.length * 1.15)
   })
-  it('does not ask again for a file that is there', async () => {
-    const t = await place({})
+  it('does not ask again for a file that is there', async (test) => {
+    const t = await place(test, {})
     await t.run(['official'])
     t.requests.length = 0
     expect(t.good(await t.run(['official']))).toBe(true)
     expect(t.requests).toEqual([])
     expect(await already(wanted, t.dir)).toBe(file.length)
   })
-  it('goes on where it was stopped', async () => {
-    const t = await place({ official: { speed: 1_500_000 } })
+  it('goes on where it was stopped', async (test) => {
+    const t = await place(test, { official: { speed: 1_500_000 } })
     const stop = new AbortController()
     await expect(t.run(['official'], { signal: stop.signal, progress: (p) => { if (p.done > file.length / 3) stop.abort() } })).rejects.toThrow()
     const have = await already(wanted, t.dir)
@@ -90,26 +94,26 @@ describe.concurrent('the download', () => {
     expect(t.good(await t.run(['official']))).toBe(true)
     expect(t.sent.official).toBeLessThan((file.length - have) * 1.2 + 500_000)
   })
-  it('does not trust notes that do not belong to the file', async () => {
-    const t = await place({ official: { speed: 1_500_000 } })
+  it('does not trust notes that do not belong to the file', async (test) => {
+    const t = await place(test, { official: { speed: 1_500_000 } })
     const stop = new AbortController()
     await expect(t.run(['official'], { signal: stop.signal, progress: (p) => { if (p.done > 1_000_000) stop.abort() } })).rejects.toThrow()
     expect(await already({ ...wanted, sha512: 'x' }, t.dir)).toBe(0)
     expect(await already({ ...wanted, size: 5 }, t.dir)).toBe(0)
   })
-  it('takes most from whoever is fastest', async () => {
-    const t = await place({ official: { speed: 300_000 }, slow: { speed: 200_000 }, fast: { speed: 4_000_000 } })
+  it('takes most from whoever is fastest', async (test) => {
+    const t = await place(test, { official: { speed: 300_000 }, slow: { speed: 200_000 }, fast: { speed: 4_000_000 } })
     expect(t.good(await t.run(['official', 'slow', 'fast']))).toBe(true)
     expect(t.sent.fast).toBeGreaterThan(file.length * 0.6)
   }, 20_000)
-  it('gets over breaks, silence, refusals and pages in place of the file', async () => {
-    const t = await place({ official: { speed: 4_000_000, breaks: 3 }, silent: { dead: true }, gone: { status: 404 }, busy: { status: 429 }, page: { whole: true }, old: { size: 99 } })
+  it('gets over breaks, silence, refusals and pages in place of the file', async (test) => {
+    const t = await place(test, { official: { speed: 4_000_000, breaks: 3 }, silent: { dead: true }, gone: { status: 404 }, busy: { status: 429 }, page: { whole: true }, old: { size: 99 } })
     expect(t.good(await t.run(['silent', 'gone', 'busy', 'page', 'old', 'official']))).toBe(true)
     // What is of no use for certain is not asked again and again.
     for (const id of ['gone', 'page', 'old']) expect(t.requests.filter((r) => r.startsWith(id)).length, id).toBeLessThanOrEqual(2)
   })
-  it('waits for a network that goes away for a while', async () => {
-    const t = await place({ official: { speed: 1_500_000 } })
+  it('waits for a network that goes away for a while', async (test) => {
+    const t = await place(test, { official: { speed: 1_500_000 } })
     let gone = false
     const progress = (p: Progress) => {
       if (gone || p.done < file.length / 4) return
@@ -120,35 +124,35 @@ describe.concurrent('the download', () => {
     expect(t.good(await t.run(['official'], { progress }))).toBe(true)
     expect(gone).toBe(true)
   }, 20_000)
-  it('starts over from the source itself when a mirror has sent something else', async () => {
-    const t = await place({ official: { speed: 3_000_000 }, wrong: { wrong: true, speed: 3_000_000 } })
+  it('starts over from the source itself when a mirror has sent something else', async (test) => {
+    const t = await place(test, { official: { speed: 3_000_000 }, wrong: { wrong: true, speed: 3_000_000 } })
     expect(t.good(await t.run(['official', 'wrong']))).toBe(true)
     expect(t.sent.official).toBeGreaterThanOrEqual(file.length)
   }, 20_000)
-  it('throws away a file that is wrong at the source, or that only mirrors have sent', async () => {
-    const t = await place({ official: { wrong: true }, wrong: { wrong: true } })
+  it('throws away a file that is wrong at the source, or that only mirrors have sent', async (test) => {
+    const t = await place(test, { official: { wrong: true }, wrong: { wrong: true } })
     await expect(t.run(['official'])).rejects.toBeInstanceOf(DamagedFile)
     await expect(t.run(['wrong'])).rejects.toBeInstanceOf(DamagedFile)
     expect(readdirSync(t.dir)).toEqual([])
   })
-  it('makes do with a server that always sends everything', async () => {
-    const t = await place({ official: { whole: true } })
+  it('makes do with a server that always sends everything', async (test) => {
+    const t = await place(test, { official: { whole: true } })
     expect(t.good(await t.run(['official']))).toBe(true)
   })
-  it('gives up when nobody has the file, and says why', async () => {
-    const t = await place({ official: { status: 404 }, gone: { status: 403 } })
+  it('gives up when nobody has the file, and says why', async (test) => {
+    const t = await place(test, { official: { status: 404 }, gone: { status: 403 } })
     await expect(t.run(['official', 'gone'])).rejects.toThrow(/HTTP 40/)
   })
-  it('stays with few connections where more make it slower', async () => {
-    const t = await place({ official: { speed: 700_000, crowd: 5 } })
+  it('stays with few connections where more make it slower', async (test) => {
+    const t = await place(test, { official: { speed: 700_000, crowd: 5 } })
     const threads: number[] = []
     expect(t.good(await t.run(['official'], { progress: (p) => threads.push(p.official) }))).toBe(true)
     const late = threads.slice(-Math.floor(threads.length / 2))
     // It keeps trying more now and then, but does not end up where the next test does.
     expect(late.reduce((a, b) => a + b, 0) / late.length).toBeLessThan(12)
   }, 20_000)
-  it('uses more connections where that makes it faster', async () => {
-    const t = await place({ official: { speed: 150_000 } })
+  it('uses more connections where that makes it faster', async (test) => {
+    const t = await place(test, { official: { speed: 150_000 } })
     let top = 0
     expect(t.good(await t.run(['official'], { progress: (p) => { top = Math.max(top, p.official) } }))).toBe(true)
     expect(top).toBeGreaterThanOrEqual(12)
