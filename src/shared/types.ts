@@ -151,6 +151,13 @@ export interface LinkTarget {
   partLost: boolean
 }
 
+export interface LinkPreview extends LinkTarget {
+  /** What stands there: the part the address names, or else the beginning. */
+  text: string
+  /** All notes and links by reference of that document, which the text may need. */
+  defs: string
+}
+
 export interface SearchResult {
   hits: SearchHit[]
   /** How many documents were read. */
@@ -386,6 +393,7 @@ export interface Bridge {
   linksTo(path: string, folder: string): Promise<LinkHit[]>
   /** Where the links of a document lead, by their addresses; null for one that leads to no other document. */
   linkTargets(path: string, addresses: string[]): Promise<(LinkTarget | null)[]>
+  linkPreview(path: string, address: string): Promise<LinkPreview | null>
   /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
   outlines(folder: string | null): Promise<DocOutline[]>
   /** Earlier versions of a document, the newest first, and what is in its file now, which has the id `file`. */

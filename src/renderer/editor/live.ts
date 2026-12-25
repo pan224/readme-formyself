@@ -10,6 +10,7 @@ import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { eachBlock } from './block-decorations'
 import { columnStyles } from './columns'
 import { fillMath, fillRef } from './equation-numbers'
+import { leadsToDoc } from './doc-links'
 import { mentionsRef, NO_EQUATIONS, withRefs } from './equations'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { later } from './later'
@@ -85,7 +86,7 @@ function defsIn(block: PMNode): Defs {
   return found
 }
 
-function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; notes: Set<string>; key: string } {
+export function collectRefs(doc: PMNode): { refs: Map<string, LinkRef>; notes: Set<string>; key: string } {
   const refs = new Map<string, LinkRef>()
   const notes = new Set<string>()
   let key = ''
@@ -289,7 +290,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'link':
           if (x.closeStart === x.openEnd) { inline(x.from, x.to, { class: 'md-meta' }); break }
           markers()
-          body('a', { class: 'md-link', 'data-href': x.href!, title: (x.title || x.href!) + '\n' + t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
+          // For a document `link-peek.ts` shows more.
+          body('a', { class: 'md-link', 'data-href': x.href!, title: leadsToDoc(x.href!) ? x.title ?? '' : (x.title || x.href!) + '\n' + t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
           visit(x.children, true)
           break
         case 'image': {

@@ -18,6 +18,8 @@ export interface DocLink {
 
 /** Not a place in this document, and not on the web. */
 const MAY_LEAD = /^(?!#|(?!file:)[a-z][a-z0-9+.-]+:)./i
+/** Whether an address is that of a document, by its looks. */
+export const leadsToDoc = (address: string): boolean => MAY_LEAD.test(address) && /^[^#?]*\.(?:md|markdown|mdown|mkdn?|mdwn|mdx|[rq]md|txt|text)(?:[#?]|$)/i.test(address)
 const nameOf = (address: string): string => basename(address.replace(/[#?].*$/, ''))
 
 const inBlock = perBlock((block, opts) => {

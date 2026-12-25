@@ -16,7 +16,12 @@ const until = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 5000 })
 const shown = (t) => until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden))
 const at = (t, name) => join(t.work, name)
 const openFile = async (t, name) => { await t.page.evaluate((p) => window.__app.openPath(p), at(t, name)); await until(t, (n) => window.__app.name === n, name.split('/').at(-1)) }
-const linksOf = async (t) => { await until(t, () => !document.querySelector('.sidebar-links').hidden); return t.page.evaluate(() => [...document.querySelector('.sidebar-links').children].map((x) => (x.matches('.link-hit') ? [...x.children].map((y) => y.textContent).join('|') : x.textContent))) }
+const linksOf = async (t) => { await until(t, () => !document.querySelector('.sidebar-links').hidden); return t.page.evaluate(() => [...document.querySelector('.sidebar-links').children].map((x) => [...x.childNodes].map((y) => y.textContent).join('|'))) }
+const lists = (t, ...rows) => until(t, (want) => { const x = document.querySelector('.sidebar-links'); return !x.hidden && [...x.querySelectorAll('.link-doc')].map((y) => [...y.children].map((z) => z.textContent).join('|')).join() === want }, rows.join())
+const row = (t, name) => t.page.locator('.link-doc', { has: t.page.locator('.file-name', { hasText: new RegExp(`^${name.replace(/[()]/g, '\\$&')}$`) }) })
+/** What the card says, one line for each place. */
+const card = (t) => t.page.evaluate(() => { const x = document.getElementById('link-card'); return x.hidden ? null : [...x.children].map((y) => [...y.children].filter((z) => !z.matches('.icon')).map((z) => z.textContent).join('|') || y.textContent) })
+const where = (t) => t.page.evaluate(() => [window.__app.name, window.__app.editor.view.state.selection.from, document.getElementById('content').scrollTop, window.__app.tabs.length].join())
 /** What is pointed at just now. */
 const lit = (t) => t.page.evaluate(() => document.getAnimations().map((a) => a.effect.target).filter((x) => x.closest('#content')).map((x) => x.textContent))
 
@@ -81,30 +86,62 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await until(t, () => window.__app.name === '我.md')
     await t.press('Control+z', 'Control+z', 'Control+z', 'Control+z')
   },
-  'below the outline are the documents that link to this one': async (t) => {
-    assert.deepEqual(await linksOf(t), ['链接到本文3', '安装 入门', '安装|先读我再说。', '还有这里。|指向本文“#开头”', '计划(1)', '计划|见 我'])
-    assert.deepEqual(await t.page.locator('.sidebar-links mark').allTextContents(), ['我', '这里', '我'])
+  'below the outline are the documents linked with this one, and to look at them moves nothing': async (t) => {
+    await lists(t, '安装 入门|提到本文', '计划(1)|提到本文')
+    assert.equal((await linksOf(t))[0], '相关文档|2')
+    const before = await where(t)
+    // The mouse alone brings the card, and takes it along.
+    await row(t, '安装 入门').hover()
+    await until(t, () => !document.getElementById('link-card').hidden)
+    assert.deepEqual(await card(t), ['安装 入门|打开这篇', '它有 2 处提到本文', '安装|打开这里|先读我再说。', '安装|打开这里|还有这里。|本文里没有“#开头”'])
+    assert.deepEqual(await t.page.locator('#link-card mark').allTextContents(), ['我', '这里'])
     await t.shot('links')
-    await t.page.locator('.sidebar-links .search-hit').nth(1).click()
+    await t.page.locator('#link-card').hover()
+    await t.page.waitForTimeout(400)
+    assert.ok(await card(t))
+    await t.page.locator('#content').hover()
+    await until(t, () => document.getElementById('link-card').hidden)
+    // A click keeps it, and nothing else happens; another one, Esc or a click elsewhere puts it away.
+    await row(t, '计划(1)').click()
+    await t.page.locator('#content').hover()
+    await t.page.waitForTimeout(400)
+    assert.deepEqual(await card(t), ['计划(1)|打开这篇', '它有 1 处提到本文', '计划|打开这里|见 我'])
+    await row(t, '计划(1)').click()
+    assert.equal(await card(t), null)
+    await row(t, '计划(1)').click()
+    await t.press('Escape')
+    assert.equal(await card(t), null)
+    await row(t, '计划(1)').click()
+    await t.page.locator('.sidebar-tabs').click({ position: { x: 150, y: 10 } })
+    assert.equal(await card(t), null)
+    assert.equal(await where(t), before)
+    // By keyboard one comes to the buttons, and back to the row.
+    await row(t, '计划(1)').evaluate((x) => { x.tabIndex = -1; x.focus() })
+    await t.press('Enter')
+    assert.equal(await t.page.evaluate(() => document.activeElement.textContent), '打开这篇')
+    await t.press('Escape')
+    assert.equal(await t.page.evaluate(() => document.activeElement.dataset.path?.split('\\').at(-1)), '计划(1).md')
+    // Only the button leads there.
+    await row(t, '安装 入门').click()
+    await t.page.locator('.link-place button').nth(1).click()
     await until(t, () => window.__app.name === '安装 入门.md')
+    assert.equal(await card(t), null)
     assert.equal(await t.page.evaluate(() => window.__app.editor.view.state.selection.$from.parent.textContent), '还有[这里](我.md#开头)。')
     assert.deepEqual(await lit(t), ['这里'])
-    // Nothing leads there, but it leads elsewhere.
-    await until(t, () => document.querySelector('.sidebar-links summary').textContent === '本文的链接2')
-    assert.deepEqual(await linksOf(t), ['本文的链接2', '我', '安装|先读我再说。', '还有这里。|那篇里没有“#开头”'])
-    // As soon as something does, it is there.
+    await lists(t, '我|1 处失效')
+    // As soon as something links here, it is there.
     writeFileSync(at(t, 'notes/十.md'), '# 十\n\n[来](<安装 入门.md>)\n')
-    await until(t, () => document.querySelector('.sidebar-links summary').textContent === '链接到本文1本文的链接2')
-    assert.deepEqual((await linksOf(t)).slice(1), ['十', '十|来'])
+    await lists(t, '十|提到本文', '我|1 处失效')
     // Folded up, it stays so.
-    await t.page.locator('.sidebar-links summary .active').click()
+    await t.page.locator('.sidebar-links summary').click()
     await openFile(t, 'notes/我.md')
-    await until(t, () => document.querySelectorAll('.link-from').length === 2)
+    await lists(t, '安装 入门|提到本文', '计划(1)|提到本文')
     assert.equal(await t.page.evaluate(() => document.querySelector('.sidebar-links').open), false)
+    await t.page.locator('.sidebar-links summary').click()
     await t.page.locator('.sidebar-tab').first().click()
     assert.equal(await t.page.locator('.sidebar-links').isHidden(), true)
   },
-  'the list says where each link stands, and a click points at it': async (t) => {
+  'the card says where each link stands, and its button points at it': async (t) => {
     const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
     mkdirSync(at(t, 'notes/引'), { recursive: true })
     const wide = '很长的一段。'.repeat(150)
@@ -112,18 +149,17 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     writeFileSync(at(t, 'notes/引/甲.md'), `先看[本文](本文.md)。\n\n# 甲篇\n\n${long(50)}\n## 一、比较\n\n### 细节\n\n| 项目 | 出处 |\n| --- | --- |\n| 增益 | 见 [方法](本文.md#21-方法) |\n| 噪声 | 见 [方法](本文.md#21-方法) |\n\n${long(50)}\n## 二、结论\n\n${wide}依据是[**本文**](本文.md)的结果，还有[别处](本文.md#没有)。${wide}\n\n${long(20)}`)
     await t.cmd('outline')
     await openFile(t, 'notes/引/本文.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 5)
-    // It was folded up before.
-    await t.page.locator('.sidebar-links summary .active').click()
-    const list = await linksOf(t)
-    assert.deepEqual(list.slice(0, 5), ['链接到本文5', '甲', '开头|先看本文。', '一、比较\u00a0›\u00a0细节|增益 | 见 方法|指向本文“2.1 方法”', '噪声 | 见 方法|指向本文“2.1 方法”'])
-    assert.ok(/^甲篇\u00a0›\u00a0二、结论\|….{24}本文的结果/.test(list[5]) && list[6].endsWith('|指向本文“#没有”'), list.slice(5).join('\n'))
-    assert.match(await t.page.locator('.link-hit').nth(1).getAttribute('title'), /^甲\.md\n甲篇 › 一、比较 › 细节\n第 \d+ 行$/)
-    // The words of the link itself can be seen without a click.
-    assert.ok(await t.page.evaluate(() => [...document.querySelectorAll('.link-text')].every((x) => x.querySelector('mark').getBoundingClientRect().bottom <= x.getBoundingClientRect().bottom + 1)))
+    await lists(t, '甲|提到本文')
+    await row(t, '甲').click()
+    const list = await card(t)
+    assert.deepEqual(list.slice(0, 5), ['甲|打开这篇', '它有 5 处提到本文', '开头|打开这里|先看本文。', '甲篇 › 一、比较 › 细节|打开这里|增益 | 见 方法|指向“2.1 方法”', '甲篇 › 一、比较 › 细节|打开这里|噪声 | 见 方法|指向“2.1 方法”'])
+    assert.ok(/^甲篇 › 二、结论\|打开这里\|….{24}本文的结果/.test(list[5]) && list[6].endsWith('|本文里没有“#没有”'), list.slice(5).join('\n'))
+    // However long the paragraph is, one sees the link and not much else.
+    assert.ok(await t.page.evaluate(() => [...document.querySelectorAll('.link-text')].every((x) => x.offsetHeight < 100 && x.querySelector('mark').getBoundingClientRect().bottom <= x.getBoundingClientRect().bottom + 1)))
     await t.shot('links-where')
     const go = async (i) => {
-      await t.page.locator('.link-hit').nth(i).click()
+      if (!await card(t)) await row(t, '甲').click()
+      await t.page.locator('.link-place button').nth(i).click()
       await until(t, () => window.__app.name === '甲.md')
       return t.page.evaluate(() => {
         const [el] = document.getAnimations().map((a) => a.effect.target).filter((x) => x.closest('#content'))
@@ -131,95 +167,135 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
         return { text: el.textContent, row: el.closest('tr')?.rowIndex, inView: r.top >= c.top && r.bottom <= c.bottom, signs: !!el.querySelector('.md-link-open') }
       })
     }
+    const back = async () => { await openFile(t, 'notes/引/本文.md'); await lists(t, '甲|提到本文') }
     assert.deepEqual(await go(2), { text: '方法', row: 2, inView: true, signs: false })
     await t.shot('links-arrived')
     // Also far down in a long paragraph.
-    await openFile(t, 'notes/引/本文.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 5)
+    await back()
     const deep = await go(4)
     assert.ok(deep.text === '别处' && deep.inView, JSON.stringify(deep))
     // The document has been changed meanwhile and not saved: the link is found all the same.
     await t.page.evaluate(() => { const { view } = window.__app.editor; view.dispatch(view.state.tr.insertText('新', 1)); view.dispatch(view.state.tr.insert(0, view.state.schema.nodes.paragraph.create(null, view.state.schema.text('多一段')))) })
-    await openFile(t, 'notes/引/本文.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 5)
+    await back()
     assert.deepEqual(await go(1), { text: '方法', row: 1, inView: true, signs: false })
-    // The name of the document leads to the first of them.
-    await openFile(t, 'notes/引/本文.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 5)
-    await t.page.locator('.link-from').click()
-    await until(t, () => window.__app.name === '甲.md')
-    assert.deepEqual(await lit(t), ['本文'])
     // In source mode the line is shown.
     await t.press('Control+/')
-    await openFile(t, 'notes/引/本文.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 5)
-    await t.page.locator('.link-hit').nth(1).click()
+    await back()
+    await row(t, '甲').click()
+    await t.page.locator('.link-place button').nth(1).click()
     await until(t, () => window.__app.name === '甲.md')
     assert.equal(await t.page.evaluate(() => { const s = window.__app.editor.source; return s ? s.state.sliceDoc(s.state.selection.main.head, s.state.selection.main.head + 4) : '' }), '[方法]')
     await until(t, () => document.getAnimations().some((a) => a.effect.target.matches('.cm-line') && a.effect.target.textContent.startsWith('| 增益')))
-    await t.shot('links-source')
     await t.press('Control+/')
     await t.answer(1)
     await t.cmd('close')
     await openFile(t, 'notes/我.md')
     await t.page.locator('.sidebar-tab').first().click()
   },
-  'the links of the document itself are listed as well': async (t) => {
+  'the links of the document itself are there as well': async (t) => {
     const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
     writeFileSync(at(t, 'notes/引/乙.md'), `# 乙篇\n\n见[本文](本文.md#21-方法)。\n\n${long(40)}\n## 二、比较\n\n| 项目 | 出处 |\n| --- | --- |\n| 增益 | 见 [方法](本文.md#没有) |\n\n${long(40)}\n### 细节\n\n${'很长的一段。'.repeat(150)}还有[**甲**](甲.md)和[丢了**的**](丢了.md)，[网](https://a.b/c.md)不算。\n\n${long(20)}`)
     writeFileSync(at(t, 'notes/引/丙.md'), '# 丙\n\n[到乙](乙.md)\n')
+    writeFileSync(at(t, 'notes/引/甲.md'), '# 甲\n\n回到[乙](乙.md)\n')
     await t.cmd('outline')
     await openFile(t, 'notes/引/乙.md')
-    await until(t, () => document.querySelector('.sidebar-links summary').textContent === '链接到本文1本文的链接4')
-    await t.page.locator('.sidebar-links summary button').last().click()
-    assert.deepEqual(await linksOf(t), ['链接到本文1本文的链接4', '本文', '乙篇|见本文。|指向“2.1 方法”', '乙篇\u00a0›\u00a0二、比较|增益 | 见 方法|那篇里没有“#没有”', '丢了找不到', '二、比较\u00a0›\u00a0细节|…' + '很长的一段。'.repeat(4).slice(-20) + '还有甲和丢了的，网不算。', '甲', '二、比较\u00a0›\u00a0细节|…' + '很长的一段。'.repeat(4).slice(-22) + '还有甲和丢了的，网不算。'])
+    await lists(t, '本文|1 处失效', '丙|提到本文', '丢了|找不到', '甲|互相提到')
+    const open = async (name) => { await row(t, name).click(); return card(t) }
+    assert.deepEqual(await open('本文'), ['本文|打开这篇', '本文有 2 处提到它', '乙篇|跳到这里|见本文。|指向“2.1 方法”', '乙篇 › 二、比较|跳到这里|增益 | 见 方法|那篇里没有“#没有”'])
+    // From one row to the next the card goes along.
+    assert.deepEqual(await open('丢了'), ['丢了|找不到这个文件|新建…', '本文有 1 处提到它', '乙篇 › 二、比较 › 细节|跳到这里|…' + '很长的一段。'.repeat(4).slice(-20) + '还有甲和丢了的，网不算。'])
+    const both = await open('甲')
+    assert.deepEqual([both.length, ...both.slice(0, 4)], [5, '甲|打开这篇', '它有 1 处提到本文', '甲|打开这里|回到乙', '本文有 1 处提到它'])
     await t.shot('links-out')
-    const caret = () => t.page.evaluate(() => window.__app.editor.view.state.selection.from)
-    const before = await caret()
-    const go = async (i) => {
-      await t.page.locator('.link-hit').nth(i).click()
+    await t.press('Escape')
+    const before = await where(t)
+    const go = async (name, i) => {
+      await row(t, name).click()
+      await t.page.locator('.link-place button', { hasText: '跳到这里' }).nth(i).click()
       return t.page.evaluate(() => {
         const all = document.getAnimations()
         const last = Math.min(...all.map((a) => a.currentTime))
         const parts = all.filter((a) => a.currentTime <= last + 5).map((a) => a.effect.target)
-        const el = parts[0]
-        const [r, c] = [el.getBoundingClientRect(), document.getElementById('content').getBoundingClientRect()]
+        const [r, c] = [parts[0].getBoundingClientRect(), document.getElementById('content').getBoundingClientRect()]
         return parts.map((x) => x.textContent).join('|') + (r.top >= c.top && r.bottom <= c.bottom && r.width ? '' : ' out of view')
       })
     }
-    for (const [i, words] of [[3, '甲'], [0, '本文'], [1, '方法'], [2, '丢了|的']]) assert.equal(await go(i), words)
+    for (const [name, i, words] of [['甲', 0, '甲'], ['本文', 0, '本文'], ['本文', 1, '方法'], ['丢了', 0, '丢了|的']]) assert.equal(await go(name, i), words)
     // The caret stays where one was writing.
-    assert.equal(await caret(), before)
+    assert.equal((await where(t)).split(',')[1], before.split(',')[1])
     assert.equal(await t.page.evaluate(() => window.__app.editor.dirty), false)
-    // They follow the text.
+    // They follow the text, and so does a card that is open.
     await t.caret('见[本文]', 0)
-    await t.type('[新](丙.md)')
-    await until(t, () => document.querySelector('.sidebar-links summary').textContent === '链接到本文1本文的链接5')
-    assert.ok((await linksOf(t)).join().includes('丙,乙篇|新见本文。'), (await linksOf(t)).join())
-    await t.press('Control+z')
+    await row(t, '丙').click()
+    await t.page.evaluate(() => { const { view } = window.__app.editor; view.dispatch(view.state.tr.insertText('[新](丙.md)')) })
+    await lists(t, '本文|1 处失效', '丙|互相提到', '丢了|找不到', '甲|互相提到')
+    assert.deepEqual((await card(t)).slice(3), ['本文有 1 处提到它', '乙篇|跳到这里|新见本文。'])
+    await t.press('Escape', 'Control+z')
     // So do the files: what is made is found.
     writeFileSync(at(t, 'notes/引/丢了.md'), '# 在了\n')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 4 && !document.querySelector('.link-from .link-lost'))
-    // The name opens the document, Ctrl and a click on the place opens what the link leads to.
-    await t.page.locator('.link-from').nth(2).click()
-    await until(t, () => window.__app.name === '甲.md')
-    await openFile(t, 'notes/引/乙.md')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 4)
-    await t.page.locator('.link-hit').nth(0).click({ modifiers: ['Control'] })
-    await until(t, () => window.__app.name === '本文.md' && window.__app.editor.view.state.selection.$from.parent.textContent === '2.1 方法')
-    await openFile(t, 'notes/引/乙.md')
+    await lists(t, '本文|1 处失效', '丙|提到本文', '丢了|本文提到', '甲|互相提到')
     // In source mode as well.
     await t.press('Control+/')
-    await until(t, () => document.querySelectorAll('.link-hit').length === 4)
-    await t.page.locator('.link-hit').nth(1).click()
+    assert.equal((await open('本文')).length, 4)
+    await t.page.locator('.link-place button').nth(1).click()
     await until(t, () => document.getAnimations().some((a) => a.effect.target.matches('.cm-line') && a.effect.target.textContent.startsWith('| 增益')))
     await t.press('Control+/')
-    // Which of the two was looked at stays so; back to the other one.
-    await until(t, () => document.querySelector('.sidebar-links summary .active').textContent === '本文的链接4')
-    await t.page.locator('.sidebar-links summary button').first().click()
-    assert.deepEqual((await linksOf(t)).slice(1), ['丙', '丙|到乙'])
+    // The card goes with what it belongs to.
+    await open('甲')
+    await t.page.locator('#link-card header button').click()
+    await until(t, () => window.__app.name === '甲.md')
+    assert.equal(await card(t), null)
+    await lists(t, '乙|互相提到')
+    await open('乙')
+    await t.cmd('toggleSidebar')
+    assert.equal(await card(t), null)
+    await t.cmd('toggleSidebar')
     await openFile(t, 'notes/我.md')
     await t.page.locator('.sidebar-tab').first().click()
+  },
+  'the mouse on a link shows what it leads to': async (t) => {
+    writeFileSync(at(t, 'notes/长.md'), `---\ntitle: x\n---\n\n# 长篇\n\n开头**一段**，见[表][t]。\n\n## 1. 公式\n\n$E=mc^2$ 与注[^1]。\n\n<iframe src="https://a.b"></iframe>\n\n${'一段话。'.repeat(60)}\n\n${'又一段。'.repeat(60)}\n\n## 2. 别的\n\n别的内容\n\n[^1]: 注\n\n[t]: 十.md\n`)
+    writeFileSync(at(t, 'notes/看.md'), '# 看\n\n[**全**文](长.md) [公式](长.md#1-公式) [没有](长.md#没有) [缺](缺了.md) [网](https://a.b/c) [这](#看)\n')
+    await openFile(t, 'notes/看.md')
+    const before = await where(t)
+    const peek = async (words) => {
+      await t.page.locator('#content h1').hover()
+      await until(t, () => document.querySelector('.link-peek').hidden)
+      await t.page.locator('#content [data-href]', { hasText: words }).first().hover()
+      return until(t, () => !document.querySelector('.link-peek').hidden).then(() => t.page.evaluate(() => {
+        const paper = document.querySelector('.peek-page').shadowRoot?.getElementById('write')
+        return { title: document.querySelector('.peek-title').textContent, says: document.querySelector('.peek-page').hidden ? null : [...paper.children].map((x) => x.localName + ' ' + x.textContent.trim().slice(0, 9)), math: !!paper?.querySelector('.katex'), bold: paper?.querySelector('strong')?.textContent }
+      }))
+    }
+    const whole = await peek('全')
+    assert.deepEqual([whole.title, whole.says.slice(0, 3), whole.bold], ['长', ['h1 长篇', 'p 开头一段，见表。', 'h2 1. 公式'], '一段'])
+    const part = await peek('公式')
+    assert.deepEqual([part.title, part.says.length, part.says[0], part.math], ['长 › 1. 公式', 4, 'h2 1. 公式', true])
+    assert.equal(await t.page.evaluate(() => document.querySelector('.peek-page').shadowRoot.querySelectorAll('iframe').length), 0)
+    await t.shot('links-peek')
+    assert.equal((await peek('没有')).title, '长那篇里没有“#没有”，这是它的开头')
+    assert.deepEqual(await peek('缺'), { title: '缺了找不到这个文件', says: null, math: false, bold: undefined })
+    // Only for documents; what comes from elsewhere keeps the words of the browser.
+    for (const words of ['网', '这']) {
+      await t.page.locator('#content h1').hover()
+      await t.page.locator('#content [data-href]', { hasText: words }).first().hover()
+      await t.page.waitForTimeout(600)
+      assert.equal(await t.page.locator('.link-peek').isHidden(), true)
+    }
+    assert.match(await t.page.locator('#content [data-href]', { hasText: '网' }).first().getAttribute('title'), /Ctrl/)
+    // Writing puts it away.
+    await peek('公式')
+    await t.press('End')
+    assert.equal(await t.page.locator('.link-peek').isHidden(), true)
+    assert.equal((await where(t)).split(',')[0], before.split(',')[0])
+    // At night it is dark paper as well.
+    await t.page.evaluate(() => window.__app.patch({ colorMode: 'dark' }))
+    await until(t, () => document.body.classList.contains('dark'))
+    await peek('公式')
+    await t.shot('links-peek-night')
+    await t.page.evaluate(() => window.__app.patch({ colorMode: 'light' }))
+    await until(t, () => !document.body.classList.contains('dark'))
+    await openFile(t, 'notes/我.md')
   },
   'a link can lead to a heading of another document': async (t) => {
     const at0 = () => t.page.evaluate(() => {
@@ -228,7 +304,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
       return { name: window.__app.name, text: $from.parent.textContent, top: Math.round(window.__app.editor.view.coordsAtPos($from.pos).top - box.top) }
     })
     const follow = async (i) => {
-      const box = await t.page.locator('#write [data-href]').nth(i).boundingBox()
+      const box = await t.page.locator('#content [data-href]').nth(i).boundingBox()
       await t.page.keyboard.down('Control')
       await t.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
       await t.page.keyboard.up('Control')

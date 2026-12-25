@@ -20,7 +20,8 @@ import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { escapeHtml } from './editor/entities'
 import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
-import { basename, dirname, isInside, linkAddress, relativePath, stem } from './editor/paths'
+import { collectRefs } from './editor/live'
+import { basename, dirname, isInside, linkAddress, relativePath, resolveSrc, stem } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
 import { formatSource } from './editor/source-format'
@@ -35,6 +36,7 @@ import { ImageActions, type Pictures } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
 import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
 import { ProofPanel } from './ui/proof'
+import { linkPeek } from './ui/link-peek'
 import { quickOpen } from './ui/quickopen'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
@@ -403,6 +405,16 @@ export class App {
       for (const f of e.dataTransfer?.files ?? []) { const p = cinnabar.pathForFile(f); if (MARKDOWN_FILE.test(p)) cinnabar.openPath(p, false) }
     })
     this.footnoteTips()
+    linkPeek($('content'), {
+      current: () => this.file.path,
+      theme: () => document.getElementById('theme')!.dataset.id!,
+      render: (x) => {
+        const { doc } = parseMarkdown(x.text)
+        const { refs, notes } = collectRefs(parseMarkdown(x.defs).doc)
+        const src = (s: string) => resolveSrc(s, { docPath: x.path, rootUrl: null })
+        return docToHtml(doc, { ...this.editor.htmlOptions(false, src), inline: { ...this.editor.inline(), refs, notes }, equations: undefined })
+      }
+    })
     relayScrolling($('content'))
   }
 

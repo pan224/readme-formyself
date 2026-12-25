@@ -12,7 +12,7 @@ import { exportDoc, importDoc, printDoc } from './exporter'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
-import { linksTo, outlines, targetsOf } from './links'
+import { linksTo, outlines, previewOf, targetsOf } from './links'
 import { movedLinks } from './moved'
 import { arrangeImages, carryImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, moveAlong, unarrangeImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
@@ -381,6 +381,7 @@ function registerIpc(): void {
     return linksTo(path, folder, w.links.signal)
   })
   handle('link-targets', (_w, path: string, addresses: string[]) => targetsOf(path, addresses, reachable))
+  handle('link-preview', (_w, path: string, address: string) => previewOf(path, address, reachable))
   handle('outlines', (w, folder: string | null) => {
     w.outlines?.abort()
     w.outlines = new AbortController()

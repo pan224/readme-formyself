@@ -41,6 +41,7 @@ const bridge: Bridge = {
   watchFolder: send('watch-folder'),
   linksTo: call('links-to'),
   linkTargets: call('link-targets'),
+  linkPreview: call('link-preview'),
   outlines: call('outlines'),
   versions: call('versions'),
   versionText: call('version-text'),

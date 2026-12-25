@@ -8,6 +8,7 @@ import { byChapter, kindName, type Thing, type ThingKind } from '../editor/thing
 import { tr } from '../../shared/i18n'
 import { chaptersOf, headingFor, readable } from '../../shared/outline'
 import { debounce, h, icon, toast } from './dom'
+import { LinkCard, type LinkedDoc } from './link-card'
 import { enterRows, keepingRow, walkRows } from './rows'
 
 export interface SidebarHost {
@@ -92,13 +93,14 @@ export class Sidebar {
   /** Path of the open file as of this drawing, and the same in lower case. */
   private open = ['', '']
   private searchId = 0
-  /** Below the outline: the places that link to this document, or those in it that link to others. */
+  /** Below the outline: the documents that link to this one or that it links to, each on a line. The card beside them says where. */
   private links = h('details', { className: 'sidebar-links', hidden: true })
   private linksId = 0
   private linksOf: string | null = null
   private linksIn: LinkHit[] = []
-  private linksOut: (DocLink & { index: number; to: LinkTarget; chapters: string[] })[] = []
-  private side: 'in' | 'out' = localStorage.getItem('sidebar-links-side') === 'out' ? 'out' : 'in'
+  private linksKey = ''
+  private linked = new Map<string, LinkedDoc>()
+  private card: LinkCard
   /** Where the addresses in the document lead, as far as that has been asked. */
   private targets = new Map<string, LinkTarget | null>()
   private targetsOf: string | null = null
@@ -131,6 +133,15 @@ export class Sidebar {
       return !!caret
     })
     walkRows(this.links, () => this.host.focusEditor(), () => false)
+    this.card = new LinkCard(root)
+    const linked = (e: Event): [HTMLElement, LinkedDoc] | null => {
+      const row = (e.target as Element).closest<HTMLElement>('.link-doc')
+      return row && [row, this.linked.get(row.dataset.path!)!]
+    }
+    this.links.addEventListener('mouseover', (e) => { const x = linked(e); if (x) this.card.hover(...x); else this.card.leave() })
+    this.links.addEventListener('mouseleave', () => this.card.leave())
+    this.links.addEventListener('click', (e) => { const x = linked(e); if (x) this.card.click(...x, !e.detail) })
+    this.links.addEventListener('dblclick', (e) => { const x = linked(e); if (x && !x[1].lost) { this.card.hide(); this.host.open(x[1].path) } })
     this.links.open = localStorage.getItem('sidebar-links') !== 'closed'
     this.links.addEventListener('toggle', () => localStorage.setItem('sidebar-links', this.links.open ? 'open' : 'closed'))
     this.mode = host.settings().sidebarMode
@@ -240,6 +251,7 @@ export class Sidebar {
     // Whatever is still being read for an earlier drawing must not replace this one.
     const id = ++this.drawId
     if (this.mode !== 'outline' || this.linksOf !== this.host.current()) this.links.hidden = true
+    if (this.links.hidden || !s.sidebarVisible) this.card.hide()
     if (!s.sidebarVisible) return
     if (this.mode === 'search') { this.fill('search', [this.searchBox]); return }
     if (this.mode === 'proof') { this.fill('proof', [this.host.proof.el]); return }
@@ -483,75 +495,47 @@ export class Sidebar {
 
   private showLinks(): void {
     const { headings, linksIn, targets } = this
-    this.linksOut = this.host.links().flatMap((x, index) => {
+    const docs = new Map<string, LinkedDoc>()
+    const docOf = (path: string, lost: boolean, open: () => void): LinkedDoc => {
+      const key = path.toLowerCase()
+      let doc = docs.get(key)
+      if (!doc) docs.set(key, doc = { path, name: basename(path).replace(/\.[^.]+$/, ''), lost, open, from: [], to: [] })
+      return doc
+    }
+    for (const x of linksIn) {
+      const { path, line, source, at, heading } = x
+      const part = heading && headingFor(headings, heading)?.text
+      docOf(path, false, () => this.host.open(path, { temp: true })).from.push({ ...x, part: heading && (part ?? '#' + readable(heading)), lost: !!heading && !part && !heading.startsWith('eq-'), go: () => this.host.open(path, { line, link: { source, at }, temp: true }) })
+    }
+    this.host.links().forEach((x, i) => {
       const to = targets.get(x.address)
-      return to ? [{ ...x, index, to, chapters: chaptersOf(headings, headings.findLastIndex((y) => y.pos < x.pos)) }] : []
+      if (!to) return
+      docOf(to.path, to.there === false, () => { if (to.there) this.host.open(to.path, { temp: true }); else this.host.follow(x.address) }).to.push({
+        ...x, chapters: chaptersOf(headings, headings.findLastIndex((y) => y.pos < x.pos)), part: to.part, lost: to.partLost, go: () => this.host.showLink(i)
+      })
     })
-    const { linksOut } = this
-    this.links.hidden = !linksIn.length && !linksOut.length
+    const all = [...docs.values()].sort((a, b) => NATURAL.compare(a.name, b.name))
+    this.links.hidden = !all.length
     // It follows the text, so mostly nothing is new.
-    const side = !linksOut.length ? 'in' : !linksIn.length ? 'out' : this.side
-    const key = JSON.stringify([side, linksIn.length, linksOut.length, side === 'in' ? [linksIn, headings.map((x) => x.text)] : linksOut.map(({ pos: _pos, offset: _offset, ...x }) => x)])
-    if (key === this.links.dataset.key) return
-    this.links.dataset.key = key
-    const tab = (which: 'in' | 'out', label: string, count: number, files: number) => count > 0 && h('button', {
-      type: 'button', className: which === side ? 'active' : '', ariaPressed: String(which === side),
-      title: which === 'in' ? tr(`${files} 篇文档里有 ${count} 处链接到本文`, `${count} in ${files} documents lead to this one`) : tr(`本文有 ${count} 处链接到 ${files} 篇文档`, `${count} in this document lead to ${files} others`),
-      onclick: (e: Event) => {
-        e.preventDefault()
-        this.links.open = which !== side || !this.links.open
-        if (which === side) return
-        this.side = which
-        localStorage.setItem('sidebar-links-side', which)
-        this.showLinks()
-        this.links.querySelector<HTMLElement>('summary .active')?.focus()
-      }
-    }, label, h('small', null, String(count)))
-    const from = this.byDocument(linksIn, (x) => x.path)
-    const to = this.byDocument(linksOut, (x) => x.to.path)
-    this.links.replaceChildren(
-      h('summary', null, tab('in', tr('链接到本文', 'Links here'), linksIn.length, from.length), tab('out', tr('本文的链接', 'Links from here'), linksOut.length, to.length)),
-      ...side === 'in' ? from.flatMap(([path, list]) => [
-        this.linkDoc(path, false, { title: path, onclick: (e: MouseEvent) => this.openLink(list[0], e.ctrlKey), ondblclick: () => this.host.open(path) }),
-        ...list.map((x, i) => this.linkIn(x, list[i - 1]))
-      ]) : to.flatMap(([path, list]) => {
-        const lost = list[0].to.there === false
-        return [
-          this.linkDoc(path, lost, { title: `${path}\n${lost ? tr('没有这个文件', 'There is no such file') : tr('单击打开', 'Click to open')}`, onclick: (e: MouseEvent) => { if (list[0].to.there) this.host.open(path, { newWindow: e.ctrlKey, temp: true }); else this.host.follow(list[0].address) }, ondblclick: () => { if (list[0].to.there) this.host.open(path) } }),
-          ...list.map((x, i) => this.linkOut(x, list[i - 1]))
-        ]
-      }))
+    const key = JSON.stringify(all, (k, v) => (k === 'pos' || k === 'offset' ? undefined : v))
+    if (key === this.linksKey) return
+    this.linksKey = key
+    this.linked = new Map(all.map((x) => [x.path, x]))
+    const { path } = this.card
+    keepingRow(this.links, () => this.links.replaceChildren(
+      h('summary', { title: tr('提到本文的文档，和本文提到的文档', 'Documents that link here, and those this one links to') }, tr('相关文档', 'Linked documents'), h('small', null, String(all.length))),
+      ...all.map((x) => {
+        const lost = x.to.filter((y) => y.lost).length
+        return h('div', { className: 'link-doc', data: { path: x.path } }, h('span', { className: 'file-name' }, x.name),
+          x.lost ? h('small', { className: 'link-lost' }, tr('找不到', 'missing')) : lost ? h('small', { className: 'link-lost' }, tr(`${lost} 处失效`, `${lost} broken`))
+            : h('small', null, x.from.length && x.to.length ? tr('互相提到', 'both ways') : x.from.length ? tr('提到本文', 'links here') : tr('本文提到', 'linked')))
+      })))
+    if (!path) return
+    const row = [...this.links.querySelectorAll<HTMLElement>('.link-doc')].find((x) => x.dataset.path === path)
+    if (row) this.card.renew(row, this.linked.get(path)!)
+    else this.card.hide()
   }
-  private byDocument<T>(list: T[], of: (x: T) => string): [string, T[]][] {
-    return [...Map.groupBy(list, (x) => of(x).toLowerCase()).values()].map((x): [string, T[]] => [of(x[0]), x]).sort(([a], [b]) => NATURAL.compare(basename(a), basename(b)))
-  }
-  private linkDoc(path: string, lost: boolean, props: Record<string, unknown>): HTMLElement {
-    return h('div', { className: 'link-from', ...props }, icon('file'), h('span', { className: 'file-name' }, basename(path).replace(/\.[^.]+$/, '')), lost && h('span', { className: 'link-lost' }, tr('找不到', 'not found')))
-  }
-  /** A place with a link: below which heading, in which words, and to which part of the other document. */
-  private linkRow(x: SearchHit | DocLink, chapters: string[], before: string[] | undefined, part: string | false, props: Record<string, unknown>): HTMLElement {
-    return h('div', { className: 'search-hit link-hit', ...props },
-      chapters.join() !== before?.join() && h('div', { className: 'link-chapter' }, chapters.length > 1 && h('span', null, chapters.at(-2)!), chapters.length > 1 && '\u00a0›\u00a0', h('span', null, chapters.at(-1) ?? tr('开头', 'Beginning'))),
-      h('div', { className: 'link-text' }, ...this.marked(x)), part && h('div', { className: 'link-part' }, part))
-  }
-  private linkIn(x: LinkHit, before?: LinkHit): HTMLElement {
-    const to = x.heading && (headingFor(this.headings, x.heading)?.text ?? '#' + readable(x.heading))
-    return this.linkRow(x, x.chapters, before?.chapters, to && tr(`指向本文“${to}”`, `To “${to}” in this document`), {
-      title: [basename(x.path), x.chapters.join(' › '), tr(`第 ${x.line + 1} 行`, `Line ${x.line + 1}`)].filter(Boolean).join('\n'),
-      onclick: (e: MouseEvent) => this.openLink(x, e.ctrlKey), ondblclick: () => this.host.open(x.path)
-    })
-  }
-  private linkOut(x: typeof this.linksOut[number], before?: typeof this.linksOut[number]): HTMLElement {
-    const { part, partLost } = x.to
-    const row = this.linkRow(x, x.chapters, before?.chapters, part && (partLost ? tr(`那篇里没有“${part}”`, `It has no “${part}”`) : tr(`指向“${part}”`, `To “${part}”`)), {
-      title: [x.chapters.join(' › '), tr('单击跳到本文的这一处，Ctrl + 单击打开链接', 'Click to go to this place, Ctrl+Click to open the link')].filter(Boolean).join('\n'),
-      onclick: (e: MouseEvent) => { if (e.ctrlKey) this.host.follow(x.address); else this.host.showLink(x.index) }
-    })
-    if (partLost) row.querySelector('.link-part')!.classList.add('link-lost')
-    return row
-  }
-  private openLink({ path, line, source, at }: LinkHit, newWindow: boolean): void { this.host.open(path, { line, link: { source, at }, newWindow, temp: true }) }
-  private marked = (x: SearchHit | DocLink) => [x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end)]
+  private marked = (x: SearchHit) => [x.text.slice(0, x.start), h('mark', null, x.text.slice(x.start, x.end)), x.text.slice(x.end)]
   /** A line of a document that the search has found. */
   private hit(x: SearchHit): HTMLElement {
     return h('div', { className: 'search-hit', onclick: (e: MouseEvent) => this.host.open(x.path, { line: x.line, newWindow: e.ctrlKey, temp: true }), ondblclick: () => this.host.open(x.path) }, ...this.marked(x))

@@ -1,5 +1,5 @@
 /** The rows of the side bar by keyboard. There can be thousands, so Tab comes to the list as a whole and the arrow keys go through it. */
-const ROWS = '.file-node, .article, .outline-item, .search-hit, .link-from, summary'
+const ROWS = '.file-node, .article, .outline-item, .search-hit, .link-doc, summary'
 
 const idOf = (row: HTMLElement): string => row.dataset.path ?? row.dataset.i ?? ''
 const rowsOf = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(ROWS)]

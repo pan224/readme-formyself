@@ -4,7 +4,7 @@ import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mapAddresses, type Around } from '../shared/addresses'
 import { chaptersOf, headingFor, outlineOf, outsideFences, readable, words } from '../shared/outline'
-import type { DocOutline, LinkHit, LinkTarget } from '../shared/types'
+import type { DocOutline, LinkHit, LinkPreview, LinkTarget } from '../shared/types'
 import { decode, isMarkdown, look as isThere, walk } from './files'
 
 /** `to` is the document it leads to, in lower case. */
@@ -116,6 +116,25 @@ export async function targetsOf(doc: string, addresses: string[], mayLook: (path
     const heading = known && headingFor(known.outline.headings, want)
     return { path, there: info === undefined ? null : !!info, part: heading?.text ?? (want && '#' + readable(want)), partLost: !!known && !heading }
   }))
+}
+
+/** More than anybody sees of it. */
+const PIECE = 5000
+/** The text that an address in `doc` leads to, as far as one wants to see it at a glance. */
+export async function previewOf(doc: string, address: string, mayLook: (path: string) => boolean): Promise<LinkPreview | null> {
+  const [to] = await targetsOf(doc, [address], mayLook)
+  if (!to) return null
+  const known = to.there ? await look(to.path) : null
+  const buf = known && await readFile(to.path).catch(() => null)
+  if (!buf) return { ...to, text: '', defs: '' }
+  const { content } = decode(buf)
+  const { headings } = known.outline
+  const lines = content.split(/\r?\n/)
+  const at = headings.indexOf(headingFor(headings, partOf(address))!)
+  const whole = at < 0 ? lines : lines.slice(headings[at].line, headings.find((x, i) => i > at && x.level <= headings[at].level)?.line)
+  let text = whole.join('\n')
+  if (text.length > PIECE) text = text.slice(0, text.lastIndexOf('\n', PIECE) + 1 || PIECE)
+  return { ...to, text, defs: [...outsideFences(content)].filter(([, x]) => /^ {0,3}\[[^\]]+\]:/.test(x)).map(([, x]) => x).join('\n\n') }
 }
 
 /** The addresses in all documents below `root` that have any. */
