@@ -152,6 +152,25 @@ await suite('images', {
     assert.ok(r.ok, r.message)
     assert.equal(list(t, 'sub/image_md').length, 5)
     assert.equal(list(t).filter((f) => f.startsWith('二、购物车-')).length, 0)
+  },
+  'so does one that was renamed, where the folder is called after the document': async (t) => {
+    await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'copyToNamedAssets' }))
+    mkdirSync(join(t.work, 'named/旧名.assets'), { recursive: true })
+    mkdirSync(join(t.work, 'named/别的.assets'))
+    mkdirSync(join(t.work, 'away'))
+    for (const f of ['旧名.assets/image1.svg', '旧名.assets/没用到.svg', '别的.assets/image1.svg']) writeFileSync(join(t.work, 'named', f), readFileSync(join(t.work, 'pics/猫.svg')))
+    writeFileSync(join(t.work, 'named/旧名.md'), '![](旧名.assets/image1.svg)\n')
+    writeFileSync(join(t.work, 'named/别的.md'), '![](别的.assets/image1.svg)\n')
+    const op = (...args) => t.page.evaluate((a) => window.cinnabar.fileOp(...a), args)
+    assert.ok((await op('rename', join(t.work, 'named/旧名.md'), '新名.md')).ok)
+    const r = await op('move', join(t.work, 'named/新名.md'), join(t.work, 'away'))
+    assert.ok(r.ok, r.message)
+    assert.deepEqual(list(t, 'away/旧名.assets'), ['image1.svg'])
+    // A copy stays, because another document beside it has a picture of that name.
+    assert.deepEqual(list(t, 'named/旧名.assets'), ['image1.svg', '没用到.svg'])
+    assert.deepEqual(list(t, 'away'), ['新名.md', '旧名.assets'].sort())
+    assert.deepEqual(list(t, 'named/别的.assets'), ['image1.svg'])
+    await t.page.evaluate(() => window.cinnabar.setSettings({ imageInsertAction: 'copyToFolder' }))
   }
 })
 

@@ -351,6 +351,17 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
   return out
 }
 
+/** Folders for pictures of other documents, where they are called after the document: one that has been renamed still leads to the folder of its old name. `pattern` has `\0` for the name. */
+async function foldersOfOtherNames(dir: string, pattern: string): Promise<string[]> {
+  const parts = pattern.split(/[\\/]/)
+  const at = parts.findIndex((x) => x.includes('\0'))
+  if (at < 0 || parts.slice(at + 1).some((x) => x.includes('\0'))) return []
+  const [before, after] = [parts[at].slice(0, parts[at].indexOf('\0')), parts[at].slice(parts[at].lastIndexOf('\0') + 1)]
+  const parent = join('.', ...parts.slice(0, at))
+  const found = await readdir(resolve(dir, parent), { withFileTypes: true }).catch(() => [])
+  return found.filter((x) => x.isDirectory() && x.name.length > before.length + after.length && x.name.startsWith(before) && x.name.endsWith(after)).map((x) => join(parent, x.name, ...parts.slice(at + 1)))
+}
+
 /** The files a document needs from its image folder when it moves to `target`, and the first name already taken there. */
 export async function imagesOf(docPath: string, target: string, root: string | null): Promise<{ moves: (ImageMove & { copy: boolean })[]; taken: string | null }> {
   const saved = await readDoc(docPath).then((d) => d.content, () => '')
@@ -360,16 +371,21 @@ export async function imagesOf(docPath: string, target: string, root: string | n
   const setting = imageFolder(settings, copyTo, basename(docPath, extname(docPath)))
   const none = { moves: [], taken: null }
   if (!setting || isAbsolute(setting) || same(dirname(docPath), dirname(target))) return none
-  const [here, there] = [resolve(dirname(docPath), setting), resolve(dirname(target), setting)]
-  if (same(here, there)) return none
-  const mentions = mentionCounter(texts.join('\n'))
-  const names = (await readdir(here).catch(() => [] as string[])).filter((f) => IMAGE_EXT.includes(extname(f).slice(1).toLowerCase()) && mentions(f))
-  if (!names.length) return none
-  const shared = await usedElsewhere(docPath, names.map((f) => join(here, f)), root)
-  return {
-    moves: names.map((f) => ({ from: join(here, f), to: join(there, f), copy: shared.has(join(here, f).toLowerCase()) })),
-    taken: names.find((f) => existsSync(join(there, f))) ?? null
+  const text = texts.join('\n')
+  const [mentions, leads] = [mentionCounter(text), leadsTo(text, dirname(docPath))]
+  const files: ImageMove[] = []
+  for (const folder of [setting, ...await foldersOfOtherNames(dirname(docPath), imageFolder(settings, copyTo, '\0')!)]) {
+    const [here, there] = [resolve(dirname(docPath), folder), resolve(dirname(target), folder)]
+    if (same(here, there) || files.some((m) => same(dirname(m.from), here))) continue
+    for (const f of await readdir(here).catch(() => [] as string[])) {
+      const from = join(here, f)
+      if (IMAGE_EXT.includes(extname(f).slice(1).toLowerCase()) && (folder === setting ? mentions(f) : leads(from))) files.push({ from, to: join(there, f) })
+    }
   }
+  if (!files.length) return none
+  const shared = await usedElsewhere(docPath, files.map((m) => m.from), root)
+  const taken = files.find((m) => existsSync(m.to))
+  return { moves: files.map((m) => ({ ...m, copy: shared.has(m.from.toLowerCase()) })), taken: taken ? basename(taken.to) : null }
 }
 
 export async function moveAlong(moves: (ImageMove & { copy: boolean })[]): Promise<void> {
