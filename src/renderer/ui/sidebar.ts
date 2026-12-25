@@ -4,6 +4,7 @@ import { basename, dirname, isInside } from '../editor/paths'
 import type { Heading } from '../editor/headings'
 import { tr } from '../../shared/i18n'
 import { debounce, h, icon, toast } from './dom'
+import { enterRows, keepingRow, walkRows } from './rows'
 
 export interface SidebarHost {
   settings(): Settings
@@ -82,6 +83,13 @@ export class Sidebar {
     this.body.addEventListener('contextmenu', (e) => { if (e.target === this.body && this.mode === 'files') void this.menu(null) })
     this.body.addEventListener('dragover', (e) => { if (this.mode === 'files' && this.folder) e.preventDefault() })
     this.body.addEventListener('drop', (e) => { if (this.mode === 'files' && this.folder) void this.dropOn(e, this.folder) })
+    walkRows(this.body, () => this.host.focusEditor(), (row) => {
+      if (row.classList.contains('is-dir')) { this.toggle(row.dataset.path!); return true }
+      const caret = row.querySelector<HTMLElement>('.file-caret:has(.icon)')
+      caret?.click()
+      return !!caret
+    })
+    walkRows(this.links, () => this.host.focusEditor(), () => false)
     this.links.open = localStorage.getItem('sidebar-links') !== 'closed'
     this.links.addEventListener('toggle', () => localStorage.setItem('sidebar-links', this.links.open ? 'open' : 'closed'))
     this.mode = host.settings().sidebarMode
@@ -103,6 +111,10 @@ export class Sidebar {
   }
 
   show(mode: 'files' | 'outline' | 'search'): void {
+    // Who asks for what is there already wants to go into it.
+    const { sidebarVisible, fileView } = this.host.settings()
+    const again = sidebarVisible && mode === this.mode && this.shown.view === (mode === 'files' ? fileView : mode) && !this.body.parentElement!.contains(document.activeElement)
+    if (again && mode !== 'search' && enterRows(this.body)) return
     this.mode = mode
     if (mode !== 'search') this.host.setSettings({ sidebarMode: mode, sidebarVisible: true })
     else this.host.setSettings({ sidebarVisible: true })
@@ -214,8 +226,7 @@ export class Sidebar {
     const top = same ? body.scrollTop : this.left.get(view)?.top ?? 0
     this.shown = { view, nodes }
     body.classList.toggle('many', nodes.length > 400)
-    body.replaceChildren(...nodes)
-    body.scrollTop = top
+    keepingRow(body, () => { body.replaceChildren(...nodes); body.scrollTop = top })
   }
 
   /** The row for a path, the same as last time unless `key`, which says what it shows, is another. */
@@ -287,7 +298,7 @@ export class Sidebar {
   private async list(root: string): Promise<HTMLElement[]> {
     const files = [...await (this.files ??= window.cinnabar.listFiles(root))].sort((a, b) => this.compare(a, b))
     const item = (f: FileSummary) => this.row(f.path, `list ${f.mtime} ${f.excerpt}`, () => h('div', {
-      className: 'article', title: f.path,
+      className: 'article', title: f.path, data: { path: f.path },
       onclick: (e: MouseEvent) => this.host.open(f.path, { newWindow: e.ctrlKey, temp: true }),
       ondblclick: () => this.host.open(f.path),
       oncontextmenu: (e: Event) => { e.preventDefault(); void this.menu({ ...f, isDir: false }) }
@@ -362,7 +373,7 @@ export class Sidebar {
     if (id !== this.searchId || !query) return
     const groups = Map.groupBy(hits, (x: SearchHit) => x.path)
     results.replaceChildren(
-      h('div', { className: 'search-summary' }, hits.length ? tr(`${groups.size} 个文件中有 ${hits.length} 个结果`, `${hits.length} results in ${groups.size} files`) : tr('无结果', 'No results')),
+      h('div', { className: 'search-summary' }, hits.length ? tr(`${groups.size} 个文件中有 ${hits.length} 个结果`, `${hits.length} result${hits.length > 1 ? 's' : ''} in ${groups.size} file${groups.size > 1 ? 's' : ''}`) : tr('无结果', 'No results')),
       ...(more ? [h('div', { className: 'search-summary' }, tr(`这里不是全部：搜索了 ${searched} 个文件后就停了。`, `This is not all: the search stopped after ${searched} files.`))] : []),
       ...[...groups].map(([path, list]) => h('details', { open: true },
         h('summary', { title: path }, h('span', { className: 'search-name' }, basename(path)), h('span', { className: 'search-num' }, String(list.length))),

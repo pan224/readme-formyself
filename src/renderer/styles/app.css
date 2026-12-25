@@ -82,6 +82,8 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .history-list button span { min-width: 0; color: var(--control-text-hover-color); font-variant-numeric: tabular-nums; }
 .history-list small { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
 #history button:focus-visible { outline-offset: -2px; }
+#sidebar :is(.file-node, .article, .outline-item, .search-hit, .link-from, summary):focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+#sidebar-content:focus { outline: none; }
 #history .history-list [aria-current] { background: var(--active-file-bg-color); color: var(--active-file-text-color); }
 #history [aria-current] span { color: inherit; }
 #version-bar { position: absolute; inset: 0 0 auto; z-index: 31; height: 42px; container-type: inline-size; background: var(--side-bar-bg-color); border-bottom: 1px solid rgba(128, 128, 128, .25); color: var(--control-text-color); font: 13px/1.5 var(--ui-font); user-select: none; }

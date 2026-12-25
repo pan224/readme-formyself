@@ -1074,6 +1074,8 @@ export class App {
     copyHtml: () => this.copyAs('html'),
     pastePlain: () => this.hold((async () => {
       const text = await window.cinnabar.readClipboardText()
+      // Only a picture, for example. What is selected stays.
+      if (!text) return
       const { source, view } = this.editor
       if (source) source.dispatch(source.state.replaceSelection(text))
       else if (isSourceBlock(view.state.selection.$from.parent) && view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')))

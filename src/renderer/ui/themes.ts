@@ -100,14 +100,17 @@ export async function openThemePanel(anchor: HTMLElement, host: PanelHost): Prom
     reset.disabled = !s.textWidth
   }
   const outside = (e: MouseEvent) => { const at = e.target as Node; if (!panel.contains(at) && !anchor.contains(at)) close() }
-  const close = () => { panel.remove(); window.removeEventListener('mousedown', outside, true); anchor.classList.remove('on'); host.closed() }
-  const panel = h('div', { id: 'theme-panel', role: 'dialog', ariaLabel: tr('主题、宽度与字号', 'Theme, width and text size'), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } } },
+  // Also when the focus has gone back to the text by Tab.
+  const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+  const close = () => { panel.remove(); window.removeEventListener('mousedown', outside, true); window.removeEventListener('keydown', escape, true); anchor.classList.remove('on'); host.closed() }
+  const panel = h('div', { id: 'theme-panel', role: 'dialog', ariaLabel: tr('主题、宽度与字号', 'Theme, width and text size') },
     chooser.el,
     h('div', { className: 'panel-row' }, h('label', { htmlFor: 'text-width' }, tr('正文宽度', 'Text width')), slider, width, reset),
     h('div', { className: 'panel-row' }, h('span', null, tr('字号', 'Text size')), h('span', { className: 'panel-gap' }),
       h('button', { type: 'button', ariaLabel: tr('减小字号', 'Smaller text'), onclick: () => resize(-1) }, '−'), size,
       h('button', { type: 'button', ariaLabel: tr('增大字号', 'Larger text'), onclick: () => resize(1) }, '+')))
   window.addEventListener('mousedown', outside, true)
+  window.addEventListener('keydown', escape, true)
   anchor.classList.add('on')
   document.body.append(panel)
   update()

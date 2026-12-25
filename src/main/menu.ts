@@ -1,4 +1,5 @@
 import { Menu, type MenuItemConstructorOptions as Item } from 'electron'
+import { basename, dirname } from 'node:path'
 import type { ExportFormat, MenuNode, Settings } from '../shared/types'
 import { IMAGE_WIDTHS, textColors } from '../shared/colors'
 import { tr } from '../shared/i18n'
@@ -22,10 +23,12 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
   const sub = (label: string, submenu: Item[], enabled = true): Item => ({ label, submenu, enabled })
   const exp = (format: ExportFormat, label: string) => cmd('export', label, format)
 
+  // The name first: a long path is cut off at its end.
+  const place = (p: string) => `${basename(p) || p}${basename(p) ? `  —  ${dirname(p)}` : ''}`.replaceAll('&', '&&')
   const recent: Item[] = [
-    ...state.recentFiles.slice(0, 12).map((p) => cmd('openRecent', p.replaceAll('&', '&&'), p)),
+    ...state.recentFiles.slice(0, 12).map((p) => cmd('openRecent', place(p), p)),
     ...(state.recentFolders.length ? [sep] : []),
-    ...state.recentFolders.slice(0, 8).map((p) => cmd('openRecent', `📁 ${p.replaceAll('&', '&&')}`, p)),
+    ...state.recentFolders.slice(0, 8).map((p) => cmd('openRecent', `📁 ${place(p)}`, p)),
     sep, cmd('clearRecent', tr('清除记录', 'Clear Items'))
   ]
   const imageAction = (v: Settings['imageInsertAction'], label: string) => radio('imageInsertAction', label, settings.imageInsertAction === v, v)

@@ -182,6 +182,12 @@ async function head(path: string, bytes: number): Promise<string> {
   } finally { await f.close() }
 }
 
+/** The beginning of a text as one reads it, without most signs. */
+export const excerptOf = (text: string): string => text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---/, '')
+  .replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]\s/gm, '$1').replace(/^\[toc\]\s*$/gim, '').replace(/\[\^[^\]\s]+\]:?/g, '')
+  .replace(/!?\[([^[\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, '$1')
+  .replace(/^#{1,6}\s+|[*_`>~]|!?\[(?=[^\]]*$)|\]\([^)]*$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120)
+
 /** Files read before, so that listing a folder again only opens those that changed. */
 const known = new Map<string, FileSummary & { size: number }>()
 async function summary(path: string): Promise<FileSummary | null> {
@@ -189,7 +195,7 @@ async function summary(path: string): Promise<FileSummary | null> {
     const s = await stat(path)
     const old = known.get(path)
     if (old && old.mtime === s.mtimeMs && old.size === s.size) return old
-    const excerpt = (await head(path, 600)).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---/, '').replace(/^#{1,6}\s+|[*_`>~]|!?\[|\]\([^)]*\)?/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const excerpt = excerptOf(await head(path, 600))
     const now = { path, name: basename(path), dir: dirname(path), mtime: s.mtimeMs, ctime: s.birthtimeMs, excerpt, size: s.size }
     if (known.size > 4 * MAX_FILES) known.clear()
     known.set(path, now)

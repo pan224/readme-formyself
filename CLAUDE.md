@@ -55,7 +55,7 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 
 `editor/origin.ts` remembers the source text and preceding separator of every top-level block. ProseMirror nodes are immutable, so a block that is still the same object is written back verbatim; only edited blocks go through `Serializer`. The exception is `needsRewrite` in `serialize.ts`: a kept block is rewritten when its new neighbours would change its meaning (an unclosed fence that something now follows, indented code below a list). Consequences:
 
-- Replacing a node with an equal copy counts as an edit and reformats that block.
+- Replacing a node with an equal copy counts as an edit and reformats that block, unless it stands where the block was that it equals: undoing makes such copies (`withCopies`).
 - `Serializer` output must parse back to the same structure. Paragraph text that looks like block syntax is escaped in `guardParagraph`; a missed case can swallow the rest of the file on reopening. `tests/unit/fuzz.test.ts` and `tests/e2e/monkey.mjs` exist to catch this, so run both after touching `parse.ts` or `serialize.ts`.
 
 `editor/source-map.ts` relates positions in a block to offsets in its Markdown, for switching to source mode and back, search results and the outline.
@@ -127,7 +127,7 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 
 ### Sidebar
 
-Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. For files that were only written (`moved` is false) the tree is not read again; it shows nothing of them unless it is sorted by date. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away.
+Folders can hold thousands of documents, so `ui/sidebar.ts` reads a folder once and keeps the result until the watcher reports a change that matters (`showsInSidebar` in `main/files.ts` drops the rest), reuses rows by path, and puts a view back as it was when it returns. For files that were only written (`moved` is false) the tree is not read again; it shows nothing of them unless it is sorted by date. Every drawing takes a new `drawId`; content that was awaited for an older one must be thrown away. `ui/rows.ts` has the keys for all lists in it; a new kind of row goes in `ROWS` there.
 
 ### Toolbox
 

@@ -268,12 +268,32 @@ export class Serializer {
   }
 }
 
+/** Undoing an edit makes an equal copy of the block that was there, which is to be written as that block was. */
+function withCopies(doc: PMNode, origin: Origin): Origin {
+  const at = new Map(origin.blocks.map((b, i) => [b.node, i]))
+  const present = new Set(doc.children)
+  const blocks = [...origin.blocks]
+  let next = 0
+  for (const child of doc.children) {
+    const i = at.get(child)
+    if (i !== undefined) { next = i + 1; continue }
+    const o = blocks[next]
+    if (!o || o.node.type !== child.type || present.has(o.node)) continue
+    if (o.node.eq(child)) blocks[next] = { ...o, node: child }
+    next++
+  }
+  return { ...origin, blocks }
+}
+
 /**
  * Serializes the document and returns the origin that describes the new text, to be used as the
  * baseline for the next save.
  */
 export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOptions = defaultSerializeOptions): { text: string; origin: Origin } {
-  if (doc.childCount === origin.blocks.length && origin.blocks.every((b, i) => b.node === doc.child(i))) return { text: origin.text, origin }
+  const untouched = () => doc.childCount === origin.blocks.length && origin.blocks.every((b, i) => b.node === doc.child(i))
+  if (untouched()) return { text: origin.text, origin }
+  origin = withCopies(doc, origin)
+  if (untouched()) return { text: origin.text, origin }
   const ser = new Serializer(opts)
   const known = new Map(origin.blocks.map((b, i) => [b.node, i]))
   const present = new Set<PMNode>()
