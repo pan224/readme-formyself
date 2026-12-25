@@ -441,7 +441,7 @@ export interface Bridge {
   arrangeImages(req: { docPath: string; copyTo: string | null; items: { src: string; chapter: string; original: string }[] }): Promise<ImageMove[]>
   /** Takes back what `arrangeImages` did. */
   unarrangeImages(docPath: string, moves: ImageMove[]): Promise<void>
-  /** Brings images from the folder of older versions, or of an older name of the document, into the folder of the document, after asking. Those that are `fixed` are only copied. Resolves with the paths. */
+  /** Brings images from wherever they are into the folder of the document, after asking. Those that are `fixed` are only copied. Resolves with the paths. */
   gatherImages(req: { docPath: string; copyTo: string | null; items: { src: string; fixed: boolean }[] }): Promise<{ moves: ImageMove[]; message?: string }>
   /** Takes back what `gatherImages` did last for this document. */
   ungatherImages(docPath: string): Promise<void>

@@ -558,15 +558,24 @@ function registerIpc(): void {
   })
   handle('carry-images', (_w, req) => carryImages(req))
   handle('gather-images', async (w, req: Parameters<Bridge['gatherImages']>[0]) => {
-    const r = await gatherImages(req, w.folder, async (folder, all, copies, left) => (await dialog.showMessageBox(w.win, {
-      type: 'question', message: tr(`把 ${all} 个图片和波形文件移到 ${folder}？`, `Move ${all} image and waveform files to ${folder}?`),
-      detail: [
-        tr('文中的地址会一起改好，文档随后保存。', 'The addresses in the text are changed as well, and the document is saved.'),
-        copies ? tr(`其中 ${copies} 个别处也在用，会复制一份，原来的留着。`, `${copies} of them are used elsewhere too and are copied.`) : '',
-        left ? tr(`另有 ${left} 个在别的文件夹里，不动。`, `${left} more lie in other folders and stay there.`) : ''
-      ].filter(Boolean).join('\n'),
-      buttons: [tr('移动', 'Move'), tr('取消', 'Cancel')], defaultId: 0, cancelId: 1, noLink: true
-    })).response === 0)
+    const r = await gatherImages(req, w.folder, async (folder, all, copies, far, places) => {
+      const names = places.slice(0, 3).map((x) => x || tr('文档旁边', 'beside the document')).join(tr('、', ', ')) + (places.length > 3 ? tr(` 等 ${places.length} 处`, ` and ${places.length - 3} more`) : '')
+      // Where others use all of them, nothing leaves its place anyway.
+      const ways = copies === all ? ['copy' as const] : far ? ['move' as const, 'copy' as const] : ['move' as const]
+      const { response } = await dialog.showMessageBox(w.win, {
+        type: 'question', message: copies === all
+          ? tr(`把 ${all} 个图片和波形文件复制到 ${folder}？`, `Copy ${all} image and waveform files to ${folder}?`)
+          : tr(`把 ${all} 个图片和波形文件移到 ${folder}？`, `Move ${all} image and waveform files to ${folder}?`),
+        detail: [
+          tr('文中的地址会一起改好，文档随后保存。', 'The addresses in the text are changed as well, and the document is saved.'),
+          copies === all ? tr('别处也在用它们，所以原来的留着。', 'They are used elsewhere too, so the originals stay.')
+            : copies ? tr(`其中 ${copies} 个别处也在用，会复制一份，原来的留着。`, `${copies} of them are used elsewhere too and are copied.`) : '',
+          far ? tr(`有 ${far} 个来自别的文件夹（${names}）。如果是程序往那里画的图，以后新画的不会再出现在文中。`, `${far} come from other folders (${names}). If a program draws them there, what it draws from now on will not show in this document.`) : ''
+        ].filter(Boolean).join('\n'),
+        buttons: [...ways.map((x) => x === 'move' ? tr('移动', 'Move') : copies === all ? tr('复制', 'Copy') : tr('只复制', 'Only Copy')), tr('取消', 'Cancel')], defaultId: 0, cancelId: ways.length, noLink: true
+      })
+      return ways[response] ?? null
+    })
     if (r.moves.length) await history.relocated(req.docPath, r.moves).catch(console.error)
     return r
   })

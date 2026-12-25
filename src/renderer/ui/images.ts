@@ -217,7 +217,7 @@ export class ImageActions {
     // One that is also named in code or in words is still looked for where it was.
     const items = refs.map((r) => ({ src: r.src, fixed: mentions(basename(this.file(r.src)!)) !== refs.filter((x) => this.file(x.src)!.toLowerCase() === this.file(r.src)!.toLowerCase()).length }))
     const { moves, message } = await window.cinnabar.gatherImages({ docPath, copyTo: this.copyTo, items })
-    if (message || moves.length) toast(message ?? tr(`已移动 ${moves.length} 个文件`, `${moves.length} files moved`))
+    if (message || moves.length) toast(message ?? tr(`${moves.length} 个文件已放进本文档的文件夹`, `${moves.length} files are in the folder of the document now`))
     if (!moves.length) return null
     await this.relocate(moves)
     return async () => {

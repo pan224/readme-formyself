@@ -138,7 +138,7 @@ const steps = [
     }, open: '甲.md', settings: { sidebarMode: 'files' }
   }, async () => {
     const [text, files] = [read('甲.md'), tree()]
-    assert.deepEqual(await t.asks(1, () => t.cmd('imagesGather')), { message: '把 5 个图片和波形文件移到 asset/甲？', detail: '文中的地址会一起改好，文档随后保存。\n其中 3 个别处也在用，会复制一份，原来的留着。\n另有 1 个在别的文件夹里，不动。' })
+    assert.deepEqual(await t.asks(2, () => t.cmd('imagesGather')), { message: '把 6 个图片和波形文件移到 asset/甲？', detail: '文中的地址会一起改好，文档随后保存。\n其中 3 个别处也在用，会复制一份，原来的留着。\n有 1 个来自别的文件夹（p）。如果是程序往那里画的图，以后新画的不会再出现在文中。' })
     assert.deepEqual([read('甲.md'), tree(), await dirty()], [text, files, false])
     // Somebody else changes the file just then, and the user keeps out.
     await t.page.evaluate(() => { window.__app.file.mtime -= 5000 })
@@ -148,14 +148,39 @@ const steps = [
     await t.page.evaluate(() => { window.__app.file.mtime += 5000 })
     await t.answer(0)
     assert.equal(await t.page.evaluate(() => window.__app.save({ gather: true })), true)
-    const now = `# 甲\n\n![](asset/甲/image/甲-1-x.svg)\n\n![](asset/甲/image/共-1.svg)\n\n![](asset/甲/image/码.svg)\n\n![](p/猫.svg)\n\n![](asset/甲/image/旧.svg)\n\n![r][r]\n\n${wave('asset/甲/other/t.vcd')}\n\`image_md/码.svg\`\n\n[r]: asset/%E7%94%B2/image/%E7%94%B2-1-x.svg\n`
+    const now = `# 甲\n\n![](asset/甲/image/甲-1-x.svg)\n\n![](asset/甲/image/共-1.svg)\n\n![](asset/甲/image/码.svg)\n\n![](asset/甲/image/猫.svg)\n\n![](asset/甲/image/旧.svg)\n\n![r][r]\n\n${wave('asset/甲/other/t.vcd')}\n\`image_md/码.svg\`\n\n[r]: asset/%E7%94%B2/image/%E7%94%B2-1-x.svg\n`
     assert.equal(read('甲.md'), now)
-    assert.deepEqual([tree('asset'), tree('image_md')], [['甲/image/共-1.svg', '甲/image/共.svg', '甲/image/旧.svg', '甲/image/甲-1-x.svg', '甲/image/码.svg', '甲/other/t.vcd'].sort(), ['共.svg', '甲-1-x.svg', '码.svg'].sort()])
+    assert.deepEqual([tree('asset'), tree('image_md')], [['甲/image/共-1.svg', '甲/image/共.svg', '甲/image/旧.svg', '甲/image/甲-1-x.svg', '甲/image/码.svg', '甲/image/猫.svg', '甲/other/t.vcd'].sort(), ['共.svg', '甲-1-x.svg', '码.svg'].sort()])
     assert.deepEqual([await widths(), await dirty()], [[21, 22, 23, 11, 24, 21], false])
+    assert.ok(!existsSync(at('p/猫.svg')))
     // Asked again, there is nothing to do. The toolbox has it too, also in source mode.
     await t.cmd('sourceMode'); await t.cmd('toggleToolbox')
     await t.page.locator('#toolbox [data-id=imagesGather]').click()
-    await until(() => /有 1 个文件在别的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+    await until(() => /都已经在自己的文件夹里/.test(document.querySelector('.md-toast')?.textContent ?? ''))
+  }),
+  () => step('those in a folder of the author come along too, moved or only copied', {
+    files: {
+      '甲.md': '# 甲\n\n![](image/一.svg)\n\n![](image/二.svg)\n\n![](三.svg)\n', '甲.html': '<img src="image/一.svg">', '乙.md': '![](image/四.svg)\n', '乙.html': '<img src="image/四.svg">',
+      'image/一.svg': svg(31), 'image/二.svg': svg(32), '三.svg': svg(33), 'image/四.svg': svg(34)
+    }, open: '甲.md'
+  }, async () => {
+    const said = await t.asks(1, () => t.cmd('imagesGather'))
+    assert.deepEqual(said, { message: '把 3 个图片和波形文件移到 asset/甲？', detail: '文中的地址会一起改好，文档随后保存。\n其中 1 个别处也在用，会复制一份，原来的留着。\n有 3 个来自别的文件夹（image、文档旁边）。如果是程序往那里画的图，以后新画的不会再出现在文中。' })
+    await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
+    assert.deepEqual([read('甲.md'), tree('asset'), tree('image'), existsSync(at('三.svg')), await widths()],
+      ['# 甲\n\n![](asset/甲/image/一.svg)\n\n![](asset/甲/image/二.svg)\n\n![](asset/甲/image/三.svg)\n', ['甲/image/一.svg', '甲/image/二.svg', '甲/image/三.svg'].sort(), ['一.svg', '二.svg', '四.svg'].sort(), true, [31, 32, 33]])
+    // Where a page that was exported shows all of them, there is only copying.
+    await show('乙.md')
+    const only = await t.asks(0, () => t.cmd('imagesGather'))
+    assert.deepEqual([only.message, only.detail.split('\n')[1]], ['把 1 个图片和波形文件复制到 asset/乙？', '别处也在用它们，所以原来的留着。'])
+    await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
+    assert.deepEqual([read('乙.md'), tree('image').length, await widths()], ['![](asset/乙/image/四.svg)\n', 3, [34]])
+    // A program may go on writing into a folder that is not ours, so it stays with nothing in it.
+    writeFileSync(at('丙.md'), '![](画/五.svg)\n'); mkdirSync(at('画')); writeFileSync(at('画/五.svg'), svg(35))
+    await show('丙.md')
+    assert.equal((await t.asks(0, () => t.cmd('imagesGather'))).message, '把 1 个图片和波形文件移到 asset/丙？')
+    await until(() => /asset/.test(window.__app.editor.getText()) && !window.__app.dirty && !window.__app.saving)
+    assert.deepEqual([read('丙.md'), tree('asset/丙'), existsSync(at('画/五.svg')), existsSync(at('画')), await widths()], ['![](asset/丙/image/五.svg)\n', ['image/五.svg'], false, true, [35]])
   }),
   () => step('earlier versions show the images where they are today', {
     files: { '甲.md': '# 甲\n\n![](image_md/甲-1.svg)\n', 'image_md/甲-1.svg': svg(21) }, open: '甲.md'

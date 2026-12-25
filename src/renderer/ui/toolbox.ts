@@ -160,7 +160,7 @@ export class Toolbox {
 
     // About the whole document, whatever is at the caret.
     const gather = this.tool('imagesGather', tr('全部移到本文档的文件夹', 'Move all to its own folder'), tr('全部移到本文档的文件夹', 'Move all to its own folder'), { can: () => true })
-    gather.title = tr('把这篇文档里还放在 image_md 等旧位置的图片和波形文件，移到以文档命名的文件夹。先问过才动', 'Moves the images and waveforms of this document from image_md and other old places to the folder called after it. Asks first')
+    gather.title = tr('把文中放在别处的图片和波形文件，都收进以文档命名的文件夹。先问过才动', 'Brings the images and waveforms of this document that lie elsewhere into the folder called after it. Asks first')
 
     const step = (by: -1 | 1, label: string, sign: string) => h('button', { type: 'button', ariaLabel: label, title: label, onclick: () => this.stepSize(by) }, sign)
     this.smaller = step(-1, tr('减小字号', 'Smaller text'), '−')

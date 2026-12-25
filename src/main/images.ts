@@ -501,13 +501,14 @@ export async function imagesOf(docPath: string, target: string, root: string | n
 }
 
 /** Resolves with those that are there now. The folders they leave empty go. */
-export async function moveAlong(moves: FileMove[], docPath: string): Promise<FileMove[]> {
+/** Folders that are left empty go, except those in `keep`. */
+export async function moveAlong(moves: FileMove[], docPath: string, keep: string[] = []): Promise<FileMove[]> {
   const done: FileMove[] = []
   for (const m of moves) {
     await mkdir(dirname(m.to), { recursive: true }).catch(() => {})
     await copyFile(m.from, m.to, constants.COPYFILE_EXCL).then(() => { done.push(m); return m.copy ? undefined : unlink(m.from) }).catch(() => {})
   }
-  for (const dir of new Set(done.filter((m) => !m.copy).map((m) => dirname(m.from)))) await dropEmpty(dir, dirname(docPath))
+  for (const dir of new Set(done.filter((m) => !m.copy).map((m) => dirname(m.from)))) if (!keep.some((d) => same(d, dir))) await dropEmpty(dir, dirname(docPath))
   return done
 }
 
@@ -537,10 +538,11 @@ export async function renameFolder({ from, to, files, whole }: FolderMove, docPa
 /** What `gatherImages` did last for a document, to be taken back should the save fail. */
 const gathered = new Map<string, FileMove[]>()
 /**
- * Brings what a document shows from the folder of older versions, and from one with a name the document had before, into the
- * folder where its files go today. `ask` is told how many there are, how many of them others use too, and how many lie elsewhere.
+ * Brings what a document shows into the folder where its files go today, wherever it lies. `ask` is told how many there are, how
+ * many of them others use too, and which come from folders that are not the document's own, with their names: a program may go on
+ * writing there. It says whether they are moved, only copied, or neither.
  */
-export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge['gatherImages']>[0], root: string | null, ask: (folder: string, all: number, copies: number, left: number) => Promise<boolean>): ReturnType<Bridge['gatherImages']> {
+export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge['gatherImages']>[0], root: string | null, ask: (folder: string, all: number, copies: number, far: number, places: string[]) => Promise<'move' | 'copy' | null>): ReturnType<Bridge['gatherImages']> {
   const folder = targetFolder(docPath, copyTo)
   const [dir, goals] = [dirname(docPath), foldersOf(docPath, copyTo).slice(0, 2)]
   if (!folder || !goals.length) return { moves: [], message: tr('偏好设置里没有指定文档旁边的图片文件夹。', 'The preferences name no folder for images beside the document.') }
@@ -548,11 +550,11 @@ export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge
   const sources = [OLD_FOLDER, ...await otherNames(docPath, copyTo, text)].map((d) => resolve(dir, d))
   const found = new Map<string, FileMove>()
   const taken = new Set<string>()
-  let left = 0
+  const far = new Map<string, string>()
   for (const { src, fixed } of items) {
     const path = localPath(src, docPath)
     if (!path || !reachable(path) || found.has(path.toLowerCase()) || goals.some((d) => inside(path, d)) || !existsSync(path)) continue
-    if (!sources.some((d) => same(d, dirname(path)))) { left++; continue }
+    if (!sources.some((d) => same(d, dirname(path)))) far.set(path.toLowerCase(), dirname(path))
     const into = isWave(path) ? folderBeside(folder) : folder
     const at = (i: number) => join(into, stemOf(path) + (i ? `-${i}` : '') + extname(path))
     let i = 0
@@ -560,13 +562,15 @@ export async function gatherImages({ docPath, copyTo, items }: Parameters<Bridge
     taken.add(at(i).toLowerCase())
     found.set(path.toLowerCase(), { from: path, to: at(i), copy: fixed })
   }
-  const elsewhere = left ? tr(`有 ${left} 个文件在别的文件夹里，没有动。`, `${left} files lie in other folders and were left there.`) : ''
-  if (!found.size) return { moves: [], message: elsewhere || tr('这篇文档的图片都已经在自己的文件夹里了。', 'The images of this document are in its folder already.') }
+  if (!found.size) return { moves: [], message: tr('这篇文档的图片都已经在自己的文件夹里了。', 'The images of this document are in its folder already.') }
   const shared = await usedElsewhere(docPath, [...found.values()].map((m) => m.from), root)
-  const moves = [...found.values()].map((m) => ({ ...m, copy: m.copy || shared.has(m.from.toLowerCase()) }))
+  let moves = [...found.values()].map((m) => ({ ...m, copy: m.copy || shared.has(m.from.toLowerCase()) }))
   const named = relative(dir, namedFolder(docPath, copyTo) ?? folder)
-  if (!await ask(named.split(sep).join('/'), moves.length, moves.filter((m) => m.copy).length, left)) return { moves: [] }
-  const done = await moveAlong(moves, docPath)
+  const places = [...new Map([...far.values()].map((d) => [d.toLowerCase(), relative(dir, d).split(sep).join('/')])).values()]
+  const way = await ask(named.split(sep).join('/'), moves.length, moves.filter((m) => m.copy).length, far.size, places)
+  if (!way) return { moves: [] }
+  if (way === 'copy') moves = moves.map((m) => ({ ...m, copy: true }))
+  const done = await moveAlong(moves, docPath, [...far.values()])
   gathered.set(docPath.toLowerCase(), done)
   const failed = moves.length - done.length
   return { moves: done.map((m) => ({ from: m.from, to: m.to })), ...(failed ? { message: tr(`有 ${failed} 个文件没能移动`, `${failed} files could not be moved`) } : {}) }
