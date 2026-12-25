@@ -5,6 +5,7 @@ const dir = 'resources/themes/'
 const vars = (css: string) => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
 const [lightCss, darkCss] = readFileSync('src/renderer/styles/content.css', 'utf8').split(':root:where(.dark-paper)')
 const base = vars(lightCss)
+const remark = [...readFileSync('src/renderer/styles/editor.css', 'utf8').matchAll(/--remark: (#\w+)/g)].map((m) => m[1])
 
 const rgb = (hex: string) => (hex.length === 4 ? [...hex.slice(1)].map((c) => c + c) : hex.slice(1).match(/../g)!).map((h) => parseInt(h, 16) / 255)
 const luminance = (hex: string) => {
@@ -38,6 +39,8 @@ describe('built-in themes', () => {
       at('--active-file-text-color', '--active-file-bg-color', 7)
       for (const kind of ['note', 'tip', 'important', 'warning', 'caution']) at('--alert-' + kind, '--bg-color', 4.5)
       at('--md-char-color', '--bg-color', 2.9)
+      v['--remark'] ??= remark[/color-scheme: dark/.test(css) || !file.endsWith('.css') ? 1 : 0]
+      at('--remark', '--bg-color', 4.5)
       for (const k of Object.keys(base).filter((x) => x.startsWith('--syn-'))) at(k, '--code-bg-color', k === '--syn-comment' ? 3.5 : 4)
     })
   }

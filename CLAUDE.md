@@ -108,6 +108,10 @@ One window shows several documents, with one `Editor` for all of them. `App.tab`
 - Choosing a version moves nothing: the bar lies over the margin above the text (`COVER` in `editor.ts` is its height), `#content` always keeps room for a scroll bar, and `keepStill` finds a block that is the same in both texts and puts it where it was.
 - `Editor.replaceText` keeps the `origin` of the text it replaces (`past`), so that undoing a restore writes untouched blocks back verbatim.
 
+### Notes in the margin
+
+Of a comment (`<!-- … -->`) only a ring stays in the text; its words, and the footnotes, stand beside the text in a layer of their own (`#margin`, `editor/margin.ts`), a sibling of `#write`. `remarkOf` in `remarks.ts` decides what is a note: comments for programs (`<!-- more -->`, `<!-- prettier-ignore -->`) stay as they are. `Margin.place` puts the notes near the window beside their `ANCHORS` in the page, and runs before the frame is painted: at a change of size in a `ResizeObserver`, after an edit in the next frame. The text moves to the left if it must, by `margin-left` on `#write`, and never changes its width, so no line wraps anew. Where there is no room the layer is empty and `footnoteTips` in `app.ts` shows the same at the ring. With an earlier version in view the text stays where it was even if that version has no notes.
+
 ### Proofreading
 
 `editor/proof.ts` (pure, once per block) finds what is wrong with the punctuation, the spaces, the brackets and the words of a Chinese text; `ui/proof.ts` is the list in the side bar, `proof-marks.ts` underlines the same in the text. The rules read `Prose`: the text without its signs, a formula or code being one `OBJECT`, with the place of each letter in the Markdown. An issue without `edits` can only be ignored, and none is changed but by the user, one at a time. A rule that is wrong often is worse than none: try a new one on real documents, and put what it must leave alone in `tests/unit/proof.test.ts`. An issue is remembered as ignored by its words and those around it (`id`), because places change.

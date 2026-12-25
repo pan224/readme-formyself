@@ -17,6 +17,8 @@ import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
 import { refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
+import { escapeHtml } from './editor/entities'
+import { insertRemark, NEW_REMARK } from './editor/margin'
 import { basename, dirname, isInside, linkAddress, relativePath, stem } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
@@ -1058,10 +1060,12 @@ export class App {
     const tip = h('div', { className: 'md-tip', hidden: true })
     document.body.append(tip)
     $('content').addEventListener('mouseover', (e) => {
-      const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref], .md-ref[data-href]')
-      if (!ref) { tip.hidden = true; return }
+      const ref = (e.target as HTMLElement).closest<HTMLElement>('.md-footnote[data-ref], .md-ref[data-href], .md-remark')
+      if (!ref || this.editor.margin.has(ref)) { tip.hidden = true; return }
       let html = ''
-      if (ref.matches('.md-ref')) html = this.editor.formula(ref.dataset.ref!)
+      tip.classList.toggle('md-tip-remark', ref.matches('.md-remark'))
+      if (ref.matches('.md-remark')) html = escapeHtml(ref.dataset.note!)
+      else if (ref.matches('.md-ref')) html = this.editor.formula(ref.dataset.ref!)
       else this.editor.view.state.doc.descendants((x) => {
         if (x.type === n.footnote_def && x.attrs.label === ref.dataset.ref) {
           x.descendants((c) => { if (c.isTextblock) html += `<p>${renderInline(c.textContent, this.editor.htmlOptions(false, (s) => this.editor.src(s)))}</p>`; return !c.isTextblock })
@@ -1250,6 +1254,13 @@ export class App {
     code: this.wrap('`', '`', either('code', 'code'), { solid: true }),
     inlineMath: this.wrap('$', '$', either('math'), { solid: true }),
     comment: this.wrap('<!--', '-->', () => false, { solid: true }),
+    remark: () => {
+      const cm = this.editor.source
+      if (!cm) return this.editor.run(insertRemark(this.editor))
+      const at = cm.state.selection.main.to
+      cm.dispatch({ changes: { from: at, insert: NEW_REMARK }, selection: { anchor: at + 5 }, scrollIntoView: true, userEvent: 'input' })
+      cm.focus()
+    },
     underline: this.html('u', 'ins'),
     // With the Markdown extension turned off, fall back to HTML that every renderer understands.
     highlight: () => (this.settings.highlight ? this.wrap('==', '==', either('mark', 'mark'), { tag: 'mark' }) : this.html('mark'))(),
@@ -1506,7 +1517,7 @@ export class App {
       { label: tr('段落', 'Paragraph'), submenu: [...[1, 2, 3, 4, 5, 6].map(heading), { id: 'paragraph', label: tr('段落', 'Paragraph') }, { separator: true }, ...alignItems, { separator: true },
         { id: 'quote', label: tr('引用', 'Quote') }, { id: 'orderedList', label: tr('有序列表', 'Ordered List') }, { id: 'bulletList', label: tr('无序列表', 'Unordered List') }, { id: 'taskList', label: tr('任务列表', 'Task List') }] },
       { label: tr('插入', 'Insert'), submenu: [
-        { id: 'localImage', label: tr('图像…', 'Image…') }, { id: 'footnote', label: tr('脚注', 'Footnote') }, { id: 'linkRef', label: tr('链接引用', 'Link Reference') }, { id: 'hr', label: tr('水平分割线', 'Horizontal Line') }, { separator: true },
+        { id: 'localImage', label: tr('图像…', 'Image…') }, { id: 'footnote', label: tr('脚注', 'Footnote') }, { id: 'remark', label: tr('批注', 'Note to Myself') }, { id: 'linkRef', label: tr('链接引用', 'Link Reference') }, { id: 'hr', label: tr('水平分割线', 'Horizontal Line') }, { separator: true },
         { id: 'table', label: tr('表格', 'Table') }, { id: 'codeBlock', label: tr('代码块', 'Code Fences') }, { id: 'mathBlock', label: tr('公式块', 'Math Block') }, { id: 'toc', label: tr('内容目录', 'Table of Contents') }, { id: 'frontMatter', label: 'YAML Front Matter' }, { separator: true },
         { id: 'insertBefore', label: tr('段落（上方）', 'Paragraph (before)') }, { id: 'insertAfter', label: tr('段落（下方）', 'Paragraph (after)') }] }
     ]

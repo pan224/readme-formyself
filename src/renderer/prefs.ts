@@ -125,6 +125,8 @@ const pages: [string, () => HTMLElement[]][] = [
     title(tr('语法扩展', 'Syntax Extensions')),
     check('inlineMath', tr('内联公式', 'Inline math'), '$x^2$'), check('subscript', tr('下标', 'Subscript'), 'H~2~O'), check('superscript', tr('上标', 'Superscript'), 'X^2^'), check('highlight', tr('高亮', 'Highlight'), '==key=='),
     check('diagrams', tr('图表', 'Diagrams'), 'mermaid, flow, sequence'), check('alerts', tr('警告框', 'Alerts'), '> [!NOTE]'),
+    title(tr('批注和脚注', 'Notes')),
+    check('marginNotes', tr('显示在页边', 'Show them in the margin'), tr('注释 <!-- … --> 在正文里只留一个朱红小圈，内容写在页边；窗口窄时把鼠标停在圈上看。导出时不带批注。', 'Of a comment <!-- … --> only a small red ring stays in the text, and its words are in the margin. In a narrow window, point at the ring. Comments are never exported.')),
     title(tr('公式', 'Formulas')),
     check('numberAllMath', tr('给所有公式块编号', 'Number all formula blocks'), tr('关闭时只给写了 \\label{…} 的公式和 align、equation 等环境编号。正文里用 \\eqref{…} 引用。', 'Otherwise only formulas with \\label{…} and environments like align and equation have a number. Refer to one with \\eqref{…}.')),
     title(tr('写入风格', 'Written Style')),

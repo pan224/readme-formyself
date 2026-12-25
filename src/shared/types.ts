@@ -18,6 +18,8 @@ export interface Settings {
   pictureCaptions: boolean
   /** All formulas in blocks have a number, not only those with a `\label` or in an environment that gives one. */
   numberAllMath: boolean
+  /** Comments and footnotes beside the text. */
+  marginNotes: boolean
   /** What happens to links when the document they lead to is renamed or moved. */
   linksOnMove: 'ask' | 'always' | 'never'
   // Appearance

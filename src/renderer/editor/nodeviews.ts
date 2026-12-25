@@ -14,6 +14,7 @@ import { tocHtml } from './html'
 import { later } from './later'
 import { n, schema } from './schema'
 import { isReadOnly } from './read-only'
+import { REMARK_DRAWN, remarkOf, remarkRing } from './remarks'
 import { equationsOf } from './equation-numbers'
 import { equationAt, texOf, withRefs } from './equations'
 import { DIAGRAMS } from './diagrams'
@@ -22,7 +23,7 @@ import type { PathContext } from './paths'
 import { tr } from '../../shared/i18n'
 
 export interface NodeViewContext {
-  settings(): { indentSize: number; codeLineNumbers: boolean; codeWrap: boolean; diagrams: boolean; autoPairBrackets: boolean }
+  settings(): { indentSize: number; codeLineNumbers: boolean; codeWrap: boolean; diagrams: boolean; marginNotes: boolean; autoPairBrackets: boolean }
   dark(): boolean
   paths(): PathContext
   headings(): Heading[]
@@ -350,6 +351,10 @@ export class SourceBlockView implements NodeView {
         if (text.trim()) el.innerHTML = renderMath(withRefs(this.drawnTex, equationsOf(this.view.state).labels), true, true)
         else el.textContent = mathPlaceholder()
       } else if (this.node.type === n.html_block) {
+        const note = this.ctx.settings().marginNotes ? remarkOf(text) : null
+        this.dom.classList.toggle('md-remark-block', note !== null)
+        el.classList.remove('md-preview-source')
+        if (note !== null) { el.replaceChildren(remarkRing(note)); el.dispatchEvent(new Event(REMARK_DRAWN, { bubbles: true })); return }
         el.replaceChildren(renderHtmlBlock(text, this.ctx.paths()))
         const invisible = !el.textContent!.trim() && !el.querySelector('img,video,audio,iframe,hr,svg,input')
         el.classList.toggle('md-preview-source', invisible)

@@ -20,6 +20,7 @@ import { captionOf, figureWord, placeImage, type Caption } from './picture'
 import { hasInline, isSourceBlock, n } from './schema'
 import { linkDefs } from './parse'
 import { isReadOnly } from './read-only'
+import { remarkOf, remarkRing } from './remarks'
 import { renderMath, safeStyle } from './render'
 import { styleAttrs } from './html'
 import { tr as t } from '../../shared/i18n'
@@ -29,6 +30,8 @@ export interface LiveContext {
   src(src: string): string
   /** What is done with pictures beyond showing them. */
   pictures(): { onPaper: boolean; captions: boolean }
+  /** Of a comment only a ring is left in the text, see margin.ts. */
+  remarks(): boolean
 }
 
 const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
@@ -189,6 +192,23 @@ function inlineMath(tex: string, display: boolean) {
 }
 
 /** The number of a formula, in the place of its label. */
+function remarkWidget(note: string) {
+  return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
+    const el = remarkRing(note)
+    el.addEventListener('mousedown', (e) => {
+      const pos = getPos()
+      if (e.button !== 0 || pos === undefined) return
+      e.preventDefault()
+      view.focus()
+      // Behind its last word.
+      const { doc } = view.state
+      const end = /\s*-->$/.exec(doc.textBetween(Math.max(doc.resolve(pos).start(), pos - 20), pos))?.[0].length ?? 3
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, pos - end)))
+    })
+    return el
+  }
+}
+
 function refWidget(label: string, brackets: boolean, source: string) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const el = document.createElement('span')
@@ -299,8 +319,13 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
           inline(x.from, x.openEnd, { class: marker })
           break
         case 'comment':
-          inline(x.from, x.to, { class: 'md-comment', spellcheck: 'false' })
+{
+          const note = ctx.remarks() ? remarkOf(text.slice(x.from, x.to)) : null
+          if (note === null) { inline(x.from, x.to, { class: 'md-comment', spellcheck: 'false' }); break }
+          inline(x.from, x.to, open ? { class: 'md-remark-src', 'data-note': note, spellcheck: 'false' } : { class: 'md-hide' })
+          if (!open) wid(x.to, `z:${note}`, remarkWidget(note))
           break
+        }
         case 'break':
           inline(x.from, x.to, { class: 'md-meta md-softbreak' })
           break

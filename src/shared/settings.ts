@@ -9,6 +9,7 @@ export const defaultSettings: Settings = {
   keepHistory: true,
   linksOnMove: 'ask',
   numberAllMath: false,
+  marginNotes: true,
   picturesOnPaper: true,
   pictureCaptions: true,
   colorMode: 'system',

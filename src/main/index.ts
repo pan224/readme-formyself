@@ -128,6 +128,7 @@ const mainCommands: Record<string, (w: Win | undefined, arg: unknown) => unknown
     if (chosen) { applySettings({ wordTemplate: chosen }); refreshMenu() }
   },
   toggleSpellcheck: () => applySettings({ spellcheck: !settings.spellcheck }),
+  toggleMarginNotes: () => applySettings({ marginNotes: !settings.marginNotes }),
   openThemeFolder: () => shell.openPath(userDir('themes')),
   openConfig: () => shell.openPath(ensureConfFile()),
   emojiPanel: () => app.showEmojiPanel(),

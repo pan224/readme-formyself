@@ -106,7 +106,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('任务状态', 'Task Status'), [cmd('taskToggle', tr('切换任务状态', 'Toggle Task Status')), cmd('taskDone', tr('标记为已完成', 'Mark as Complete')), cmd('taskUndone', tr('标记为未完成', 'Mark as Incomplete'))]),
       sub(tr('列表缩进', 'List Indentation'), [cmd('indent', tr('增加缩进', 'Indent')), cmd('outdent', tr('减少缩进', 'Outdent'))]), sep,
       cmd('insertBefore', tr('在上方插入段落', 'Insert Paragraph Before')), cmd('insertAfter', tr('在下方插入段落', 'Insert Paragraph After')), sep,
-      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), sep,
+      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), cmd('remark', tr('批注', 'Note to Myself')), sep,
       cmd('hr', tr('水平分割线', 'Horizontal Line')), cmd('toc', tr('内容目录', 'Table of Contents')), cmd('frontMatter', 'YAML Front Matter')
     ]),
     sub(tr('格式(&O)', 'F&ormat'), [
@@ -132,7 +132,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('clearFormat', tr('清除样式', 'Clear Format'))
     ]),
     sub(tr('视图(&V)', '&View'), [
-      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible), check('toggleToolbox', tr('展开工具箱', 'Open Toolbox'), m?.toolboxVisible), check('toggleToolStrip', tr('工具箱收起后留一列按钮', 'Keep a Strip When the Toolbox Is Folded'), settings.toolboxStrip), sep,
+      check('toggleSidebar', tr('显示侧边栏', 'Show Sidebar'), m?.sidebarVisible), check('toggleToolbox', tr('展开工具箱', 'Open Toolbox'), m?.toolboxVisible), check('toggleToolStrip', tr('工具箱收起后留一列按钮', 'Keep a Strip When the Toolbox Is Folded'), settings.toolboxStrip), check('toggleMarginNotes', tr('批注和脚注显示在页边', 'Notes in the Margin'), settings.marginNotes), sep,
       radio('outline', tr('大纲', 'Outline'), m?.sidebarMode === 'outline'),
       radio('fileList', tr('文档列表', 'Articles'), m?.sidebarMode === 'files' && m.fileView === 'list'),
       radio('fileTree', tr('文件树', 'File Tree'), m?.sidebarMode === 'files' && m.fileView === 'tree'),

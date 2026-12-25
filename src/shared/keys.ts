@@ -67,6 +67,7 @@ export const defaultKeys: Record<string, string> = {
   link: 'Ctrl+K',
   image: 'Ctrl+Shift+I',
   clearFormat: 'Ctrl+\\',
+  remark: 'Ctrl+Alt+M',
 
   toggleSidebar: 'Ctrl+Shift+L',
   toggleToolbox: 'Ctrl+Shift+B',

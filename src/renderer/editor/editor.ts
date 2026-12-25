@@ -21,6 +21,7 @@ import { equationNumbers, equationsOf } from './equation-numbers'
 import { collectEquations, equationAt, equationId, texOf, withRefs } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
+import { Margin } from './margin'
 import { proofread, type Issue } from './proof'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { collectThings, type Thing } from './things'
@@ -157,8 +158,18 @@ export class Editor implements LiveContext {
     this.origin = origin
     this.savedDoc = doc
     this.view = this.makeView(mount, this.freshState(doc))
-    this.offscreen = new Offscreen(content, this.view.dom, (change) => (this.view as unknown as { domObserver: { stopped(f: () => void): void } }).domObserver.stopped(change))
+    this.offscreen = new Offscreen(content, this.view.dom, (change) => this.unnoticed(change))
     this.addresses = new AddressHistory(content, (src) => localFile(src, this.paths()))
+    this.margin = new Margin(content, {
+      view: () => this.view,
+      inlineOptions: () => this.inlineOptions(),
+      on: () => this.remarks() && !this.source,
+      fixed: () => this.peeking,
+      render: (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))),
+      openLink: (href) => host.openLink(href),
+      unnoticed: (change) => this.unnoticed(change)
+    })
+    this.margin.use(this.view.dom)
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
       if (e.target !== content && e.target !== this.view.dom) return
@@ -172,6 +183,10 @@ export class Editor implements LiveContext {
       this.view.focus()
     })
   }
+
+  private unnoticed(change: () => void): void { (this.view as unknown as { domObserver: { stopped(f: () => void): void } }).domObserver.stopped(change) }
+  /** For the live preview, see `LiveContext`. */
+  remarks(): boolean { return this.host.settings().marginNotes }
 
   private makeView(mount: HTMLElement, state: EditorState): EditorView {
     const { host } = this
@@ -197,6 +212,7 @@ export class Editor implements LiveContext {
         if (tr.scrolledIntoView) this.offscreen.arrived()
         if (changed) { this.offscreen.edited(state.doc, before.doc); this.updateHeadings() }
         if (changed || !state.selection.eq(before.selection)) {
+          this.margin?.placeSoon()
           if (this.typewriter && !tr.getMeta('pointer') && (changed || host.settings().typewriterAlwaysCenter)) this.centerCaret()
           host.onChange(changed)
         }
@@ -232,6 +248,7 @@ export class Editor implements LiveContext {
 
   inlineOptions() { return inlineOptions(this.view.state, this) }
 
+  readonly margin: Margin
   readonly addresses: AddressHistory
   /** See `PathContext.versions`. */
   readonly imageVersions = new Map<string, number>()
@@ -466,6 +483,7 @@ export class Editor implements LiveContext {
     })
     this.offscreen.built()
     this.coming = null
+    this.margin.place()
   }
 
   /**
@@ -603,6 +621,7 @@ export class Editor implements LiveContext {
     if (old.dom.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
     old.dom.replaceWith(dom)
     this.offscreen.use(dom)
+    this.margin.use(dom)
     if (!keep) { old.destroy(); return }
     // Lets its tools notice that it is out of the window.
     old.updateState(old.state)
@@ -948,6 +967,7 @@ export class Editor implements LiveContext {
     refreshLive(this.view)
     refreshSourceBlocks()
     this.offscreen.measureSoon()
+    this.margin.placeSoon()
     this.updateHeadings()
     this.view.dom.spellcheck = this.host.settings().spellcheck
     this.source?.dispatch({ effects: this.sourceOptions.reconfigure(this.sourceExtensions()) })

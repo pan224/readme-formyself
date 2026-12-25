@@ -10,6 +10,33 @@
 #write a .md-meta, #write .md-meta { text-decoration: none; font-weight: 400; font-style: normal; }
 .md-image-src { scroll-margin: 40px; word-break: break-all; font-size: .9em; }
 .md-comment { color: var(--meta-content-color); opacity: .75; font-size: .9em; }
+/* Notes in the margin: cinnabar, the colour of the old readers' brush. A note leaves a ring in the text. */
+:root { --remark: #b3372a; --remark-font: "Sitka Text", Cambria, KaiTi, STKaiti, serif; }
+.dark { --remark: #ec7a66; }
+.md-remark { display: inline-block; width: 7px; height: 7px; margin: 0 3px 0 2px; border: 1.6px solid var(--remark); border-radius: 50%; vertical-align: .55em; cursor: pointer; }
+/* Easier to hit than it looks. */
+.md-remark::after { content: ''; display: block; margin: -7px; padding: 10px; }
+.md-remark.md-pointed { background: var(--remark); }
+.md-remark-src { color: var(--remark); font-family: var(--remark-font); }
+#write .md-remark-block:not(.md-editing) { margin-block: -.1em; line-height: 1.2; }
+sup.md-footnote.md-pointed { color: var(--remark); }
+#margin { position: absolute; top: 0; height: 0; pointer-events: none; user-select: none; }
+#margin > * { position: absolute; left: 0; right: 0; pointer-events: auto; cursor: default; }
+#margin p { margin: 0; overflow-wrap: anywhere; text-autospace: normal; }
+.margin-remark { padding-left: 13px; border-left: 1.5px solid var(--remark); color: var(--remark); font: 15.5px/1.62 var(--remark-font); }
+.margin-remark > p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 8; white-space: pre-line; cursor: text; }
+.margin-remark.now { border-left-width: 3px; padding-left: 11.5px; }
+.margin-remark > button { position: absolute; left: -12px; top: 0; width: 23px; height: 23px; padding: 0; color: var(--remark); background: var(--bg-color); border: 1px solid currentColor; border-radius: 50%; opacity: 0; cursor: pointer; }
+.margin-remark > button::after { content: ''; display: block; width: 5px; height: 9px; margin: 1px auto 0; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(42deg); }
+.margin-remark:hover > button, .margin-remark > button:focus-visible { opacity: 1; }
+.margin-remark > button:hover { color: var(--bg-color); background: var(--remark); border-color: var(--remark); }
+.margin-footnote { padding-left: 15px; color: var(--meta-content-color); font: 13px/1.7 var(--ui-font); }
+.margin-footnote.on { color: var(--text-color); }
+.margin-footnote > b { position: absolute; left: 0; top: -2px; font-size: 10.5px; }
+.margin-footnote :is(img, svg) { max-width: 100%; }
+.margin-footnote a { color: inherit; cursor: pointer; }
+.on-focus-mode #margin > :not(.now, .on) { opacity: .28; transition: opacity .15s; }
+.md-tip-remark { color: var(--remark); font: 15.5px/1.62 var(--remark-font); white-space: pre-line; }
 .md-html-tag { font-size: .9em; font-family: var(--monospace); }
 #write a.md-link { cursor: pointer; }
 .md-link > a { color: inherit; }

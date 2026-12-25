@@ -10,6 +10,7 @@ import type { EditorView } from 'prosemirror-view'
 import { ancestor, insertBlock, makeTable, splitInline, table, tableEnter } from './commands'
 import type { InlineNode } from './inline'
 import { treeAt, type LiveContext } from './live'
+import { leaveRemark } from './margin'
 import { liveKey } from './live-key'
 import { alertMarker, parseMarkdown } from './parse'
 import { hasInline, isSourceBlock, n, textNodes } from './schema'
@@ -340,6 +341,7 @@ const enterOverBlocks: Command = (state, dispatch) => {
 export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
   const afterSplit = chainCommands(tableEnter, splitListItem(n.list_item, { checked: null }), liftListItemIfEmpty, createParagraphNear, liftEmptyBlock, splitBlock)
   const enter: Command = (state, dispatch, view) => {
+    if (ctx.remarks() && leaveRemark(ctx)(state, dispatch)) return true
     if (enterOverBlocks(state, dispatch) || enterBlock(state, dispatch, view)) return true
     if (splitInline(ctx)(state, dispatch, view)) return true
     return keepTask(afterSplit)(view ? view.state : state, dispatch, view)
