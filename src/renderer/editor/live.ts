@@ -14,7 +14,7 @@ import { leadsToDoc } from './doc-links'
 import { mentionsRef, NO_EQUATIONS, withRefs } from './equations'
 import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions, type LinkRef } from './inline'
 import { later } from './later'
-import { liveKey, type LiveState } from './live-key'
+import { liveKey, pickedKey, type LiveState } from './live-key'
 import { groundOf, knownGround, printOn, saysHow } from './paper'
 import { perBlock } from './per-block'
 import { captionOf, figureWord, isAlone, placeImage, type Caption } from './picture'
@@ -159,7 +159,9 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
       const pos = getPos()
       if (pos === undefined) return
       view.focus()
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+      // One without an address asks for it: the caret goes to where it belongs.
+      const asks = !href && view.state.doc.textBetween(pos - 1, pos) === ')'
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, asks ? pos - 1 : pos)).setMeta(pickedKey, !!href && view.editable))
       // The source appears above the image, which may be taller than the window.
       let source = wrap.previousElementSibling
       while (source && !source.matches('.md-image-src')) source = source.previousElementSibling
@@ -529,7 +531,7 @@ export const focusMarks = (ctx: LiveContext): Plugin => new Plugin({
       const node = state.selection as unknown as { node?: PMNode }
       if (node.node) out.push(Decoration.node(state.selection.from, state.selection.to, { class: 'md-focus' }, { focus: true }))
       else if ($head.depth > 0 && !(isSourceBlock($head.parent) && !$anchor.sameParent($head))) {
-        out.push(Decoration.node($head.before(), $head.after(), { class: 'md-focus' }, { focus: true }))
+        out.push(Decoration.node($head.before(), $head.after(), { class: pickedKey.getState(state) ? 'md-focus md-picked' : 'md-focus' }, { focus: true }))
         if ($head.depth > 1) out.push(Decoration.node($head.before(1), $head.after(1), { class: 'md-focus-container' }))
       }
       const doc = state.doc

@@ -14,6 +14,8 @@ import { inComment } from './remarks'
 import { hasInline, n, schema, textNodes } from './schema'
 import { movedAddress } from './paths'
 import { mapAddresses, waveEdit } from '../../shared/addresses'
+import { pickedKey } from './live-key'
+import { deletePicked } from './picked'
 import { changeCells, deleteSelected, selectLine } from './commands'
 import type { Settings } from '../../shared/types'
 
@@ -341,13 +343,14 @@ export function clipboard(ctx: ClipboardContext): Plugin {
   const copy = (view: EditorView, e: ClipboardEvent, cut: boolean): boolean => {
     const data = e.clipboardData
     if (!data || inSource(view, e)) return false
-    if (view.state.selection.empty) {
+    const picked = pickedKey.getState(view.state)
+    if (view.state.selection.empty && !picked) {
       if (!ctx.settings().copyWholeLine) return false
       selectLine(view.state, view.dispatch)
       if (view.state.selection.empty) return false
     }
     e.preventDefault()
-    const state = own(view.state, ctx.later?.() ?? [])
+    const state = own(picked ? view.state.apply(view.state.tr.setSelection(TextSelection.create(view.state.doc, picked.from, picked.to))) : view.state, ctx.later?.() ?? [])
     if (state.selection.empty) return true
     const markdown = selectionMarkdown(state, ctx.serialize())
     const doc = selectionDoc(state)
@@ -357,7 +360,8 @@ export function clipboard(ctx: ClipboardContext): Plugin {
     // Part of one block is copied as text, without the list item, quote or heading around it.
     const slice = doc ? endingInText(state.selection.content()) : state.doc.slice(state.selection.from, state.selection.to)
     data.setData(MIME, JSON.stringify({ slice: slice.toJSON(), markdown, ...ctx.place() } satisfies Own))
-    if (cut) deleteSelected(view.state, view.dispatch)
+    if (cut && picked) view.dispatch(deletePicked(view.state)!)
+    else if (cut) deleteSelected(view.state, view.dispatch)
     return true
   }
 

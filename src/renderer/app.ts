@@ -10,6 +10,7 @@ import { countChars } from '../shared/count'
 import { tr } from '../shared/i18n'
 import { readable } from '../shared/outline'
 import * as cmd from './editor/commands'
+import { pickedKey } from './editor/live-key'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor, type InView, type Place, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
@@ -1763,7 +1764,7 @@ export class App {
     if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
     const image = (e.target as HTMLElement).closest<HTMLElement>('.md-image')
-    if (image) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(image, 0))))
+    if (image) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(image, 0))).setMeta(pickedKey, true))
     const sel = view.state.selection
     const inTable = !!cmd.ancestor(sel.$from, (x) => x.type === n.table)
     const link = this.linkAtCaret()
@@ -1781,7 +1782,7 @@ export class App {
         { id: 'imageSyntax', label: tr('切换图片语法', 'Switch Image Syntax') }, { id: 'imageCopyTo', label: tr('复制图片到…', 'Copy Image To…') }, { id: 'imageMoveTo', label: tr('重命名/移动图片到…', 'Rename / Move Image To…') },
         { id: 'imageReveal', label: tr('打开图片位置', 'Open Image Location') }, { id: 'imageDelete', label: tr('删除图片文件', 'Delete Image File') }, { separator: true }] : []),
       ...(link ? [{ id: 'openLink', label: tr('打开链接', 'Open Link') }, { id: 'copyLink', label: tr('复制链接地址', 'Copy Link Address') }, { separator: true }] : []),
-      { role: 'cut', label: tr('剪切', 'Cut'), enabled: has }, { role: 'copy', label: tr('复制', 'Copy'), enabled: has }, { role: 'paste', label: tr('粘贴', 'Paste') },
+      { role: 'cut', label: tr('剪切', 'Cut'), enabled: has || !!image }, { role: 'copy', label: tr('复制', 'Copy'), enabled: has || !!image }, { role: 'paste', label: tr('粘贴', 'Paste') },
       { label: tr('复制/粘贴为…', 'Copy / Paste as…'), submenu: [
         { id: 'copyPlain', label: tr('复制为纯文本', 'Copy as Plain Text'), enabled: has }, { id: 'copyMarkdown', label: tr('复制为 Markdown', 'Copy as Markdown'), enabled: has },
         { id: 'copyHtml', label: tr('复制为 HTML 代码', 'Copy as HTML Code'), enabled: has }, { id: 'pastePlain', label: tr('粘贴为纯文本', 'Paste as Plain Text') }] }, { separator: true },

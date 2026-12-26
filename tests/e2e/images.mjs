@@ -193,31 +193,106 @@ await suite('images', {
     await save(t)
     assert.deepEqual(await widths(t), [11, 33, 11])
   },
-  'a click on a picture shows which one it is and where the caret is': async (t) => {
-    const at = () => t.page.evaluate(() => {
-      const s = getSelection()
+  'a click chooses the whole picture, and its source only once the caret is in there': async (t) => {
+    const look = () => t.page.evaluate(() => {
+      const { anchorNode: x, anchorOffset: i } = getSelection()
+      const caret = getComputedStyle(x.parentElement).caretColor !== 'rgba(0, 0, 0, 0)'
+      const framed = [...document.querySelectorAll('#write .md-image')].map((m) => getComputedStyle(m).outlineStyle === 'solid')
+      if (x.nodeType !== 3 || !i) return { caret, framed }
       const r = document.createRange()
-      const { anchorNode: x, anchorOffset: i } = s
-      if (x.nodeType !== 3 || !i) return null
       r.setStart(x, i - 1); r.setEnd(x, i)
-      const [a, b] = [r.getBoundingClientRect(), x.parentElement.nextElementSibling.getBoundingClientRect()]
-      return { behind: r.toString(), above: a.height > 0 && a.bottom <= b.top + 1, framed: [...document.querySelectorAll('#write .md-image')].map((m) => getComputedStyle(m).outlineStyle === 'solid') }
+      const [a, b] = [r.getBoundingClientRect(), x.parentElement.nextElementSibling?.getBoundingClientRect()]
+      return { caret, framed, behind: r.toString(), above: a.height > 0 && a.bottom <= b?.top + 1 }
     })
+    const first = () => t.page.locator('#write .md-image').first().click()
     for (const [source, last] of [['![猫](pics/猫.svg)', ')'], ['<img src="pics/猫.svg" width="50%" />', '>']]) {
       for (const [before, after] of [['', ''], ['前面 ', ' 后面'], ['', '<!-- 换一张 -->']]) {
-        await t.load(`上\n\n${before}${source}${after}\n\n![狗](pics/狗.svg)\n\n下\n`)
-        await t.page.locator('#write .md-image').first().click()
-        assert.deepEqual(await at(), { behind: last, above: before === '', framed: [true, false] }, source + after)
-        // Nothing stays behind of what is drawn, wherever the text goes.
+        const md = (x) => `上\n\n${before}${x}${after}\n\n![狗](pics/狗.svg)\n\n下\n`
+        const what = source + after
+        await t.load(md(source))
+        await first()
+        assert.deepEqual((({ caret, framed }) => ({ caret, framed }))(await look()), { caret: false, framed: [true, false] }, what)
+        // Up or left, or a click at the end of the source, and it is the source that is meant.
+        for (const into of [() => t.press('ArrowLeft'), () => t.press('ArrowUp'), async () => {
+          const at = await t.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.md-image-src')); const b = [...r.getClientRects()].at(-1); return [b.right - 1, b.top + b.height / 2] })
+          await t.page.mouse.click(...at)
+        }]) {
+          await first()
+          assert.equal((await look()).caret, false, what)
+          await into()
+          assert.deepEqual(await look(), { caret: true, framed: [false, false], behind: last, above: before === '' }, what)
+        }
+        await t.press('Backspace')
+        assert.equal(await t.text(), md(source.slice(0, -1)), what)
+        await t.press('Control+z')
+        // Typing goes below it, and nothing stays behind of what is drawn, wherever the text goes.
+        await first()
         await t.type('字')
-        assert.equal(await t.text(), `上\n\n${before}${source}字${after}\n\n![狗](pics/狗.svg)\n\n下\n`)
-        assert.equal((await widths(t)).length, 2)
+        assert.equal(await t.text(), md(source + '字'), what)
+        assert.deepEqual((await look()).framed, [false, false])
         await t.press('Backspace', 'Enter')
         assert.equal((await widths(t)).length, 2)
         await t.press('ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown')
         assert.equal((await widths(t)).length, 2)
+        for (const key of ['Backspace', 'Delete']) {
+          await t.load(md(source))
+          await first()
+          await t.press(key)
+          assert.equal(await t.text(), md(''), key + what)
+          assert.deepEqual(await widths(t), [12])
+          // Brought back it is chosen again, and the same key takes it away again.
+          await t.press('Control+z')
+          assert.equal(await t.text(), md(source), what)
+          assert.deepEqual(await look().then((x) => [x.caret, x.framed]), [false, [true, false]], what)
+          await t.press(key)
+          assert.deepEqual(await widths(t), [12])
+          await t.type('新')
+          assert.equal(await t.text(), md('新'), what)
+        }
       }
     }
+  },
+  'a chosen picture is deleted with what is around nothing else, copied, cut and changed as one': async (t) => {
+    const first = () => t.page.locator('#write .md-image').first().click()
+    const gone = async (md, key = 'Delete') => { await t.load(md); await first(); await t.press(key); return t.text() }
+    assert.equal(await gone('上\n\n[![猫](pics/猫.svg)](https://example.com)\n\n下\n'), '上\n\n\n\n下\n')
+    assert.equal(await gone('上\n\n<div align="center">\n\n![猫](pics/猫.svg)\n\n</div>\n\n下\n'), '上\n\n\n\n下\n')
+    assert.equal(await gone('上\n\n<div align="center">\n\n![猫](pics/猫.svg)\n\n字\n\n</div>\n'), '上\n\n<div align="center">字</div>\n')
+    assert.equal(await gone('- 一\n- ![猫](pics/猫.svg)\n- 三\n'), '- 一\n- \n- 三\n')
+    assert.match(await gone('| 甲 | 乙 |\n| --- | --- |\n| ![猫](pics/猫.svg) | 2 |\n'), /\|\s+\| 2\s+\|/)
+    // Of two side by side only the one that was clicked.
+    await t.load('![猫](pics/猫.svg)![狗](pics/狗.svg)\n')
+    await first()
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write .md-image')].map((m) => getComputedStyle(m).outlineStyle)), ['solid', 'none'])
+    await t.press('Backspace')
+    assert.equal(await t.text(), '![狗](pics/狗.svg)\n')
+
+    await t.load('上\n\n![猫](pics/猫.svg)\n\n下\n')
+    await first()
+    await t.press('Control+c')
+    assert.equal(await t.text(), '上\n\n![猫](pics/猫.svg)\n\n下\n')
+    await t.press('Control+x')
+    assert.equal(await t.text(), '上\n\n\n\n下\n')
+    await t.caret('下', 1)
+    await t.press('Enter', 'Control+v')
+    assert.equal(await t.text(), '上\n\n\n\n下\n\n![猫](pics/猫.svg)\n')
+    // Just pasted it is chosen: the key that deletes takes back all of it.
+    await t.press('Backspace')
+    assert.deepEqual(await widths(t), [])
+
+    // What the toolbox does to it leaves it chosen.
+    await t.load('上\n\n![猫](pics/猫.svg)\n\n下\n')
+    await first()
+    await t.cmd('imageWidth', 40)
+    assert.match(await t.text(), /width="40%"/)
+    await t.press('Delete')
+    assert.equal(await t.text(), '上\n\n\n\n下\n')
+
+    // One without an address asks for it.
+    await t.load('上\n\n![]()\n\n下\n')
+    await first()
+    await t.type('pics/狗.svg')
+    assert.equal(await t.text(), '上\n\n![](pics/狗.svg)\n\n下\n')
     await t.answer(1)
     await open(t, '源码.md')
   },

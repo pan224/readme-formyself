@@ -37,6 +37,7 @@ import { collectThings, type Thing } from './things'
 import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, formulaLines, markdownInputRules, refreshCaret, refreshLive } from './input'
+import { pickedPicture } from './picked'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { knownGround } from './paper'
@@ -499,6 +500,7 @@ export class Editor implements LiveContext {
       plugins: [
         ...this.host.plugins(),
         livePreview(this),
+        pickedPicture(this),
         tableColumns(this),
         figureNumbers(this),
         equationNumbers(() => settings().numberAllMath, renumber),

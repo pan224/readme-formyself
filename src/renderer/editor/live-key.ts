@@ -13,5 +13,9 @@ export interface LiveState {
 }
 /** Its meta is 'all' when settings or paths have changed, 'block' to look at the block with the caret again. */
 export const liveKey = new PluginKey<LiveState>('live-preview')
+/** The source of the picture that is chosen as a whole (`picked.ts`), as positions in the document. */
+export interface Picked { from: number; to: number }
+/** Its meta is true to choose the picture whose source ends at the caret, false to choose none. */
+export const pickedKey = new PluginKey<Picked | null>('picked-picture')
 /** Marks a change by which a command gives a formula a number: the others make room for it (`link-keeper.ts`). */
 export const numberingKey = 'number-formula'
