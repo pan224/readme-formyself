@@ -439,7 +439,24 @@ highlight: [{ from: "DIN edge 1", to: "DIN edge 2", text: "有效窗口" }],
 config: { cycle: "5ns" }, head: { text: "同步接口的时间参数", time: true } }
 ```
 
-图是按真实时间画的，所以图上的距离超出你写的范围时，那一条会变红，并写出实际是多少。双沿的数据和几个时钟画在一起：
+图是按真实时间画的，所以图上的距离超出你写的范围时，那一条会变红，并写出实际是多少。
+
+要同时说清“谁引起谁”和“隔了多久”，就让箭头和尺寸线用 `node` 里同样的两个字母，它们会是同一种颜色，表里的符号也是：
+
+```wavedrom
+{ signal: [
+  { name: "CLK",  wave: "p...", node: ".AC" },
+  { name: "DOUT", wave: "x==", times: [13, 23], data: ["D0", "D1"], node: ".B" }
+],
+edge: ["A~>B", "B~>C"],
+timing: [
+  { name: "tCO", text: "时钟沿到数据送出", from: "A", to: "B", typ: 3 },
+  { name: "tSU", text: "数据送出到下一个沿采样", from: "B", to: "C", typ: 7 }
+],
+config: { cycle: "10ns" }, head: { time: true } }
+```
+
+双沿的数据和几个时钟画在一起：
 
 ```wavedrom
 { signal: [
