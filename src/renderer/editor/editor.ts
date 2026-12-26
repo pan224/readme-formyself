@@ -10,7 +10,7 @@ import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { closeHistory, history, undo } from 'prosemirror-history'
 import { Fragment, type Node as PMNode } from 'prosemirror-model'
-import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { AllSelection, EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
 import { addressEdits, addressKey, type AddressEdit, type NextAddress } from '../../shared/addresses'
@@ -19,7 +19,7 @@ import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { equationNumbers, equationsOf } from './equation-numbers'
-import { collectEquations, equationAt, equationId, texOf, withRefs, type Equations } from './equations'
+import { collectEquations, equationAt, equationId, linesOf, onlyLine, texOf, withoutBrackets, withRefs, type Equations } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { Margin } from './margin'
@@ -36,7 +36,7 @@ import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
 import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
-import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshCaret, refreshLive } from './input'
+import { appendParagraph, autoPair, clickHandling, editorKeymaps, formulaLines, markdownInputRules, refreshCaret, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { knownGround } from './paper'
@@ -508,6 +508,9 @@ export class Editor implements LiveContext {
         // What a command, a click or a drop would change. New addresses are no undo step.
         new Plugin({ filterTransaction: (tr) => !this.reader || !tr.docChanged || this.outside || tr.getMeta('addToHistory') === false }),
         markdownInputRules(),
+        formulaLines(),
+        // The browser does not show it if the document begins or ends with a block that is an editor of its own.
+        new Plugin({ props: { attributes: (state): Record<string, string> => (state.selection instanceof AllSelection ? { class: 'md-all' } : {}) } }),
         autoPair(settings),
         clickHandling((href) => this.host.openLink(href)),
         clipboard({
@@ -915,10 +918,14 @@ export class Editor implements LiveContext {
   async figureHtml({ kind, number, pos }: Numbered): Promise<{ text: string; html: string }> {
     const { state } = this.view
     const equations = equationsOf(state)
-    const node = state.doc.nodeAt(pos)
+    let node = state.doc.nodeAt(pos)
+    let list = equations.list.filter((x) => x.pos === pos)
+    // Of several lines only the one that is meant.
+    const line = kind === 'formula' && linesOf({ ...equations, list }).find((x) => x.plan.rows.length > 1 && withoutBrackets(x.shown) === withoutBrackets(number))
+    if (line) [node, list] = [n.math_block.create(null, schema.text(onlyLine(line))), []]
     const text = kind === 'formula' ? '' : this.things().find((x) => x.pos === pos && x.number.endsWith(number))?.text ?? ''
     if (!node) return { text, html: '' }
-    return { text, html: await docToHtml(schema.node('doc', null, [node]), { ...this.htmlOptions(false, (s) => this.src(s)), equations: { ...equations, list: equations.list.filter((x) => x.pos === pos) }, pictures: { captions: false, numbers: false, ground: (s) => (this.host.settings().picturesOnPaper ? knownGround(this.src(s)) ?? null : null) } }) }
+    return { text, html: await docToHtml(schema.node('doc', null, [node]), { ...this.htmlOptions(false, (s) => this.src(s)), equations: { ...equations, list, all: equations.all && !line }, pictures: { captions: false, numbers: false, ground: (s) => (this.host.settings().picturesOnPaper ? knownGround(this.src(s)) ?? null : null) } }) }
   }
   markIssues(issues: Issue[], now: Issue | null): void {
     const { state } = this.view
@@ -1064,7 +1071,9 @@ export class Editor implements LiveContext {
   formula(label: string): string {
     const eqs = equationsOf(this.view.state)
     const to = eqs.labels.get(label)
-    return to ? renderMath(withRefs(texOf(eqs, equationAt(eqs, to.pos), to.node.textContent), eqs.labels), true, true) : ''
+    const at = to && equationAt(eqs, to.pos)
+    const line = at && linesOf({ ...eqs, list: [at] }).find((x) => x.plan.rows.length > 1 && x.row.labels.includes(label))
+    return to ? renderMath(withRefs(line ? onlyLine(line) : texOf(eqs, at, to.node.textContent), eqs.labels), true, true) : ''
   }
   /** Brings a block into view and points at it. The caret stays where it is: in the block it would open its source. */
   showBlock(pos: number): void {

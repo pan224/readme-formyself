@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chapterFinder, imageRefs, sectionNumbers } from '../../src/renderer/editor/image-refs'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { localFile, resolveSrc } from '../../src/renderer/editor/paths'
-import { chapterName, imageFolder, ownFolders, imageName, leadsTo, mayMention, mentionCounter, nameSought, oneOf, parseImageName } from '../../src/shared/image-names'
+import { chapterName, imageFolder, ownFolders, imageName, leadsTo, mayMention, mentionCounter, nameBefore, nameSought, oneOf, parseImageName } from '../../src/shared/image-names'
 import { defaultSettings, migrateSettings, sanitizeSettings } from '../../src/shared/settings'
 
 const opts = { refs: new Map() } as unknown as Parameters<typeof imageRefs>[1]
@@ -149,5 +149,19 @@ describe('a file may be mentioned', () => {
         expect(names.map(mayMention(text, any))).toEqual(names.map(mayMention(text)))
       }
     }
+  })
+})
+
+describe('a picture copied from another place', () => {
+  it('loses the chapter and the number it had there', () => {
+    const before = (stem: string, folder = 'D:\\图', chapter = '误差') => nameBefore(stem, folder, chapter)
+    expect(before('误差-7-截图')).toBe('截图')
+    expect(before('安装-7-截图', 'D:\\x\\asset\\笔记\\image')).toBe('截图')
+    expect(before('安装-7-截图', 'D:/x/image_md')).toBe('截图')
+    // Anywhere else that may be the name that somebody has given it.
+    expect(before('安装-7-截图')).toBe('安装-7-截图')
+    expect(before('截图')).toBe('截图')
+    // Pasted ones had only a chapter and a number.
+    expect(before('误差-7')).toBe('')
   })
 })

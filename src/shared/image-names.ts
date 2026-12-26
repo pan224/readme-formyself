@@ -15,6 +15,12 @@ export function parseImageName(stem: string): { chapter: string; n: number; orig
   return m && { chapter: m[1], n: Number(m[2]), original: m[3] ?? '' }
 }
 
+/** The name of a picture before it was put into a chapter, for one that is copied from a document into `chapter`, or out of a folder for such pictures. */
+export function nameBefore(stem: string, folder: string, chapter: string): string {
+  const name = parseImageName(stem)
+  return name && (name.chapter.toLowerCase() === chapter.toLowerCase() || /[\\/](?:asset[\\/][^\\/]+[\\/]image|image_md)[\\/]?$/i.test(folder)) ? name.original : stem
+}
+
 /** Pictures of a document have a folder that is called after it. */
 export const IMAGE_FOLDER = './asset/${filename}/image'
 /** Where they went up to version 0.9.1. Those of older documents still are there, and are looked after as before. */

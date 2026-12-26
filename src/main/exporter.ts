@@ -41,7 +41,7 @@ function within<T>(ms: number, work: Promise<T>, late: () => T): Promise<T> {
 const tooSlow = (): never => { throw new Error(tr('生成文件用时过长，已停止。', 'Creating the file took too long and was stopped.')) }
 
 /** Loads HTML in a hidden, script-less window (the page's own CSP forbids scripts) and hands it to `fn`. */
-async function withPage<T>(html: string, width: number, fn: (win: BrowserWindow) => Promise<T>, offscreen = false): Promise<T> {
+export async function withPage<T>(html: string, width: number, fn: (win: BrowserWindow) => Promise<T>, offscreen = false): Promise<T> {
   const id = randomUUID()
   exportPages.set(id, html)
   const win = new BrowserWindow({ show: false, width, height: 900, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false, offscreen } })
@@ -56,13 +56,13 @@ async function withPage<T>(html: string, width: number, fn: (win: BrowserWindow)
   }
 }
 
-const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+export const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
 /** Paper sizes in inches. */
-const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4: [8.27, 11.69], A5: [5.83, 8.27], Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17] }
+export const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4: [8.27, 11.69], A5: [5.83, 8.27], Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17] }
 
 /** What can be scrolled or unfolded on screen has to be seen as a whole: what is wider than the paper is shrunk, and `<details>` opened. */
-const forPaper = (win: BrowserWindow, width?: number) => win.webContents.executeJavaScript(`(() => {
+export const forPaper = (win: BrowserWindow, width?: number) => win.webContents.executeJavaScript(`(() => {
   for (const x of document.querySelectorAll('details')) x.open = true
   document.body.style.width = '${width ? width + 'px' : ''}'
   for (const formula of document.querySelectorAll('.katex-display')) {
@@ -83,7 +83,7 @@ const forPaper = (win: BrowserWindow, width?: number) => win.webContents.execute
   document.body.style.width = ''
 })()`).catch(() => { /* they are cut off, but the rest is fine */ })
 
-function toPdf(html: string, title: string): Promise<Buffer> {
+export function toPdf(html: string, title: string): Promise<Buffer> {
   const inch = settings.pdfMargin / 25.4
   const bar = (body: string) => `<div style="font-size:8px;width:100%;padding:0 10mm;color:#888;display:flex;justify-content:space-between">${body}</div>`
   return withPage(html, 900, async (w) => {
@@ -174,13 +174,6 @@ export async function exportDoc(win: BrowserWindow, r: ExportRequest, target?: s
   } catch (e) {
     return { ok: false, message: reason(e) }
   }
-}
-
-export function printDoc(html: string): Promise<void> {
-  return withPage(html, 900, async (w) => {
-    await forPaper(w, 700)
-    await new Promise<void>((done) => w.webContents.print({ silent: false, printBackground: true }, () => done()))
-  })
 }
 
 export async function importDoc(win: BrowserWindow): Promise<{ name: string; markdown: string } | null> {

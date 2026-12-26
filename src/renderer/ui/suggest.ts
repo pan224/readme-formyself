@@ -21,6 +21,10 @@ interface Choice {
   text: string
   /** How many characters before it go as well. */
   back?: number
+  /** The heading it stands below, if there are others. */
+  group?: string
+  /** Written if the author ends the brackets by hand. */
+  exact?: string
   /** What else changes in the document. */
   also?: { from: number; to: number; text: string }
 }
@@ -40,6 +44,8 @@ function suggest(kind: Kind): Plugin {
   let start = -1
   let dismissed = -1
   let asked = ''
+  /** Where the second of two brackets is still to come, after the first has already ended the word. */
+  let closing = -1
 
   const hide = () => { box.hidden = true; items = []; start = -1 }
   const accept = (view: EditorView, c: Choice) => {
@@ -52,10 +58,15 @@ function suggest(kind: Kind): Plugin {
     hide()
   }
   const draw = (view: EditorView) => {
-    box.replaceChildren(...items.map((c, i) => h('div', {
-      className: i === index ? 'active' : '', role: 'option', onmousedown: (e: Event) => { e.preventDefault(); accept(view, c) }
-    }, c.sign && h('span', { className: 'md-suggest-emoji' }, c.sign), h('span', null, c.label), c.detail && h('small', null, c.detail))))
-    box.children[index]?.scrollIntoView({ block: 'nearest' })
+    const several = items.some((c) => c.group !== items[0].group)
+    box.replaceChildren(...items.flatMap((c, i) => [
+      several && c.group !== items[i - 1]?.group && h('div', { className: 'md-suggest-group', role: 'presentation', onmousedown: (e: Event) => e.preventDefault() }, c.group!),
+      h('div', {
+        className: i === index ? 'active' : '', role: 'option', onmousedown: (e: Event) => { e.preventDefault(); accept(view, c) }
+      }, c.sign && h('span', { className: 'md-suggest-emoji' }, c.sign), h('span', null, c.label), c.detail && h('small', null, c.detail))
+    ]).filter((x) => !!x))
+    if (index) box.querySelector('.active')!.scrollIntoView({ block: 'nearest' })
+    else box.scrollTop = 0
   }
   const show = (view: EditorView, query: string) => {
     const at = start
@@ -95,6 +106,17 @@ function suggest(kind: Kind): Plugin {
         if (e.key === 'Enter' || e.key === 'Tab') { accept(view, items[index]); return true }
         if (e.key === 'Escape') { dismissed = start; hide(); return true }
         return false
+      },
+      handleTextInput(view, from, _to, text) {
+        const second = closing === from
+        closing = -1
+        if (text !== ']') return false
+        if (second) return true
+        const meant = !box.hidden && asked && items.find((c) => c.exact?.toLowerCase() === asked.toLowerCase())
+        if (!meant) return false
+        accept(view, meant)
+        closing = view.state.selection.from
+        return true
       },
       handleDOMEvents: { blur: () => { hide(); return false } }
     }
@@ -148,22 +170,32 @@ export interface DocsHost {
 
 /** A word for one of them, typed to have only these. */
 const KIND = /^(?:附?图|表|公?式|fig|tab|eq)/i
-/** At the beginning of a list there is room for those that stand nearest. */
-const NEAR = 4
+/** Without anything typed there is room for those of each kind that stand nearest. */
+const NEAR = 5
 /** The figures and formulas that fit what was typed, in the order of the document. */
 export function rankReferences(all: readonly Reference[], query: string): Reference[] {
   const plain = (s: string) => s.toLowerCase().replace(/[\s()（）]/g, '')
   const q = plain(query)
   return q ? all.filter((x) => plain(x.label + x.detail).includes(q) || x.kind === 'formula' && plain('公' + x.label + x.text).includes(q)) : [...all]
 }
-/** Puts them among the documents: without anything typed the nearest ones first, and with a word like 图 in it or before it (`meant`) all of them. */
-export function among<T>(docs: T[], places: { kind: string; pos: number; made: T }[], query: string, caret: number, meant = false): T[] {
-  const made = (list: typeof places) => list.map((x) => x.made)
-  if (meant || KIND.test(query)) return [...made(places), ...docs]
-  if (query) return [...docs.slice(0, 5), ...made(places), ...docs.slice(5)]
-  const near = new Set([...places].sort((a, b) => Math.abs(a.pos - caret) - Math.abs(b.pos - caret)).slice(0, NEAR))
-  return [...made(places.filter((x) => near.has(x))), ...docs, ...made(places.filter((x) => !near.has(x)))]
+type Kinds = Reference['kind']
+export interface Group<T> { kind: Kinds | 'doc'; made: T[]; /** How many there are, if not all are shown. */ of?: number }
+/** What can be linked to, sorted by kind and within each in the order of the document. `meant` is the kind that a word like 图 asks for, which comes first; a name that is typed is mostly that of a document. */
+export function grouped<T>(docs: T[], places: { kind: Kinds; pos: number; made: T }[], query: string, caret: number, meant: Kinds | null = null): Group<T>[] {
+  const own = (['figure', 'table', 'formula'] as const).toSorted((a, b) => Number(b === meant) - Number(a === meant)).map((kind): Group<T> => {
+    const all = places.filter((x) => x.kind === kind)
+    if (query || meant || all.length <= NEAR) return { kind, made: all.map((x) => x.made) }
+    const near = new Set([...all].sort((a, b) => Math.abs(a.pos - caret) - Math.abs(b.pos - caret)).slice(0, NEAR))
+    return { kind, made: all.filter((x) => near.has(x)).map((x) => x.made), of: all.length }
+  })
+  const others: Group<T> = { kind: 'doc', made: docs }
+  return (query && !meant ? [others, ...own] : [...own, others]).filter((x) => x.made.length)
 }
+const GROUPS = (): Record<Group<unknown>['kind'], string> => ({ figure: tr('图', 'Figures'), table: tr('表', 'Tables'), formula: tr('公式', 'Formulas'), doc: tr('文档', 'Documents') })
+const inGroups = (groups: Group<Choice>[]): Choice[] => groups.flatMap(({ kind, made, of }) => {
+  const group = GROUPS()[kind] + (of ? tr(`　共 ${of}，接着打字查找`, ` (${of}; type to find others)`) : '')
+  return made.map((x) => ({ ...x, group }))
+})
 /** The word that stands there already and asks for one. */
 function wordBefore(before: string): string {
   const said = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将据])(附?[图表])\s?$|(公式|方程|式)\s?$|(?:^|[^A-Za-z])(Eq\.|Equation|Figure|Fig\.|Table)\s?$/iu.exec(before)
@@ -206,20 +238,21 @@ export function docSuggest(host: DocsHost): Plugin {
     choices(query, again) {
       if (!asked) { asked = true; void host.files().then((x) => { if (asked) { files = x; again() } }) }
       const own = rankReferences(places ?? [], query).map((x) => ({
-        kind: x.kind, pos: x.pos, made: { label: x.label, detail: x.detail + (x.kind === 'formula' && x.label === x.sign ? tr('（会编上号）', ' (gets a number)') : ''), ...writeReference(x, text), also: x.also } as Choice
+        kind: x.kind, pos: x.pos, made: { exact: x.label, label: x.label, detail: x.detail + (x.kind === 'formula' && x.label === x.sign ? tr('（会编上号）', ' (gets a number)') : ''), ...writeReference(x, text), also: x.also } as Choice
       }))
-      if (host.only === 'references') return own.map((x) => x.made)
+      const word = wordBefore(text) || KIND.exec(query)?.[0]
+      const meant = word ? kindOf(word) : null
       // A slow disk need not be waited for if they come first anyway.
-      const meant = !!wordBefore(text)
-      if (!files) return query && !meant && !KIND.test(query) ? [] : among<Choice>([], own, query, caret, meant).slice(0, query || meant ? undefined : NEAR)
+      if (host.only === 'references' || !files) return query && !meant && host.only !== 'references' ? [] : inGroups(grouped<Choice>([], own, query, caret, meant))
       const found = rank(files, query, host.current())
-      const out: Choice[] = found.slice(0, 50).map((path) => ({ label: stem(path), detail: host.folder(path), text: host.link(path) }))
+      const out: Choice[] = found.slice(0, 50).map((path) => ({ label: stem(path), exact: stem(path), detail: host.folder(path), text: host.link(path) }))
       const fresh: Choice[] = []
       const path = host.current()
       if (query && path && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(query) && !found.some((p) => stem(p).toLowerCase() === query.toLowerCase() || basename(p).toLowerCase() === query.toLowerCase())) {
-        fresh.push({ label: query, detail: tr('新文档，点开链接时创建', 'New document, created when the link is opened'), text: host.link(`${dirname(path)}\\${query}.md`) })
+        // Its own words, as it was once taken for a document that is there.
+        fresh.push({ label: tr(`新建“${query}”`, `New “${query}”`), group: tr('还没有的文档', 'Not there yet'), detail: tr('点开链接时创建', 'created when the link is opened'), text: host.link(`${dirname(path)}\\${query}.md`) })
       }
-      return [...among(out, own, query, caret, meant), ...fresh]
+      return [...inGroups(grouped(out, own, query, caret, meant)), ...fresh]
     },
     // The brackets that were added by themselves.
     rest: (after) => /^\]{0,2}/.exec(after)![0].length

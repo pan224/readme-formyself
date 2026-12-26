@@ -14,6 +14,7 @@ import type { Origin } from '../../src/renderer/editor/origin'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { serializeMarkdown } from '../../src/renderer/editor/serialize'
 import { collectThings } from '../../src/renderer/editor/things'
+import { grouped } from '../../src/renderer/ui/suggest'
 import type { Node as PMNode } from 'prosemirror-model'
 
 // There is no page here to be cleaned.
@@ -378,7 +379,9 @@ describe('Links follow', () => {
         const at = all[rnd(all.length)]
         const what = rnd(6)
         log.push(`${what}@${at}`)
-        if (what === 0) e.dispatch(e.state.tr.insert(at, read(`$$\nn_{${k}}${rnd(2) ? ` \\tag{${1 + rnd(3)}}` : ''}\n$$`).content))
+        // Where nothing has a number, the first one that is put in keeps its own.
+        const none = !places(e.state.doc).numbered.length
+        if (what === 0) e.dispatch(e.state.tr.insert(at, read(`$$\nn_{${k}}${rnd(2) ? ` \\tag{${none ? 1 : 1 + rnd(3)}}` : ''}\n$$`).content))
         else if (what === 1) {
           const { named, equations } = places(e.state.doc)
           const free = collectReferences(named, equations).filter((x) => x.also)
@@ -386,7 +389,7 @@ describe('Links follow', () => {
         } else if (what === 2) { const node = e.state.doc.nodeAt(at)!; const tr = e.state.tr.delete(at, at + node.nodeSize); e.dispatch(tr.insert(tr.mapping.map(all[rnd(all.length)], -1), node)) }
         // Some are taken out, and some of these put in again.
         else if (what === 3) { if (all.length > 1) { const node = e.state.doc.nodeAt(at)!; gone.push(node); e.dispatch(e.state.tr.delete(at, at + node.nodeSize)) } }
-        else if (what === 4) { const node = gone.pop(); if (node && !there().has(bare(node))) e.dispatch(e.state.tr.insert(at, node)) }
+        else if (what === 4) { const node = gone.pop(); if (node && !none && !there().has(bare(node))) e.dispatch(e.state.tr.insert(at, node)) }
         else { e.undo(); if (rnd(2)) e.redo() }
         const now = meant()
         const say = `run ${run}: ${log.join(' ')}\n${e.text()}`
@@ -422,5 +425,15 @@ describe('Links follow', () => {
       while (e.undo()) { /* all of it */ }
       expect(e.text(), `run ${run}: ${log.join(' ')}`).toBe(text)
     }
+  })
+})
+
+describe('the list after two brackets', () => {
+  const places = [...Array.from({ length: 8 }, (_, i) => ({ kind: 'formula' as const, pos: i * 10, made: `式${i}` })), { kind: 'figure' as const, pos: 45, made: '图' }]
+  const list = (...rest: [string, number, ('figure' | 'formula')?]) => grouped(['甲', '乙'], places, ...rest).map((x) => `${x.kind}${x.of ?? ''}: ${x.made.join(' ')}`)
+  it('is sorted by kind, and shows the nearest of many', () => {
+    expect(list('', 40)).toEqual(['figure: 图', 'formula8: 式2 式3 式4 式5 式6', 'doc: 甲 乙'])
+    expect(list('x', 40)).toEqual(['doc: 甲 乙', 'figure: 图', 'formula: 式0 式1 式2 式3 式4 式5 式6 式7'])
+    expect(list('式', 40, 'formula')).toEqual(['formula: 式0 式1 式2 式3 式4 式5 式6 式7', 'figure: 图', 'doc: 甲 乙'])
   })
 })

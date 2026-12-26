@@ -10,7 +10,7 @@ import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
 import { draftsDone, pendingDrafts, reachable, unwatched } from './windows'
 import { isMarkdown, readDoc, reason, uniquePath, walk } from './files'
-import { folderBeside, IMAGE_FOLDER, imageFolder, imageName, leadsTo, mayMention, mentionCounter, nameSought, OLD_FOLDER, oneOf, ownFolders } from '../shared/image-names'
+import { folderBeside, IMAGE_FOLDER, imageFolder, imageName, leadsTo, mayMention, mentionCounter, nameBefore, nameSought, OLD_FOLDER, oneOf, ownFolders } from '../shared/image-names'
 import { tr } from '../shared/i18n'
 import type { Bridge, ImageMove, ImagePlace } from '../shared/types'
 
@@ -207,7 +207,8 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
     const applies = settings.imageActionForLocal || !!req.copyTo
     if (!folder || !applies || dirname(source).toLowerCase() === folder.toLowerCase()) return { ok: true, src: toSrc(source, docPath), ...(waits && applies ? { waits } : {}) }
     const ext = extname(source)
-    return await added(ext, basename(source, ext), (path) => copyFile(source, path, constants.COPYFILE_EXCL))
+    const name = basename(source, ext)
+    return await added(ext, place ? nameBefore(name, dirname(source), place.chapter) : name, (path) => copyFile(source, path, constants.COPYFILE_EXCL))
   } catch (e) { return fail(e) }
 }
 
@@ -452,7 +453,7 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
       if (!from) {
         if (!folder || !(waits || kept)) continue
         // Pasted pictures have only been given a name there; those of an imported document lie in a folder of their own, under the names they had.
-        const original = same(dirname(path), store) ? '' : basename(path, ext)
+        const original = same(dirname(path), store) ? '' : nameBefore(basename(path, ext), dirname(path), place.chapter)
         const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
         out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
         continue

@@ -1,6 +1,6 @@
 import { deflateRawSync, crc32 } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { finishWord, readZip, unpack, writeZip } from '../../src/main/docx'
+import { finishContents, finishWord, readZip, unpack, writeZip } from '../../src/main/docx'
 
 const pack = (files: Record<string, string>) => writeZip(Object.entries(files).map(([name, text], i) => {
   const data = Buffer.from(text)
@@ -16,6 +16,43 @@ const finish = (body: string, styles = NORMAL) => {
 }
 const p = (id: string, more = '', content = '<w:r><w:t>x</w:t></w:r>') => `<w:p><w:pPr><w:pStyle w:val="${id}" />${more}</w:pPr>${content}</w:p>`
 const picture = (cx: number, cy: number) => `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}" /><a:ext cx="${cx}" cy="${cy}" /></wp:inline></w:drawing></w:r>`
+
+describe('the contents of a Word file', () => {
+  const FIELD = '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents" /><w:docPartUnique /></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true" /></w:r></w:p></w:sdtContent></w:sdt>'
+  const HEADS = [1, 2, 3, 4].map((x) => style('paragraph', `H${x}`, `heading ${x}`)).join('')
+  const made = (body: string, styles = NORMAL + HEADS) => {
+    const { file, contents } = finishContents(pack({ 'word/styles.xml': `<w:styles>${styles}</w:styles>`, 'word/document.xml': `<w:body>${body}${PAGE}</w:body>` }), '目录')
+    const out = read(file)
+    return { contents, styles: out['word/styles.xml'], body: out['word/document.xml'].replace(PAGE, '') }
+  }
+  const head = (level: number, name: string, inside: string) => `<w:bookmarkStart w:id="1" w:name="${name}" />\n    ${p(`H${level}`, '', inside)}`
+  const run = (x: string) => `<w:r><w:t xml:space="preserve">${x}</w:t></w:r>`
+  it('are the headings, as links, and Word is not told to update them', () => {
+    const { contents, styles, body } = made(FIELD + head(1, 'a', run('第一 ') + run('&amp; 章')) + p('BodyText') + head(3, 'b', run('含 ') + '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>') + head(4, 'c', run('太深')) + p('H2', '', run('没有书签')))
+    expect(contents).toBe(true)
+    expect(body).not.toContain('dirty')
+    const list = body.slice(0, body.indexOf('</w:sdt>'))
+    expect([...list.matchAll(/<w:pStyle w:val="(TOC\d)"\/>|w:anchor="(\w+)"|<w:t(?: [^>]*)?>([^<]*)</g)].map((m) => m[1] ?? m[2] ?? m[3])).toEqual(['目录', 'TOC1', 'a', '第一 &amp; 章', 'TOC3', 'b', '含 x', 'TOC2', '没有书签'])
+    expect(['begin', 'separate', 'end'].map((x) => list.split(`w:fldCharType="${x}"`).length - 1)).toEqual([1, 1, 1])
+    expect([...styles.matchAll(/w:styleId="(TOC\d)"/g)].map((m) => m[1])).toEqual(['TOC1', 'TOC2', 'TOC3'])
+    expect(body.slice(body.indexOf('</w:sdt>'))).toContain(head(4, 'c', run('太深')))
+  })
+  it('take the styles of a template, and are left out without a heading', () => {
+    const own = made(FIELD + head(1, 'a', run('甲')), NORMAL + HEADS + style('paragraph', '11', 'toc 1') + style('paragraph', 'T', 'TOC Heading'))
+    expect(own.body).toContain('<w:pStyle w:val="11"/>')
+    expect(own.body).toContain('<w:pStyle w:val="T"/>')
+    expect(own.styles).not.toContain('w:styleId="TOC1"')
+    expect(made(FIELD + p('BodyText'))).toMatchObject({ contents: false, body: `<w:body>${p('BodyText')}</w:body>` })
+    expect(made(p('BodyText'))).toMatchObject({ contents: false, styles: `<w:styles>${NORMAL + HEADS}</w:styles>` })
+    expect(finishContents(Buffer.from('nothing'), 'x').file).toEqual(Buffer.from('nothing'))
+  })
+  it('stand above tables with a line at both ends, unless a template has lines of its own', () => {
+    const plain = '<w:style w:default="1" w:styleId="Table" w:type="table"><w:name w:val="Table" /><w:tblPr><w:tblInd w:type="dxa" w:w="0" /><w:tblCellMar /></w:tblPr></w:style>'
+    expect(made('', plain).styles).toMatch(/<w:tblInd [^>]*\/><w:tblBorders><w:top [^>]*\/><w:bottom [^>]*\/><\/w:tblBorders><w:tblCellMar/)
+    const lined = plain.replace('<w:tblCellMar />', '<w:tblBorders><w:insideH /></w:tblBorders><w:tblCellMar />')
+    expect(made('', lined).styles).toBe(`<w:styles>${lined}</w:styles>`)
+  })
+})
 
 describe('Word files made with a template', () => {
   it('are taken apart and put together again', () => {

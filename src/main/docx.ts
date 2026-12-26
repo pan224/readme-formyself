@@ -94,6 +94,57 @@ function withProperties(p: string, xml: string): string {
   return p.slice(0, at) + xml + p.slice(at)
 }
 
+const put = (e: Entry | undefined, text: string): void => { if (e) { const data = Buffer.from(text, 'utf8'); Object.assign(e, { method: 8, size: data.length, crc: crc32(data), packed: deflateRawSync(data) }) } }
+
+/** What Pandoc's own table style lacks: a line above and one below, as such tables have in print. */
+const EDGES = `<w:tblBorders>${['top', 'bottom'].map((x) => `<w:${x} w:val="single" w:sz="8" w:space="0" w:color="auto"/>`).join('')}</w:tblBorders>`
+
+/**
+ * Pandoc leaves the contents to Word, as a field without a result. Word then asks at every opening whether it may update
+ * fields "that may refer to other files", and shows nothing until it may. So the headings are written into it here, as
+ * links; the pages they are on only Word can know.
+ */
+export function finishContents(file: Buffer, title: string): { file: Buffer; contents: boolean } {
+  const entries = readZip(file)
+  const find = (name: string) => entries?.find((e) => e.name.toString() === name)
+  const [stylesFile, documentFile] = ['word/styles.xml', 'word/document.xml'].map(find)
+  if (!entries || !stylesFile || !documentFile) return { file, contents: false }
+  let styles = unpack(stylesFile).toString('utf8')
+  let text = unpack(documentFile).toString('utf8')
+  const all = stylesOf(styles)
+  const idOf = (name: string) => all.find((s) => s.type === 'paragraph' && s.name === name)?.id
+
+  styles = styles.replace(/<w:style\s[^>]*w:styleId="Table"[^>]*>[^]*?<\/w:style>/, (x) => (/<w:tblBorders>|<w:insideH/.test(x) ? x : x.replace(/(<w:tblInd\s[^>]*\/>)|(?=<w:tblCellMar>)/, (m) => m + EDGES)))
+
+  let contents = false
+  const list = /<w:sdt>(?:(?!<\/w:sdt>)[^])*?<w:docPartGallery w:val="Table of Contents"[^]*?<\/w:sdt>/.exec(text)
+  if (list) {
+    const levels = new Map([1, 2, 3].flatMap((level) => { const id = idOf(`heading ${level}`); return id ? [[id, level] as const] : [] }))
+    const found = [...text.matchAll(/((?:<w:bookmarkStart\s[^>]*>\s*)*)<w:p>\s*<w:pPr>\s*<w:pStyle w:val="([^"]*)"\s*\/>([^]*?)<\/w:p>/g)].flatMap(([, marks, id, inside]) => {
+      const level = levels.get(id)
+      const words = [...inside.matchAll(/<(?:w|m):t(?:\s[^>]*)?>([^<]*)<|<w:(?:tab|br)\s*\/>/g)].map((m) => m[1] ?? ' ').join('').trim()
+      return level && words ? [{ level, words, to: /w:name="([^"]*)"/.exec(marks)?.[1] }] : []
+    })
+    const names = [1, 2, 3].map((level) => idOf(`toc ${level}`) ?? `TOC${level}`)
+    const lines = found.map(({ level, words, to }, i) => {
+      const run = `<w:r><w:t xml:space="preserve">${words}</w:t></w:r>`
+      const begin = i ? '' : '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+      const end = i < found.length - 1 ? '' : '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+      return `<w:p><w:pPr><w:pStyle w:val="${names[level - 1]}"/></w:pPr>${begin}${to ? `<w:hyperlink w:anchor="${to}" w:history="1">${run}</w:hyperlink>` : run}${end}</w:p>`
+    })
+    const head = `<w:p><w:pPr><w:pStyle w:val="${idOf('toc heading') ?? 'TOCHeading'}"/></w:pPr><w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t>${title}</w:t></w:r></w:p>`
+    contents = lines.length > 0
+    text = text.slice(0, list.index) + (contents ? list[0].replace(/<w:sdtContent>[^]*<\/w:sdtContent>/, () => `<w:sdtContent>${head}${lines.join('')}</w:sdtContent>`) : '') + text.slice(list.index + list[0].length)
+    const normal = all.find((s) => s.type === 'paragraph' && /^<w:style\s[^>]*w:default="(?:1|true|on)"/.test(s.xml))?.id ?? idOf('normal') ?? 'Normal'
+    const missing = [1, 2, 3].filter((level) => !idOf(`toc ${level}`)).map((level) => `<w:style w:type="paragraph" w:styleId="TOC${level}"><w:name w:val="toc ${level}"/><w:basedOn w:val="${normal}"/><w:next w:val="${normal}"/><w:autoRedefine/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>` +
+      `<w:pPr><w:spacing w:before="0" w:after="60"/><w:ind w:left="${(level - 1) * 420}" w:firstLineChars="0" w:firstLine="0"/></w:pPr></w:style>`)
+    if (contents) styles = styles.replace('</w:styles>', () => missing.join('') + '</w:styles>')
+  }
+  put(stylesFile, styles)
+  put(documentFile, text)
+  return { file: writeZip(entries), contents }
+}
+
 export function finishWord(file: Buffer): Buffer {
   const entries = readZip(file)
   const find = (name: string) => entries?.find((e) => e.name.toString() === name)
@@ -164,7 +215,6 @@ export function finishWord(file: Buffer): Buffer {
     })
   }))
 
-  const put = (e: Entry | undefined, text: string) => { if (e) { const data = Buffer.from(text, 'utf8'); Object.assign(e, { method: 8, size: data.length, crc: crc32(data), packed: deflateRawSync(data) }) } }
   put(stylesFile, styles)
   put(documentFile, document)
   put(notesFile, notes)

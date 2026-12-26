@@ -9,7 +9,7 @@ import { tr } from '../shared/i18n'
 import { slug } from '../shared/outline'
 import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
-import { finishWord, readZip } from './docx'
+import { finishContents, finishWord, readZip } from './docx'
 import { decode, lookFor, noAnswer } from './files'
 import { localPath } from './images'
 import { serverOf } from './protocol'
@@ -127,11 +127,12 @@ export async function convertTo(format: string, r: ExportRequest, path: string):
     const temp = join(app.getPath('temp'), `cinnabar-${randomUUID()}`)
     const [template, made] = [temp + '-template.docx', temp + '.docx']
     try {
-      if (await wordTemplate(template)) {
-        const said = await convert(format, r, made, ['--reference-doc', template])
-        await writeFile(path, finishWord(await readFile(made)))
-        return said
-      }
+      const own = await wordTemplate(template)
+      const said = await convert(format, r, made, own ? ['--reference-doc', template] : [])
+      const plain = await readFile(made)
+      const { file, contents } = finishContents(own ? finishWord(plain) : plain, tr('目录', 'Contents'))
+      await writeFile(path, file)
+      return [said, contents && tr('目录的页码要由 Word 来填：在目录上点右键，选“更新域”', 'Word fills in the page numbers of the contents: right-click them and choose Update Field')].filter(Boolean).join(tr('；', '; ')) || undefined
     } finally { await Promise.all([template, made].map((x) => rm(x, { force: true }))) }
   }
   return convert(format, r, path)

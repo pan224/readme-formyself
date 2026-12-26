@@ -28,6 +28,78 @@ await suite('typing', {}, {
     await typed(t, ['| a | b |', '<Enter>', '1', '<Tab>', '2', '<Tab>', '3', '<Enter>', 'end'], '| a   | b   |\n| --- | --- |\n| 1   | 2   |\n| 3   |     |\n\nend\n')
     await typed(t, ['---', '<Enter>', 'title: x', '<ArrowDown>', 'body'], '---\ntitle: x\n---\n\nbody\n')
   },
+  'a formula written on one line is a block as soon as the caret has left it': async (t) => {
+    await typed(t, ['$$x^2$$', '<Enter>', 'after'], '$$\nx^2\n$$\n\nafter\n')
+    const md = '按[式 (1)](#eq-1) 和[式 (2)](#eq-2)。\n\n$$\na \\tag{1}\n$$\n\n中间。\n\n$$\nb \\tag{2}\n$$\n'
+    await t.load(md)
+    await t.caret('中间。', 3)
+    await t.press('Enter')
+    await t.page.waitForTimeout(450)
+    await t.page.keyboard.type('$$c \\tag{2}$$')
+    assert.ok((await t.text()).includes('$$c \\tag{2}$$'))
+    await t.caret('按', 1)
+    assert.equal(await t.text(), md.replace('#eq-2', '#eq-3').replace('式 (2)', '式 (3)').replace('b \\tag{2}', 'b \\tag{3}').replace('中间。\n', () => '中间。\n\n$$\nc \\tag{2}\n$$\n'))
+    for (let i = 0; i < 4 && await t.text() !== md; i++) await t.press('Control+z')
+    assert.equal(await t.text(), md)
+    // Words beside it, and it is part of a paragraph.
+    await typed(t, ['甲 $$x$$', '<Enter>', '乙'], '甲 $$x$$\n\n乙\n')
+  },
+  'a formula is cut and pasted as a whole': async (t) => {
+    const md = '按[式 (1)](#eq-1) 和[式 (2)](#eq-2)。\n\n$$\na \\tag{1}\n$$\n\n中间。\n\n$$\nb \\tag{2}\n$$\n'
+    const block = (i) => t.page.locator('#write .md-math-block').nth(i).click()
+    await t.load(md)
+    await block(0)
+    await t.press('Control+x')
+    assert.equal(await t.text(), '按[式 (?)](#eq-?) 和[式 (1)](#eq-1)。\n\n中间。\n\n$$\nb \\tag{1}\n$$\n')
+    // Into another formula it does not go: it comes below that.
+    await block(0)
+    await t.press('Control+v')
+    assert.equal(await t.text(), '按[式 (2)](#eq-2) 和[式 (1)](#eq-1)。\n\n中间。\n\n$$\nb \\tag{1}\n$$\n\n$$\na \\tag{2}\n$$\n')
+    await t.press('Control+z', 'Control+z')
+    assert.equal(await t.text(), md)
+    // A part of it is text, and of several lines nothing selected means the line.
+    await t.load('$$\nx + y\nz\n$$\n\n末\n')
+    await block(0)
+    await t.press('Control+Home', 'Shift+ArrowRight', 'Control+x')
+    assert.equal(await t.text(), '$$\n + y\nz\n$$\n\n末\n')
+    await t.press('Control+a', 'Control+x')
+    assert.equal(await t.text(), '末\n')
+    await t.press('Control+v')
+    assert.equal(await t.text(), '$$\n + y\nz\n$$\n\n末\n')
+  },
+  'the numbers go on behind what was taken out of a list, and it can be one list again': async (t) => {
+    const md = '1. 第一项\n2. 第二项\n   - 里面\n3. 第三项\n'
+    await t.load(md)
+    await t.caret('第一项', 3)
+    await t.press('Enter')
+    await t.type('插话')
+    await t.press('Home', 'Backspace')
+    assert.equal(await t.text(), '1. 第一项\n\n插话\n\n2. 第二项\n   - 里面\n3. 第三项\n')
+    await t.press('Backspace')
+    assert.equal(await t.text(), md.replace('第一项', '第一项插话'))
+    await t.load(md)
+    await t.caret('第一项', 3)
+    await t.press('Enter', 'Backspace')
+    assert.equal(await t.page.evaluate(() => [...document.querySelectorAll('#write > ol')].map((x) => x.start).join()), '1,2')
+    await t.press('Backspace')
+    assert.equal(await t.text(), md)
+    await t.press('Control+z', 'Control+z', 'Control+z')
+    assert.equal(await t.text(), md)
+  },
+  'everything selected can be seen, whatever the text begins and ends with': async (t) => {
+    const md = '---\ntitle: 甲\n---\n\n乙\n\n| a |\n| --- |\n| 1 |\n\n$$\nx\n$$\n\n<!-- 丙 -->\n'
+    const seen = () => t.page.evaluate(() => getComputedStyle(document.getElementById('write'), '::after').position === 'absolute')
+    await t.load(md)
+    await t.caret('乙', 1)
+    assert.equal(await seen(), false)
+    await t.press('Control+a')
+    assert.equal(await seen(), true)
+    await t.press('Control+x')
+    assert.equal(await t.text(), '')
+    assert.equal(await seen(), false)
+    await t.press('Control+v')
+    assert.equal(await t.text(), md)
+  },
   'soft break and blank paragraphs': async (t) => {
     await typed(t, ['a', '<Shift+Enter>', 'b'], 'a\nb\n')
     await typed(t, ['a', '<Enter>', '<Enter>', 'b'], 'a\n\n\n\nb\n')

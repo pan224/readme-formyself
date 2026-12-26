@@ -240,6 +240,12 @@ function endingInText(slice: Slice): Slice {
     ? new Slice(slice.content.replaceChild(slice.content.childCount - 1, n.paragraph.create()), slice.openStart, 1) : slice
 }
 
+/** Puts one whole block on the clipboard, `plain` for other programs. */
+export function copyBlock(data: DataTransfer, node: PMNode, markdown: string, plain: string): void {
+  data.setData('text/plain', plain)
+  data.setData(MIME, JSON.stringify({ slice: new Slice(Fragment.from(node), 0, 0).toJSON(), markdown } satisfies Own))
+}
+
 /** What the private clipboard type holds. `doc` is the path of the document it comes from. */
 interface Own { slice: unknown; markdown: string; doc?: string | null; tab?: string }
 

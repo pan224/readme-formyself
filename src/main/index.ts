@@ -12,7 +12,8 @@ import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, Moved
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
-import { exportDoc, importDoc, printDoc } from './exporter'
+import { exportDoc, importDoc } from './exporter'
+import { printDoc } from './print'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
@@ -621,7 +622,7 @@ function registerIpc(): void {
     if (!res.ok && res.message) dialog.showErrorBox(tr('导出失败', 'Export failed'), res.message)
     return res
   })
-  on('print', (_w, html: string) => printDoc(html))
+  on('print', (w, html: string, title: string) => printDoc(w.win, html, title))
   handle('import-doc', (w) => importDoc(w.win))
   handle('popup-menu', async (w, items: PopupItem[]) => {
     // Spelling details arrive through a separate event right after the DOM one.

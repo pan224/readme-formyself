@@ -90,6 +90,13 @@ export function firstLine({ tex, rows, plain }: Plan): string {
   const bare = line.replace(/\\label\s*\{[^{}]*\}|\\tag\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}|\\(?:notag|nonumber)(?![a-zA-Z])/g, '').replace(/^\s*\{\d+\}/, plain ? '$&' : '')
   return (plain || bare.includes('\\begin') ? bare : bare.replace(/(?<!\\)&/g, '')).trim()
 }
+/** One line of a formula that has several, with the number it shows there. */
+export function onlyLine({ plan, row, shown }: Line): string {
+  const [first] = plan.rows
+  if (plan.rows.length < 2) return plan.tex
+  const tex = plan.tex.slice(row.from, row.end).replace(/\\label\s*\{[^{}]*\}|\\tag\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}|\\(?:notag|nonumber)(?![a-zA-Z])/g, '')
+  return `\\begin{aligned}${row === first ? tex.replace(/^\s*\{\d+\}/, '') : tex}\\end{aligned}` + (shown && `\\tag*{${shown}}`)
+}
 /** The numbers beside a formula, as (1), or (2)–(4) for several. */
 export function numbersOf({ plan, start }: Equation, all: boolean): string {
   let next = start

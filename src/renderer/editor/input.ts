@@ -3,18 +3,18 @@ import { baseKeymap, chainCommands, createParagraphNear, joinBackward, lift, lif
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
 import type { Node as PMNode } from 'prosemirror-model'
-import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list'
+import { sinkListItem, splitListItem } from 'prosemirror-schema-list'
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { goToNextCell, isInTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
-import { ancestor, deleteSelected, insertBlock, makeTable, splitInline, table, tableEnter } from './commands'
+import { ancestor, deleteSelected, insertBlock, liftItem, makeTable, splitInline, table, tableEnter } from './commands'
 import type { InlineNode } from './inline'
 import { treeAt, type LiveContext } from './live'
 import { leaveRemark } from './margin'
 import { inComment, remarkOf } from './remarks'
 import { liveKey } from './live-key'
 import { alertMarker, parseMarkdown } from './parse'
-import { hasInline, isSourceBlock, n, textNodes } from './schema'
+import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
 import type { Settings } from '../../shared/types'
 
 type S = () => Settings
@@ -36,6 +36,23 @@ export function markdownInputRules(): Plugin {
   })
 }
 
+/** A formula written on one line, as `parse.ts` reads it. */
+const FORMULA_LINE = /^\$\$((?:(?!\$\$).)+)\$\$\s*$/
+/** It becomes a block once the caret has left it, as it would when the file is opened again: until then it had no number and nothing followed. */
+export const formulaLines = (): Plugin => new Plugin({
+  appendTransaction(trs, old, state) {
+    const { $from } = old.selection
+    if ($from.parent.type !== n.paragraph || !$from.depth || trs.some((tr) => tr.getMeta('history$'))) return null
+    const tex = FORMULA_LINE.exec($from.parent.textContent)?.[1].trim()
+    if (!tex) return null
+    const pos = trs.reduce((at, tr) => tr.mapping.map(at), $from.before())
+    const node = state.doc.nodeAt(pos)
+    const { from, to } = state.selection
+    if (node !== $from.parent || from < pos + node.nodeSize && to > pos) return null
+    return state.tr.replaceWith(pos, pos + node.nodeSize, n.math_block.create(null, schema.text(tex)))
+  }
+})
+
 /** Block syntax completed by Enter: fences, math, rules, tables, HTML, definitions, TOC. */
 const enterBlock: Command = (state, dispatch, view) => {
   const { $from, empty } = state.selection
@@ -54,6 +71,8 @@ const enterBlock: Command = (state, dispatch, view) => {
   let m = /^(`{3,}|~{3,})[^\S\n]*([^`\n]*)$/.exec(text)
   if (m) return replace(n.fence.create({ lang: m[2].trim(), marker: m[1] }))
   if (text === '$$' || text === '$$$$') return replace(n.math_block.create())
+  const tex = FORMULA_LINE.exec(text)?.[1].trim()
+  if (tex) return replace(n.math_block.create(null, schema.text(tex)), 'after')
   const quote = $from.node(-1)
   const alert = quote.type === n.blockquote && $from.index(-1) === 0 && !quote.attrs.alert && alertMarker(text)
   if (alert) {
@@ -99,7 +118,7 @@ const headingBackspace: Command = (state, dispatch, view) => {
   const li = ancestor($from, (x) => x.type === n.list_item)
   if (li && $from.depth === li.depth + 1 && $from.index(li.depth) === 0) {
     if (li.node.attrs.checked !== null) { dispatch?.(state.tr.setNodeMarkup(li.pos, null, { checked: null })); return true }
-    return liftListItem(n.list_item)(state, dispatch)
+    return liftItem(state, dispatch)
   }
   // Joining into a source block or table would swallow the text; move the caret there instead.
   if ($from.depth) {
@@ -365,7 +384,7 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
     if (hasInline(state.selection.$from.parent)) dispatch?.(state.tr.insertText(state.selection.$from.parentOffset ? ' '.repeat(settings().indentSize) : '\t'))
     return true
   }
-  const shiftTab: Command = (state, dispatch) => goToNextCell(-1)(state, dispatch) || liftListItem(n.list_item)(state, dispatch) || true
+  const shiftTab: Command = (state, dispatch) => goToNextCell(-1)(state, dispatch) || liftItem(state, dispatch) || true
   return [
     keymap({
       Enter: enter,
@@ -393,7 +412,7 @@ export function editorKeymaps(ctx: LiveContext, settings: S): Plugin[] {
 const deleteText: Command = (state, dispatch) => state.selection instanceof TextSelection && deleteSelected(state, dispatch)
 
 const liftListItemIfEmpty: Command = (state, dispatch) =>
-  !state.selection.$from.parent.content.size && state.selection.$from.node(-1)?.type === n.list_item && liftListItem(n.list_item)(state, dispatch)
+  !state.selection.$from.parent.content.size && state.selection.$from.node(-1)?.type === n.list_item && liftItem(state, dispatch)
 
 /** Enter in an empty paragraph at the end of a footnote leads out of it, as out of a list. */
 const leaveFootnote: Command = (state, dispatch) => {
@@ -430,6 +449,9 @@ const joinBackwardOutOfList: Command = (state, dispatch, view) => {
   const end = Selection.findFrom(state.doc.resolve($from.before()), -1, true)
   if (!end || !hasInline(end.$head.parent)) return false
   const tr = state.tr.delete($from.before(), $from.after())
+  // What stood between two halves of one list is gone, so they are one again.
+  const after = tr.doc.resolve($from.before()).nodeAfter
+  if (after && after.type === before.type && after.attrs.marker === before.attrs.marker && (after.type !== n.ordered_list || after.attrs.start === before.attrs.start + before.childCount)) tr.join($from.before())
   if ($from.parent.content.size) tr.insert(end.head, $from.parent.content)
   dispatch?.(tr.setSelection(TextSelection.create(tr.doc, end.head)).scrollIntoView())
   return true

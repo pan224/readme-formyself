@@ -99,7 +99,9 @@ export class ImageActions {
         const key = this.file(plain)?.toLowerCase() ?? ''
         if (r.original !== undefined) { this.managed.set(key, { original: r.original, src: plain }); place.n++ }
         if (r.waits) this.waiting.add(plain)
-        out.push(`![${alt}](${r.src})`)
+        // Without the chapter and the number that it had in another place.
+        const own = r.original?.replace(/[[\]]/g, '')
+        out.push(`![${own && alt.endsWith('-' + own) ? own : alt}](${r.src})`)
       }
     } finally { put(out.join(' ')) }
   }

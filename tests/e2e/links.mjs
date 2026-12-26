@@ -11,7 +11,7 @@ const files = {
   'notes/十.md': '# 十\n'
 }
 const settings = { sidebarVisible: true, sidebarMode: 'outline' }
-const list = (t) => t.page.evaluate(() => { const b = [...document.querySelectorAll('.md-suggest')].find((x) => !x.hidden); return b ? [...b.children].map((x) => x.textContent + (x.className === 'active' ? '*' : '')) : null })
+const list = (t) => t.page.evaluate(() => { const b = [...document.querySelectorAll('.md-suggest')].find((x) => !x.hidden); return b ? [...b.children].filter((x) => x.role === 'option').map((x) => x.textContent + (x.className === 'active' ? '*' : '')) : null })
 const until = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 5000 })
 const shown = (t) => until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden))
 const at = (t, name) => join(t.work, name)
@@ -34,7 +34,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await shown(t)
     assert.deepEqual(await list(t), ['安装 入门*', '十', '别的深', '计划(1)深'])
     await t.type('计划')
-    await until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.childElementCount === 2 && x.textContent.startsWith('计划(1)')))
+    await until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && [...x.children].map((y) => y.textContent).join('|') === '文档|计划(1)深|还没有的文档|新建“计划”点开链接时创建'))
     await t.shot('links-suggest')
     await t.press('Enter')
     assert.equal(await t.text(), '# 我\n\n开头，见[计划(1)](深/计划%281%29.md)\n')
@@ -48,6 +48,16 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.press('Control+z')
     assert.ok((await t.text()).includes('。[['))
     await t.press('Control+z', 'Control+z')
+  },
+  'a name that is written out to the second bracket is a link as well': async (t) => {
+    for (const [typed, made] of [['[[十]]。', '一[十](十.md)。\n'], ['[[十]一', '一[十](十.md)一\n'], ['[[没有这篇]]。', '一[[没有这篇]]。\n']]) {
+      await t.load('一\n')
+      await t.press('Control+End')
+      await t.type(typed.slice(0, 3))
+      await shown(t)
+      for (const x of typed.slice(3)) await t.type(x)
+      assert.equal(await t.text(), made)
+    }
   },
   'nothing comes up in code, after a backslash, or once Esc was pressed': async (t) => {
     await t.load('一\n')
@@ -89,7 +99,7 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.load('一\n')
     await t.press('Control+End')
     await t.type('[[新的一篇')
-    await until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.textContent.includes('新文档')))
+    await until(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.textContent.includes('新建')))
     await t.press('Enter')
     assert.equal(await t.text(), '一[新的一篇](新的一篇.md)\n')
     await t.answer(0)

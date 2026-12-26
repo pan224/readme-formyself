@@ -8,6 +8,7 @@ import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type 
 import { printOn, saysHow, type Ground } from './paper'
 import { captionOf, captionText, placeImage } from './picture'
 import { collectEquations, equationId, finder, NO_EQUATIONS, texOf, withRefs, type Equations } from './equations'
+import { plainText } from './plain-text'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
 import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
@@ -68,6 +69,8 @@ interface InlineContext {
   /** Where links within the document may lead. */
   headings?: Heading[]
   named?: Named[]
+  /** What a note says, for the mouse that rests on its number. */
+  said?(label: string): string
   /** For the picture that is all of the paragraph. */
   caption?: string | null
   /** Sets HTML made here aside while the author's HTML around it is cleaned. */
@@ -132,7 +135,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         const i = known < 0 ? ctx.footnotes.push(id) - 1 : known
         if (o.convert) return `<span id="md-note-${i + 1}">.</span>`
         // The way back from the note leads to the first place.
-        return `<sup class="md-footnote"><a href="#fn-${i + 1}"${known < 0 ? ` id="fnref-${i + 1}"` : ''}>${i + 1}</a></sup>`
+        return `<sup class="md-footnote"><a href="#fn-${i + 1}"${known < 0 ? ` id="fnref-${i + 1}"` : ''}${ctx.said ? attrText({ title: ctx.said(id) }) : ''}>${i + 1}</a></sup>`
       }
       case 'emoji': case 'entity': return escapeHtml(x.value!)
       case 'escape': return plain(x.openEnd, x.closeStart)
@@ -263,7 +266,12 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
       places.set(node, [...(places.get(node) ?? []), name])
     }
   }
-  const ctx: InlineContext = { footnotes: [], headings, named, keep }
+  const said = (label: string) => {
+    const note = notes.get(label)
+    const words = note ? plainText(note, 0, note.content.size, o.inline).replace(/\s+/g, ' ').trim() : ''
+    return words.length > 300 ? words.slice(0, 300) + '…' : words
+  }
+  const ctx: InlineContext = { footnotes: [], headings, named, keep, ...(o.standalone && !o.convert && { said }) }
   let figure = 0
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null

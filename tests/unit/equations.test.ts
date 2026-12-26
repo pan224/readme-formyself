@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectEquations, equationAt, planOf, texOf, withNumbers, withRefs } from '../../src/renderer/editor/equations'
+import { collectEquations, equationAt, linesOf, onlyLine, planOf, texOf, withNumbers, withRefs } from '../../src/renderer/editor/equations'
 import { inlineText, parseInline } from '../../src/renderer/editor/inline'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 
@@ -54,5 +54,15 @@ describe('references to formulas', () => {
     expect(refs('\\\\eqref{a} `\\eqref{b}` \\eqref{} \\eqrefs{a} \\ref{a{b}} $x+\\eqref{a}$')).toEqual([])
     const text = '**见 \\eqref{a}** 后'
     expect(inlineText(text, parseInline(text, opts))).toBe('见  后')
+  })
+})
+
+describe('one line of several', () => {
+  const lines = (tex: string) => linesOf(collectEquations(parseMarkdown(`$$\n${tex}\n$$\n`).doc, false)).map((x) => onlyLine(x).replace(/\s+/g, ' '))
+  it('stands by itself, with its number', () => {
+    expect(lines('\\begin{align}\na &= b \\tag{3} \\\\\nc &= d \\label{x} \\\\ e \\notag\n\\end{align}')).toEqual([
+      '\\begin{aligned} a &= b \\end{aligned}\\tag*{(3)}', '\\begin{aligned} c &= d \\end{aligned}\\tag*{(1)}', '\\begin{aligned} e \\end{aligned}'])
+    expect(lines('\\begin{alignat}{2} a &= b \\\\ {2} &= d \\end{alignat}')).toEqual(['\\begin{aligned} a &= b \\end{aligned}\\tag*{(1)}', '\\begin{aligned} {2} &= d \\end{aligned}\\tag*{(2)}'])
+    expect(lines('x \\tag{1}')).toEqual(['x \\tag{1}'])
   })
 })

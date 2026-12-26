@@ -191,7 +191,7 @@ export function toggleList(type: NodeType, task = false): Command {
       }), view)
     }
     const isTask = list.node.child(0).attrs.checked !== null
-    if (list.node.type === type && isTask === task) return liftListItem(n.list_item)(state, dispatch)
+    if (list.node.type === type && isTask === task) return liftItem(state, dispatch)
     if (dispatch) {
       const tr = state.tr.setNodeMarkup(list.pos, type, { tight: list.node.attrs.tight })
       list.node.forEach((item, offset) => {
@@ -217,7 +217,7 @@ export const setTask = (value: boolean | 'toggle'): Command => (state, dispatch)
 }
 
 export const indentList = (state: EditorState, dispatch?: (tr: Transaction) => void) => sinkListItem(n.list_item)(state, dispatch)
-export const outdentList = (state: EditorState, dispatch?: (tr: Transaction) => void) => liftListItem(n.list_item)(state, dispatch)
+export const outdentList = (state: EditorState, dispatch?: (tr: Transaction) => void) => liftItem(state, dispatch)
 
 /** Inserts a block at the caret: replaces an empty paragraph, otherwise goes after the current block. */
 export function insertBlock(node: PMNode, caret: 'inside' | 'after' = 'inside'): Command {
@@ -473,6 +473,19 @@ export const tableEnter: Command = (state, dispatch) => {
   dispatch?.(tr.scrollIntoView())
   return true
 }
+
+/** Takes an item out of its list. The numbers of those behind it go on where the ones before it end. */
+export const liftItem: Command = (state, dispatch) => liftListItem(n.list_item)(state, dispatch && ((tr) => {
+  const list = ancestor(state.selection.$from, (x) => x.type === n.ordered_list)
+  if (list) {
+    // What was behind them is a list of its own now, unless it hangs on the item or has none before it.
+    const before = tr.doc.nodeAt(list.pos)
+    const behind = tr.mapping.map(list.pos + list.node.nodeSize, -1)
+    const after = tr.doc.resolve(behind).nodeBefore
+    if (before?.type === n.ordered_list && after?.type === n.ordered_list && behind - after.nodeSize > list.pos && tr.doc.resolve(behind).sameParent(tr.doc.resolve(list.pos))) tr.setNodeAttribute(behind - after.nodeSize, 'start', before.attrs.start + before.childCount)
+  }
+  dispatch(tr)
+}))
 
 const selectRange = (from: number, to: number): Command => (state, dispatch) => { dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, from, to))); return true }
 

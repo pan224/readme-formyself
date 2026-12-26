@@ -192,6 +192,8 @@ svg.md-wave :is(.slicelabel, .bodylabel) { text-anchor: middle; }
 :where(#write) sup.md-footnote a { color: inherit; text-decoration: none; }
 :where(#write) .footnotes { font-size: .9em; color: var(--meta-content-color); }
 :where(#write) .reversefootnote { text-decoration: none; }
+/* In an exported page: where one has come by a click on the number or on the arrow behind the note. */
+:where(#write) :is(sup.md-footnote:has(> a:target), .footnotes li:target) { background: color-mix(in srgb, var(--primary-color) 22%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 22%, transparent); border-radius: 3px; }
 
 /* GitHub-style alerts */
 :where(#write) .md-alert { --alert-color: var(--alert-note); margin: 1.2em 0; border-left: 4px solid var(--alert-color); padding: 2px 16px; color: inherit; }

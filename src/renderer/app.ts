@@ -1423,7 +1423,7 @@ export class App {
       })
     },
     export: (f) => this.export(f as ExportFormat),
-    print: async () => window.cinnabar.print(await this.hold(this.exportHtml('pdf'))),
+    print: async () => window.cinnabar.print(await this.hold(this.exportHtml('pdf')), stem(this.name)),
     lineEnding: (v) => { if (this.file.lineEnding !== v) { this.file.lineEnding = v as LineEnding; this.editor.markUnsaved(); this.syncState(); this.pushMenu() } },
 
     undo: () => { const s = this.editor.source; return s ? cmUndo(s) : this.editor.run(undo) },

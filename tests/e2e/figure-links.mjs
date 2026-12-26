@@ -34,7 +34,7 @@ ${fill(25)}`
 const files = { 'a.md': MD, 'a.svg': svg('#c33'), 'b.svg': svg('#3a3'), 'c.svg': svg('#33c'), '另一篇.md': '# 另一篇\n' }
 
 const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 8000 })
-const list = async (t) => { await wait(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden)); return t.page.evaluate(() => [...[...document.querySelectorAll('.md-suggest')].find((x) => !x.hidden).children].map((x) => [...x.children].map((y) => y.textContent).join('|'))) }
+const list = async (t) => { await wait(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden)); return t.page.evaluate(() => [...[...document.querySelectorAll('.md-suggest')].find((x) => !x.hidden).children].map((x) => (x.role === 'option' ? [...x.children].map((y) => y.textContent).join('|') : `# ${x.textContent}`))) }
 const link = (t, words) => t.page.locator('#write .md-link', { hasText: words }).first()
 const away = async (t) => { await t.page.mouse.move(5, 300); await wait(t, () => document.querySelector('.link-peek').hidden) }
 const peek = async (t, words) => {
@@ -74,12 +74,12 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.caret('看这里', 3)
     await t.type('[[')
     const all = await list(t)
-    assert.ok(all.includes('图 1|整机') && all.includes('图 2|通路') && all.includes('表 1|占用') && all.includes('另一篇') && all.some((x) => x.startsWith('式|E = mc^2')), all.join('\n'))
+    assert.deepEqual(all.map((x) => x.replace(/^式\|E = mc\^2.*/, '式')), ['# 图', '图 1|整机', '图 2|通路', '# 表', '表 1|占用', '# 公式', '式', '# 文档', '另一篇'])
     await t.shot('figure-links-list')
     await t.type('图')
-    assert.deepEqual((await list(t)).slice(0, 2), ['图 1|整机', '图 2|通路'])
+    assert.deepEqual((await list(t)).slice(0, 3), ['# 图', '图 1|整机', '图 2|通路'])
     await t.type('2')
-    await wait(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.firstChild.textContent.startsWith('图 2')))
+    await wait(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.querySelector('[role=option]').textContent.startsWith('图 2')))
     await t.press('Enter')
     assert.equal(await said(t, '看这里'), '看这里[图 2](#通路)。')
     // A word that is there already is not written twice.
@@ -97,6 +97,16 @@ await suite('figure-links', { files, open: 'a.md' }, {
     assert.ok((await t.text()).includes('E = mc^2 \\tag{1}\n'))
     await t.press('Control+z')
     assert.ok(!(await t.text()).includes('tag'))
+  },
+  'of a formula with several lines only the one that is meant is shown': async (t) => {
+    await t.load('按[式 (1)](#eq-1) 和[式 (2)](#eq-2)。\n\n$$\n\\begin{align}\nE &= mc^2 \\tag{1} \\\\\nG &= \\frac{a}{b} \\tag{2}\n\\end{align}\n$$\n')
+    for (const [words, there, not] of [['式 (1)', 'mc^2', 'frac'], ['式 (2)', 'frac', 'mc^2']]) {
+      await peek(t, words)
+      const [tex, number] = await t.page.evaluate(() => { const x = document.querySelector('.link-peek .peek-page').shadowRoot; return [x.querySelector('annotation').textContent, /\(\d\)$/.exec(x.querySelector('.katex-html').textContent.trim())?.[0]] })
+      assert.ok(tex.includes(there) && !tex.includes(not), tex)
+      assert.equal(number, words.slice(2))
+    }
+    await away(t)
   },
   'a figure put in before them: the links follow without a word, and the rest stays as it was written': async (t) => {
     await t.load(MD)

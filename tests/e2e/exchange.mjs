@@ -114,7 +114,7 @@ await suite('exchange', {
     const html = async (md) => { await t.load(md); return t.page.evaluate(async () => new DOMParser().parseFromString(await window.__app.exportHtml('html-plain'), 'text/html').body.innerHTML.replace(/\s+/g, ' ')) }
     assert.match(await html('- [x] 甲\n\n- 乙\n'), /<li class="task-list-item"><p><input [^>]*> 甲<\/p> <\/li> <li><p>乙<\/p>/)
     const notes = await html('好![^1] 再看[^1]，用 `[^0-9]` 或 [^0-9] 匹配\n\n[^1]: 第一段\n\n    第二段\n')
-    assert.match(notes, /好!<sup class="md-footnote"><a href="#fn-1" id="fnref-1">1<\/a><\/sup> 再看<sup class="md-footnote"><a href="#fn-1">1<\/a><\/sup>，用 <code>\[\^0-9\]<\/code> 或 \[\^0-9\] 匹配/)
+    assert.match(notes, /好!<sup class="md-footnote"><a href="#fn-1" id="fnref-1" title="第一段 第二段">1<\/a><\/sup> 再看<sup class="md-footnote"><a href="#fn-1" title="第一段 第二段">1<\/a><\/sup>，用 <code>\[\^0-9\]<\/code> 或 \[\^0-9\] 匹配/)
     assert.match(notes, /<p>第一段<\/p> <p>第二段<\/p>/)
     assert.match(await html('看[甲]和[乙]\n\n> [甲]: a.md\n>   "标题"\n\n[乙]:\nb\\*.md\n'), /看<a href="a.md" title="标题">甲<\/a>和<a href="b\*.md">乙<\/a>/)
     assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write > p .md-link')].map((x) => x.dataset.href)), ['a.md', 'b*.md'])
@@ -255,6 +255,42 @@ ${line}
 `)
     const file = await exportTo(t, 'image', 'pre.png')
     assert.ok(readFileSync(file).readUInt32BE(16) <= 2 * 900 + 40, 'the picture is ' + readFileSync(file).readUInt32BE(16) + ' wide')
+  },
+  'printing shows the pages first, and the dialog of Windows only when asked': async (t) => {
+    await t.app.evaluate(({ app }) => { globalThis.__printed = []; app.on('web-contents-created', (_e, c) => { c.print = (o, done) => { c.executeJavaScript(`[document.body.innerText.trim().slice(0, 2), [...document.styleSheets].some((s) => [...s.cssRules].some((r) => r instanceof CSSPageRule && r.style.margin))]`).then((x) => { globalThis.__printed.push([o.pageSize, ...x]); done(true) }) } }) })
+    await t.load('甲乙\n')
+    await t.cmd('print')
+    let page
+    for (let i = 0; i < 100 && !page; i++) { page = t.app.windows().find((w) => w.url().startsWith('file:')); await t.page.waitForTimeout(50) }
+    await page.waitForSelector('iframe')
+    assert.match(await page.title(), /^打印预览/)
+    const src = decodeURIComponent(new URL(await page.getAttribute('iframe', 'src')).pathname.slice(1))
+    assert.equal(readFileSync(src, 'latin1').slice(0, 5), '%PDF-')
+    assert.deepEqual(await t.app.evaluate(() => globalThis.__printed), [])
+    const copy = join(t.work, 'printed.pdf')
+    await t.saveTo(copy)
+    await page.click('#save')
+    for (let i = 0; i < 100 && !existsSync(copy); i++) await t.page.waitForTimeout(25)
+    assert.ok(existsSync(copy))
+    await page.click('#print')
+    for (let i = 0; i < 200 && !(await t.app.evaluate(() => globalThis.__printed.length)); i++) await t.page.waitForTimeout(25)
+    assert.deepEqual(await t.app.evaluate(() => globalThis.__printed), [['A4', '甲乙', true]])
+    await page.close()
+    for (let i = 0; i < 100 && existsSync(src); i++) await t.page.waitForTimeout(25)
+    assert.ok(!existsSync(src) && !existsSync(src.replace(/pdf$/, 'html')))
+  },
+  'the way back from a note shows where one has come': async (t) => {
+    await t.load('甲[^1]\n\n[^1]: 乙\n')
+    writeFileSync(join(t.work, 'back.html'), await t.page.evaluate(() => window.__app.exportHtml('html')))
+    const lit = await t.app.evaluate(async ({ BrowserWindow }, f) => {
+      const w = new BrowserWindow({ show: false })
+      await w.loadFile(f)
+      const at = (hash) => w.webContents.executeJavaScript(`location.hash = '${hash}'; new Promise((r) => setTimeout(() => r(['sup.md-footnote', '.footnotes li'].map((x) => getComputedStyle(document.querySelector(x)).boxShadow !== 'none').join()), 60))`)
+      const out = [await at('#x'), await at('#fnref-1'), await at('#fn-1')]
+      w.destroy()
+      return out
+    }, join(t.work, 'back.html'))
+    assert.deepEqual(lit, ['false,false', 'true,false', 'false,true'])
   },
   'every address of a picture is found for an export': async (t) => {
     await t.load('文字 <picture><source srcset="pic%201.png 2x"><img src="pic 1.png"></picture> 后\n\n<video poster="pic 1.png" src="v.mp4"></video>\n\n<p>\n<img srcset="pic%201.png 1x, pic%201.png 2x" src="none.png">\n</p>\n')

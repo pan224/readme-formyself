@@ -466,7 +466,8 @@ export interface Bridge {
   pathForFile(f: File): string
 
   exportDoc(r: ExportRequest): Promise<{ ok: boolean; path?: string; message?: string }>
-  print(html: string): void
+  /** Shows the pages in a window of their own, from which they are printed. */
+  print(html: string, title: string): void
   importDoc(): Promise<{ name: string; markdown: string } | null>
   popupMenu(items: PopupItem[]): Promise<string | null>
   writeClipboard(d: { text?: string; html?: string }): void

@@ -8,6 +8,7 @@ import { redo, undo } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
 import { AllSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { Decoration, DecorationSource, EditorView, NodeView } from 'prosemirror-view'
+import { copyBlock } from './clipboard'
 import { cmHighlighter, langOf, languageNames, loadLanguage } from './highlight'
 import type { Heading } from './headings'
 import { tocHtml } from './html'
@@ -129,7 +130,8 @@ export class SourceBlockView implements NodeView {
           syntaxHighlighting(cmHighlighter), bracketMatching(), searchMarks,
           this.language.of([]), this.options.of(this.optionExtensions()),
           this.locked.of(this.lockExtensions()), this.version ? [] : CM.updateListener.of((u) => this.forward(u)),
-          CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' })
+          CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' }),
+          this.node.type === n.math_block ? CM.domEventHandlers({ cut: (e) => this.take(e, true), copy: (e) => this.take(e, false), paste: (e) => this.put(e) }) : []
         ]
       })
     })
@@ -207,6 +209,40 @@ export class SourceBlockView implements NodeView {
     })
     t.setSelection(TextSelection.create(t.doc, main.anchor + pos + 1, main.head + pos + 1))
     this.view.dispatch(t)
+  }
+
+  /** A formula of which everything is selected, or nothing if it is one line, is cut and copied as the block that it is. */
+  private take(e: ClipboardEvent, cut: boolean): boolean {
+    const { doc, selection: { main } } = this.cm.state
+    const pos = this.getPos()
+    const tex = doc.toString()
+    if (pos === undefined || !e.clipboardData || cut && this.fixed || !tex.trim() || (main.empty ? doc.lines > 1 : main.from > 0 || main.to < doc.length)) return false
+    const markdown = `$$\n${tex}\n$$`
+    copyBlock(e.clipboardData, this.node, markdown, cut ? markdown : tex)
+    if (!cut) return true
+    const { tr } = this.view.state
+    const $pos = tr.doc.resolve(pos)
+    if ($pos.parent.childCount > 1) tr.delete(pos, pos + this.node.nodeSize)
+    else tr.replaceWith(pos, pos + this.node.nodeSize, n.paragraph.create())
+    this.view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(pos), 1)))
+    this.view.focus()
+    return true
+  }
+  /** Within a formula there can be no other one: that comes below it, or into it while there is nothing yet. */
+  private put(e: ClipboardEvent): boolean {
+    const tex = /^\s*\$\$((?:(?!\$\$)[^])+)\$\$\s*$/.exec(e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n') ?? '')?.[1].trim()
+    const pos = this.getPos()
+    if (!tex || pos === undefined || this.fixed) return false
+    const { doc, selection: { main } } = this.cm.state
+    if (!doc.toString().trim() || main.from === 0 && main.to === doc.length) {
+      this.cm.dispatch({ changes: { from: 0, to: doc.length, insert: tex }, selection: { anchor: tex.length }, userEvent: 'input.paste' })
+      return true
+    }
+    const { tr } = this.view.state
+    const at = pos + this.node.nodeSize
+    tr.insert(at, n.math_block.create(null, schema.text(tex)))
+    this.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1 + tex.length)).scrollIntoView())
+    return true
   }
 
   private leave(dir: -1 | 1, unit: 'line' | 'char'): boolean {
