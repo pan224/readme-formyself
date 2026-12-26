@@ -10,7 +10,7 @@ import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { closeHistory, history, undo } from 'prosemirror-history'
 import { Fragment, type Node as PMNode } from 'prosemirror-model'
-import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
 import { addressEdits, addressKey, type AddressEdit, type NextAddress } from '../../shared/addresses'
@@ -31,9 +31,9 @@ import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
 import { headingFor } from '../../shared/outline'
 import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
-import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshLive } from './input'
+import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshCaret, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
-import { refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
+import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
 import { hasInline, isSourceBlock, n, schema } from './schema'
@@ -99,6 +99,7 @@ export interface Sheet {
   /** What it was drawn and read with, see `Editor.look`. */
   look: number
   reading: number
+  reader: boolean
 }
 
 /** Long documents that stay as they are drawn after another file is opened, so that going back to them is quick. */
@@ -155,6 +156,13 @@ export class Editor implements LiveContext {
   /** Count up when settings or the theme change how documents are drawn, and how their Markdown is read. */
   private look = 0
   private reading = 0
+  /**
+   * The document is only being read: no caret, no signs, and nobody's hand changes anything. Unlike an earlier version it
+   * is the document itself, so what comes from outside still arrives, as when another program writes the file.
+   */
+  reader = false
+  /** Such a change is under way. */
+  private outside = false
   /** An earlier version is in view, see `peek`. */
   private peeking = false
   /** That version alone, and what the view shows besides it. */
@@ -177,7 +185,8 @@ export class Editor implements LiveContext {
       view: () => this.view,
       inlineOptions: () => this.inlineOptions(),
       on: () => this.remarks() && !this.source,
-      fixed: () => this.peeking,
+      fixed: () => this.peeking || this.reader,
+      still: () => this.peeking,
       render: (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))),
       openLink: (href) => host.openLink(href),
       unnoticed: (change) => this.unnoticed(change)
@@ -185,7 +194,7 @@ export class Editor implements LiveContext {
     this.margin.use(this.view.dom)
     content.addEventListener('mousedown', (e) => {
       // Clicking the empty area under the text continues the document.
-      if (e.target !== content && e.target !== this.view.dom) return
+      if (this.reader || e.target !== content && e.target !== this.view.dom) return
       const last = this.view.dom.lastElementChild?.getBoundingClientRect()
       if (!last || e.clientY <= last.bottom || e.button !== 0) return
       e.preventDefault()
@@ -203,12 +212,15 @@ export class Editor implements LiveContext {
 
   private makeView(mount: HTMLElement, state: EditorState): EditorView {
     const { host } = this
+    const editor = this
     const nodeCtx: NodeViewContext = {
+      get reader() { return editor.reader },
       settings: () => host.settings(), dark: () => host.dark(), paths: () => this.paths(), headings: () => this.headings, page: (by, extend) => this.page(by, extend)
     }
     const sourceView = (node: PMNode, view: EditorView, getPos: () => number | undefined, deco: any, inner: any) => new SourceBlockView(node, view, getPos, deco, inner, nodeCtx)
     const view: EditorView = new EditorView({ mount }, {
       state,
+      editable: () => !this.reader,
       attributes: { id: 'write', class: 'md-write', role: 'textbox', 'aria-multiline': 'true', ...(this.peeking ? { tabindex: '-1', 'aria-readonly': 'true' } : {}) },
       nodeViews: {
         fence: sourceView, math_block: sourceView, html_block: sourceView, front_matter: sourceView,
@@ -480,7 +492,9 @@ export class Editor implements LiveContext {
         tableColumns(this),
         figureNumbers(this),
         equationNumbers(() => settings().numberAllMath, renumber),
-        focusMarks(),
+        focusMarks(this),
+        // What a command, a click or a drop would change. New addresses are no undo step.
+        new Plugin({ filterTransaction: (tr) => !this.reader || !tr.docChanged || this.outside || tr.getMeta('addToHistory') === false }),
         markdownInputRules(),
         autoPair(settings),
         clickHandling((href) => this.host.openLink(href)),
@@ -612,10 +626,10 @@ export class Editor implements LiveContext {
   /** Takes the document away. What comes next has to be `load` or `resume`; until then it is still on the page. */
   leave(): Sheet {
     if (!this.source) this.findOrigin()
-    const { source: cm, view, origin, past, savedDoc, savedText, look, reading } = this
+    const { source: cm, view, origin, past, savedDoc, savedText, look, reading, reader } = this
     // What is typed when it is back is an undo step of its own.
     const state = view.state.apply(markIssues(closeHistory(view.state.tr), [], null))
-    const sheet: Sheet = { state, origin, past, savedDoc, savedText, look, reading, renames: this.addresses.take(), top: cm ? null : this.atTop(), source: null }
+    const sheet: Sheet = { state, origin, past, savedDoc, savedText, look, reading, reader, renames: this.addresses.take(), top: cm ? null : this.atTop(), source: null }
     if (cm) {
       const edge = this.sourceHost.getBoundingClientRect().top - cm.documentTop
       const line = cm.lineBlockAtHeight(Math.max(0, edge))
@@ -643,6 +657,7 @@ export class Editor implements LiveContext {
     this.coming = doc
     this.showState(state)
     if (sheet.look !== this.look) refreshLive(this.view)
+    else if (sheet.reader !== this.reader) refreshCaret(this.view)
     this.updateHeadings()
     if (source) {
       this.openSource(source.state)
@@ -692,7 +707,9 @@ export class Editor implements LiveContext {
   }
 
   /** Applies new text as one undoable edit, touching only the blocks that differ. With `stay` the reader stays where they are, although all between the first and the last change is new on the page. */
-  replaceText(text: string, stay = false): void {
+  replaceText(text: string, stay = false): void { this.fromOutside(() => this.replace(text, stay)) }
+  private fromOutside(change: () => void): void { this.outside = true; try { change() } finally { this.outside = false } }
+  private replace(text: string, stay: boolean): void {
     if (this.source) {
       const old = this.source.state.doc.toString()
       let a = 0
@@ -957,25 +974,46 @@ export class Editor implements LiveContext {
    */
   page(by: 1 | -1, extend = false): boolean {
     if (this.source) return false
-    const { content, view, offscreen } = this
-    const line = parseFloat(getComputedStyle(view.dom).lineHeight) || 28
+    const { content, view } = this
+    const line = this.lineHeight
     const box = content.getBoundingClientRect()
     const top = box.top + this.cover
     const { head, anchor, $head } = view.state.selection
-    offscreen.drawAround(offscreen.firstBelow(by > 0 ? box.top + content.clientHeight : top))
     const caret = isSourceBlock($head.parent) ? null : view.coordsAtPos(head)
-    const from = content.scrollTop
-    offscreen.scrollBy(by * (content.clientHeight - this.cover - 2 * line))
+    const moved = this.turn(by)
     const go = (to: number) => {
       const { doc, tr } = view.state
       view.dispatch(tr.setSelection(extend ? TextSelection.between(doc.resolve(anchor), doc.resolve(to)) : Selection.near(doc.resolve(to), by)).setMeta('pointer', true))
       if (!view.hasFocus() || document.activeElement?.closest('.cm-editor')) view.focus()
     }
-    if (Math.abs(content.scrollTop - from) < 1) { go((by > 0 ? Selection.atEnd(view.state.doc) : Selection.atStart(view.state.doc)).head); return true }
-    // Where it stood on the screen, or the nearest line of text to that. Code, formulas and diagrams would open.
+    if (Math.abs(moved) < 1) { go((by > 0 ? Selection.atEnd(view.state.doc) : Selection.atStart(view.state.doc)).head); return true }
+    // Where it stood on the screen, or the nearest line of text to that.
     const [low, high] = [top + line, box.top + content.clientHeight - line]
     const middle = this.typewriter ? (low + high) / 2 : Math.min(high, Math.max(low, caret ? (caret.top + caret.bottom) / 2 : low))
-    const left = caret?.left ?? view.dom.getBoundingClientRect().left + parseFloat(getComputedStyle(view.dom).paddingLeft) + 1
+    const at = this.textNear(middle, caret?.left)
+    // Nothing but a long piece of code: the caret waits where it is.
+    if (at !== null) go(at)
+    return true
+  }
+  private get lineHeight(): number { return parseFloat(getComputedStyle(this.view.dom).lineHeight) || 28 }
+  /** Moves the text by pages without two lines, or by so many lines. Returns by how many pixels it did. */
+  turn(pages: number, lines = 0): number {
+    const { content, offscreen } = this
+    const line = this.lineHeight
+    const { top } = content.getBoundingClientRect()
+    offscreen.drawAround(offscreen.firstBelow(pages + lines > 0 ? top + content.clientHeight : top + this.cover))
+    const from = content.scrollTop
+    offscreen.scrollBy(pages * (content.clientHeight - this.cover - 2 * line) + lines * line)
+    return content.scrollTop - from
+  }
+  /** The place in the text nearest to a height in the window. Code, formulas and diagrams are none, because they would open. */
+  private textNear(middle: number, x?: number): number | null {
+    const { content, view } = this
+    const line = this.lineHeight
+    const box = content.getBoundingClientRect()
+    const top = box.top + this.cover
+    const [low, high] = [top + line, box.top + content.clientHeight - line]
+    const left = x ?? view.dom.getBoundingClientRect().left + parseFloat(getComputedStyle(view.dom).paddingLeft) + 1
     for (let away = 0; away < high - low; away += line / 2) {
       for (const y of away ? [middle + away, middle - away] : [middle]) {
         if (y < low || y > high) continue
@@ -985,11 +1023,54 @@ export class Editor implements LiveContext {
         const $at = $place && !$place.parent.isTextblock ? Selection.near($place, 1).$head : $place
         if (!$at?.parent.isTextblock || isSourceBlock($at.parent)) continue
         const c = view.coordsAtPos($at.pos)
-        if (c.top >= top && c.bottom <= box.top + content.clientHeight) { go($at.pos); return true }
+        if (c.top >= top && c.bottom <= box.top + content.clientHeight) return $at.pos
       }
     }
-    // Nothing but a long piece of code: the caret waits where it is.
-    return true
+    return null
+  }
+
+  /** Begins or ends reading. The caret waits where it is, but whoever has read on goes on writing where they are now. */
+  setReader(on: boolean): void {
+    if (this.reader === on || this.source || this.peeking) return
+    const { view, content } = this
+    this.reader = on
+    lockSourceBlocks()
+    refreshCaret(view)
+    this.margin.placeSoon()
+    if (on) { (document.activeElement as HTMLElement | null)?.blur(); return }
+    const { top } = content.getBoundingClientRect()
+    const el = view.dom.children[view.state.selection.$head.index(0)]?.getBoundingClientRect()
+    if (el && (el.bottom < top || el.top > top + content.clientHeight)) {
+      const at = this.textNear(top + this.lineHeight)
+      if (at !== null) view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(at))).setMeta('pointer', true))
+    }
+    view.focus()
+  }
+  /** How far a line of the window is in the document: the block it crosses, and which part of that is above it. */
+  blockAt(y: number): { block: number; above: number } {
+    const all = this.view.dom.children
+    const block = Math.min(this.offscreen.firstBelow(y), this.view.state.doc.childCount - 1)
+    const { top, height } = all[block].getBoundingClientRect()
+    return { block, above: Math.min(1, Math.max(0, (y - top) / (height || 1))) }
+  }
+  /** Brings a block to the upper edge of the window, or the place in it that is so far down. */
+  showTop(block: number, above: number): void {
+    if (!block && !above) { this.content.scrollTop = 0; return }
+    this.offscreen.drawAround(block)
+    const { top, height } = this.view.dom.children[block].getBoundingClientRect()
+    this.offscreen.scrollBy(top + above * height - this.content.getBoundingClientRect().top - (above ? 0 : 24))
+  }
+  /** The middle of the first line of text that ends below a height in the window, if there is one near. */
+  lineBelow(y: number): number | null {
+    const { view } = this
+    const left = view.dom.getBoundingClientRect().left + parseFloat(getComputedStyle(view.dom).paddingLeft) + 4
+    for (let down = 0; down < 72; down += 8) {
+      const at = view.posAtCoords({ left, top: y + down })
+      if (!at || !view.state.doc.resolve(at.pos).parent.isTextblock) continue
+      const { top, bottom } = view.coordsAtPos(at.pos)
+      if (bottom > y && top < y + 80) return (top + bottom) / 2
+    }
+    return null
   }
   /** Brings the selection into view while something else has the focus. */
   reveal(): void {
@@ -1084,6 +1165,10 @@ export class Editor implements LiveContext {
   }
   /** Notes where something belongs that is not there yet. The function returned puts it there, whatever has been typed or selected meanwhile. */
   reserve(pos?: number): (text: string) => void {
+    const put = this.reserved(pos)
+    return (text) => this.fromOutside(() => put(text))
+  }
+  private reserved(pos?: number): (text: string) => void {
     const selection = () => { const { from, to } = this.source ? this.source.state.selection.main : this.view.state.selection; return { from, to, lost: false } }
     const caret = selection()
     const place = pos === undefined ? caret : { from: pos, to: pos, lost: false }

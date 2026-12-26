@@ -38,6 +38,7 @@ import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
 import { ProofPanel } from './ui/proof'
 import { linkPeek } from './ui/link-peek'
 import { quickOpen } from './ui/quickopen'
+import { LARGER, Reader } from './ui/reader'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
@@ -126,11 +127,14 @@ export class App {
   private width = ''
   private update: UpdateView
   private focusMode = false
+  private reader: Reader
+  /** Reading began in source mode. */
+  private fromSource = false
   private saving: Promise<boolean> | null = null
   private closing = false
   /** Texts that need not be saved, as the user said when all windows were asked. */
   private givenUp = new Map<Tab, string>()
-  private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
+  private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), reader: h('button', { className: 'status-item', onclick: () => this.run('readingMode') }, icon('reader')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
 
   constructor(init: InitialState) {
     this.settings = init.settings
@@ -246,12 +250,24 @@ export class App {
       focusEditor: () => this.editor.focus(),
       fold: () => this.run('foldToolbox')
     })
+    this.reader = new Reader($('main'), $('content'), {
+      editor: this.editor,
+      key: init.keys.readingMode ? ` (${init.keys.readingMode} / Esc)` : '',
+      name: () => this.name,
+      speed: () => this.settings.readingSpeed,
+      theme: () => document.getElementById('theme')!.dataset.id!,
+      leave: () => this.run('readingMode'),
+      follow: (address) => this.openLink(address),
+      here: () => ({ tab: this.tab.id, place: this.editor.place }),
+      goBack: ({ tab, place }) => void this.withTab(tab, async (t) => { await this.showNow(t); if (place) this.editor.place = place; if (!place?.block && !place?.above) $('content').scrollTop = 0 })
+    })
     $('statusbar').append(
       h('button', { className: 'status-item', title: tr('显示/隐藏侧边栏', 'Toggle Sidebar') + this.key('toggleSidebar'), onclick: () => this.run('toggleSidebar') }, icon('sidebar')),
-      this.status.source, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
+      this.status.source, this.status.reader, h('span', { className: 'status-gap' }), this.status.theme, this.status.words, this.update.button, this.status.toolbox)
     this.status.toolbox.title = tr('打开/关闭工具箱', 'Show or hide the toolbox') + this.key('toggleToolbox')
     this.status.theme.title = tr('主题、宽度与字号', 'Theme, width and text size')
     this.status.source.title = tr('源代码模式', 'Source Code Mode') + this.key('sourceMode')
+    this.status.reader.title = tr('阅读模式：只留文字，不会误改', 'Reading mode: nothing but the text, safe from changes') + this.key('readingMode')
 
     this.listen()
     this.applyLayout()
@@ -317,10 +333,11 @@ export class App {
     $('statusbar').hidden = !s.showStatusBar
     document.body.classList.toggle('no-waves', !s.wavedrom)
     // The corner buttons keep their size at every zoom level, so the title bar must too.
-    $('titlebar').style.zoom = String(1 / s.zoom)
+    $('titlebar').style.zoom = $('reader-bar').style.zoom = String(1 / s.zoom)
     if (this.themeReady) reportFrame(this.themeDark)
-    const size = `${s.fontSize}px`
-    const width = widthOf(s.textWidth)
+    const size = `${this.reader.on ? Math.round(s.fontSize * LARGER) : s.fontSize}px`
+    const own = widthOf(s.textWidth)
+    const width = own || this.readerWidth()
     const root = document.documentElement.style
     if (root.fontSize !== size || this.width !== width) {
       this.width = width
@@ -329,7 +346,7 @@ export class App {
         // Not as a variable further up: everything in the document would inherit it, and each step of the slider restyle it all.
         this.editor.view.dom.style.setProperty('max-width', width, 'important')
         $('source').style.setProperty('--text-width', width)
-        document.body.classList.toggle('own-width', !!width)
+        document.body.classList.toggle('own-width', !!own)
       }
       this.editor.keepPlace(change)
     }
@@ -338,10 +355,22 @@ export class App {
     this.pushMenu()
   }
 
+  /** While reading, as many letters stand in a line as the theme gives it, although they are larger. */
+  private readerWidth(): string {
+    if (!this.reader.on) return ''
+    const { dom } = this.editor.view
+    const { style } = dom
+    const own = style.getPropertyValue('max-width')
+    style.removeProperty('max-width')
+    const px = parseFloat(getComputedStyle(dom).maxWidth)
+    if (own) style.setProperty('max-width', own, 'important')
+    return px && !getComputedStyle(dom).maxWidth.endsWith('%') ? `${Math.round(px * LARGER)}px` : ''
+  }
+
   private pushMenu(): void {
     const s = this.settings
     window.cinnabar.setMenuState({
-      sourceMode: !!this.editor?.source, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
+      sourceMode: !!this.editor?.source, readingMode: this.reader.on, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
       sidebarVisible: s.sidebarVisible, toolboxShown: !!this.toolbox?.form, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
     })
   }
@@ -374,6 +403,7 @@ export class App {
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
     this.themeReady = true
     reportFrame(dark)
+    if (this.reader.on) this.applyLayout()
     if (dark !== this.themeDark) { this.themeDark = dark; this.editor.refresh() }
   }
 
@@ -453,6 +483,7 @@ export class App {
       if (this.version) { e.preventDefault(); void this.showVersion(null); return }
       if (inList) { this.run('history'); return }
     }
+    if (this.reader.on && !inField && !document.querySelector('.menu-panel') && this.reader.key(e)) { e.preventDefault(); e.stopPropagation(); return }
     if (!id || (inField && !GLOBAL.has(id))) return
     // The dialog belongs to the document below it.
     if (target.closest('dialog') && ABOUT_TABS.has(id)) { e.preventDefault(); return }
@@ -479,6 +510,7 @@ export class App {
     this.sidebar?.setActiveHeading(this.editor.currentHeading())
     this.status.source.classList.toggle('on', !!this.editor?.source)
     this.toolbox?.updateSoon()
+    if (this.reader?.on) { if (doc && !this.editor.view.state.doc.textContent) this.leaveReader(); else this.reader.changed() }
   }
 
   private historySoon = debounce(() => void this.listVersions(), 500, 2000)
@@ -676,6 +708,34 @@ export class App {
     if (tab === this.tab && !tab.left) return
     await this.leave()
     await this.enter(tab)
+  }
+
+  // Reading ---------------------------------------------------------------------------------------
+
+  /** Shows nothing but the text, which is the document itself: what is unsaved is read as well. */
+  private async startReading(): Promise<void> {
+    if (this.reader.on) return
+    // The present document, not an earlier version of it.
+    await this.showNow(this.tab)
+    if (this.editor.source) { this.run('sourceMode'); this.fromSource = true }
+    if (!this.editor.view.state.doc.textContent) { this.fromSource = false; toast(tr('这篇还没有内容。', 'There is nothing to read yet.')); return }
+    this.find.close()
+    this.setReading(true)
+  }
+  private leaveReader(): void {
+    if (!this.reader.on) return
+    this.setReading(false)
+    if (this.fromSource) { this.fromSource = false; this.run('sourceMode') }
+  }
+  private setReading(on: boolean): void {
+    this.editor.keepPlace(() => {
+      document.body.classList.toggle('reader', on)
+      this.reader.show(on)
+      this.applyLayout()
+    })
+    this.editor.setReader(on)
+    this.reader.changed()
+    this.pushMenu()
   }
 
   // Earlier versions ------------------------------------------------------------------------------
@@ -1420,6 +1480,7 @@ export class App {
     fileList: () => { this.patch({ fileView: 'list' }); this.sidebar.show('files') },
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
     searchFiles: () => this.sidebar.show('search'),
+    readingMode: () => { if (this.reader.on) this.leaveReader(); else void this.inTurn(() => this.startReading()) },
     sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu(); this.toolbox.update() },
     focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode && !this.version); this.pushMenu() },
     typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
@@ -1467,6 +1528,12 @@ export class App {
     const handler = m ? this.pm(cmd.setHeading(Number(m[1]))) : this.handlers[id]
     if (!handler) { window.cinnabar.mainCommand(id, arg); return true }
     if (this.tab.left && !WHILE_READING.has(id)) { toast(tr('正在看历史版本，不能修改。按 Esc 回到现在。', 'This is an earlier version, which cannot be changed. Press Esc for the present one.')); return true }
+    if (this.reader.on && !WHILE_READER.has(id)) {
+      if (!ENDS_READER.has(id)) { toast(tr('阅读模式里不能修改。按 Esc 回到编辑。', 'Nothing can be changed while reading. Press Esc to go on writing.')); return true }
+      this.leaveReader()
+      // They were only out of sight.
+      if (id === 'toggleSidebar' && this.settings.sidebarVisible || id === 'toggleToolbox' && this.toolboxForm) return true
+    }
     const r = handler(arg)
     if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
     if (r === false && this.editor.source && !PASS_THROUGH.has(id)) toast(tr('源代码模式里用不了这个，先回到页面', 'Not in source mode. Go back to the page first') + this.key('sourceMode'))
@@ -1608,6 +1675,7 @@ export class App {
 
   private async contextMenu(e: MouseEvent): Promise<void> {
     const { view } = this.editor
+    if (this.reader.on) { if (await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy'), enabled: !getSelection()!.isCollapsed }, { separator: true }, { id: 'readingMode', label: tr('回到编辑', 'Back to Writing') }])) this.leaveReader(); return }
     if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
     const image = (e.target as HTMLElement).closest<HTMLElement>('.md-image')
@@ -1667,11 +1735,15 @@ const ROOM_WITH_STRIP = 340
 
 /** Shortcuts that keep working while a text field (find bar, search box) has focus. */
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
-  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
+  'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'readingMode', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
 const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
   'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'foldToolbox',
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
+/** What is still done while the document is only being read, and what ends that. */
+const WHILE_READER = new Set(['readingMode', 'requestClose', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'revealFile',
+  'save', 'saveAs', 'reopenEncoding', 'lineEnding', 'deleteFile', 'export', 'print', 'copyMarkdown', 'copyPlain', 'copyHtml', 'jumpTop', 'jumpBottom', 'find', 'findNext', 'findPrev', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
+const ENDS_READER = new Set(['new', 'import', 'history', 'revealInSidebar', 'toggleSidebar', 'toggleToolbox', 'foldToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'replace'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])

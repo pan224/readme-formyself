@@ -322,6 +322,7 @@ export interface ExportRequest {
 
 export interface MenuState {
   sourceMode: boolean
+  readingMode: boolean
   focusMode: boolean
   typewriterMode: boolean
   sidebarVisible: boolean

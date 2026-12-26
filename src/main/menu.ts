@@ -141,7 +141,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       radio('fileList', tr('文档列表', 'Articles'), m?.sidebarMode === 'files' && m.fileView === 'list'),
       radio('fileTree', tr('文件树', 'File Tree'), m?.sidebarMode === 'files' && m.fileView === 'tree'),
       cmd('searchFiles', tr('在文件夹中搜索', 'Search in Folder')), sep,
-      check('sourceMode', tr('源代码模式', 'Source Code Mode'), m?.sourceMode), sep,
+      check('readingMode', tr('阅读模式', 'Reading Mode'), m?.readingMode), check('sourceMode', tr('源代码模式', 'Source Code Mode'), m?.sourceMode), sep,
       check('focusMode', tr('专注模式', 'Focus Mode'), m?.focusMode), check('typewriterMode', tr('打字机模式', 'Typewriter Mode'), m?.typewriterMode), sep,
       check('toggleStatusBar', tr('显示状态栏', 'Show Status Bar'), m?.showStatusBar), cmd('wordCount', tr('字数统计窗口', 'Word Count')), sep,
       cmd('fullscreen', tr('切换全屏', 'Toggle Fullscreen')), check('alwaysOnTop', tr('保持窗口在最前端', 'Always on Top'), focused()?.win.isAlwaysOnTop()), sep,

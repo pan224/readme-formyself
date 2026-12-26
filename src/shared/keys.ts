@@ -76,6 +76,7 @@ export const defaultKeys: Record<string, string> = {
   fileTree: 'Ctrl+Shift+3',
   searchFiles: 'Ctrl+Shift+F',
   sourceMode: 'Ctrl+/',
+  readingMode: 'F6',
   focusMode: 'F8',
   typewriterMode: 'F9',
   fullscreen: 'F11',

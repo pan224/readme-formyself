@@ -1,11 +1,10 @@
 /** The beginning of what a link in the text leads to, as long as the mouse rests on it. */
-import katexCss from 'katex/dist/katex.min.css?raw'
 import { tr } from '../../shared/i18n'
 import type { LinkPreview } from '../../shared/types'
 import { leadsToDoc } from '../editor/doc-links'
 import { basename } from '../editor/paths'
-import contentCss from '../styles/content.css?raw'
 import { h } from './dom'
+import { Paper } from './paper'
 
 interface PeekHost {
   current(): string | null
@@ -19,28 +18,11 @@ const PIECE = '#write { max-width: none !important; min-height: 0 !important; ma
 export function linkPeek(content: HTMLElement, host: PeekHost): void {
   const title = h('div', { className: 'peek-title' })
   const page = h('div', { className: 'peek-page' })
-  const tip = h('div', { className: 'link-peek', hidden: true }, title, page, h('div', { className: 'peek-hint' }, tr('Ctrl + 单击打开', 'Ctrl+Click to open')))
+  const hint = h('div', { className: 'peek-hint' })
+  const tip = h('div', { className: 'link-peek', hidden: true }, title, page, hint)
   document.body.append(tip)
-  // The theme is written for the element with this name, and there is one already in the page.
-  const paper = h('div', { id: 'write' })
-  let theme: HTMLLinkElement | null = null
-  const dress = async () => {
-    const root = page.shadowRoot ?? page.attachShadow({ mode: 'open' })
-    if (!root.contains(paper)) {
-      const sheet = new CSSStyleSheet()
-      sheet.replaceSync(contentCss + katexCss.replace(/@font-face\{[^}]*\}/g, ''))
-      root.adoptedStyleSheets = [sheet]
-      root.append(h('style', null, PIECE), paper)
-    }
-    const id = host.theme()
-    if (theme?.dataset.id === id) return
-    theme?.remove()
-    theme = h('link', { rel: 'stylesheet', data: { id }, href: `cinnabar://theme/${encodeURIComponent(id)}.css` })
-    const link = theme
-    const loaded = new Promise((done) => { link.onload = link.onerror = done })
-    root.prepend(link)
-    await loaded
-  }
+  const piece = new Paper(page, PIECE)
+  const { write: paper } = piece
 
   let turn = 0
   let timer = 0
@@ -54,7 +36,7 @@ export function linkPeek(content: HTMLElement, host: PeekHost): void {
     if (!preview || id !== turn) return
     const { there, part, partLost } = preview
     const html = preview.text && await host.render(preview)
-    if (html) await dress()
+    if (html) await piece.dress(host.theme())
     if (id !== turn || !link.isConnected) return
     const lost = there === false ? tr('找不到这个文件', 'This file is missing') : partLost ? tr(`那篇里没有“${part}”，这是它的开头`, `It has no “${part}”; this is its beginning`) : ''
     title.replaceChildren(h('b', null, basename(preview.path).replace(/\.[^.]+$/, '')), ...part && !partLost ? [' › ' + part] : [], ...lost ? [h('div', { className: 'link-lost' }, lost)] : [])
@@ -64,6 +46,7 @@ export function linkPeek(content: HTMLElement, host: PeekHost): void {
     made.content.querySelectorAll('iframe, video, audio, embed, object').forEach((x) => x.remove())
     paper.replaceChildren(made.content)
     page.hidden = !html
+    hint.textContent = document.body.classList.contains('reader') ? tr('单击打开', 'Click to open') : tr('Ctrl + 单击打开', 'Ctrl+Click to open')
     tip.hidden = false
     page.classList.toggle('more', paper.offsetHeight > page.offsetHeight)
     const [r] = link.getClientRects()

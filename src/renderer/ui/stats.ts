@@ -30,6 +30,9 @@ function countParts(parts: string[]): Count {
 }
 const whole = perBlock((block, opts) => countParts(block.isTextblock ? [hasInline(block) ? inlineText(block.textContent, parseInline(block.textContent, opts)) : block.textContent] : plainParts(block, 0, block.content.size, opts)))
 
+/** The words of a top-level block. */
+export const wordsOf = (block: PMNode, opts: InlineOptions): number => whole(block, opts).words
+
 function countBetween(doc: PMNode, from: number, to: number, opts: InlineOptions, wpm: number): Stats {
   const sum: Count = { words: 0, chars: 0, charsNoSpace: 0, lines: 0, paragraphs: 0 }
   doc.forEach((block, pos) => {

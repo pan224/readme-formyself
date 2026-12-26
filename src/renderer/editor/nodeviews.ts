@@ -29,6 +29,8 @@ export interface NodeViewContext {
   headings(): Heading[]
   /** Goes a page further or back. */
   page(by: 1 | -1, extend: boolean): boolean
+  /** The document is only being read. */
+  readonly reader: boolean
 }
 
 const setMarks = StateEffect.define<{ from: number; to: number; active: boolean }[]>()
@@ -50,6 +52,8 @@ const live = new Set<SourceBlockView>()
 export const renumber = (view: EditorView): void => { for (const v of live) if (v.shows(view)) v.renumber() }
 /** Applies changed settings or theme to every mounted block. */
 export const refreshSourceBlocks = (): void => { for (const v of live) v.refresh() }
+/** Lets their text be changed, or not any more. */
+export const lockSourceBlocks = (): void => { for (const v of live) v.lock() }
 
 /**
  * Every CodeMirror listens to the scrolling of the page and then reads its own position. For blocks out of view that
@@ -76,16 +80,19 @@ export class SourceBlockView implements NodeView {
   private editing = false
   private language = new Compartment()
   private options = new Compartment()
+  private locked = new Compartment()
   private loadedLang: string | null = null
   private marksKey = ''
   private renderId = 0
   private drawnTex: string | null = null
   private timer = 0
-  private fixed: boolean
+  private version: boolean
+  /** Nobody can change it: it belongs to an earlier version, or is only being read. */
+  private get fixed(): boolean { return this.version || this.ctx.reader }
 
   constructor(private node: PMNode, private view: EditorView, private getPos: () => number | undefined,
     deco: readonly Decoration[], inner: DecorationSource, private ctx: NodeViewContext) {
-    this.fixed = isReadOnly(view.state)
+    this.version = isReadOnly(view.state)
     this.dom = document.createElement(node.type === n.fence || node.type === n.front_matter ? 'pre' : 'div')
     this.dom.className = { fence: 'md-fences md-end-block', math_block: 'md-math-block md-rawblock md-end-block', html_block: 'md-htmlblock md-rawblock md-end-block', front_matter: 'md-meta-block md-end-block' }[node.type.name]!
     this.dom.spellcheck = false
@@ -117,7 +124,7 @@ export class SourceBlockView implements NodeView {
           keymap.of([...this.keys(), ...closeBracketsKeymap, { key: 'Enter', run: insertNewlineAndIndent }, ...defaultKeymap.filter((k) => !/^(Mod|Ctrl|Alt)-/.test(k.key ?? k.win ?? ''))]),
           syntaxHighlighting(cmHighlighter), bracketMatching(), searchMarks,
           this.language.of([]), this.options.of(this.optionExtensions()),
-          this.fixed ? [CMState.readOnly.of(true), CM.editable.of(false)] : CM.updateListener.of((u) => this.forward(u)),
+          this.locked.of(this.lockExtensions()), this.version ? [] : CM.updateListener.of((u) => this.forward(u)),
           CM.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off' })
         ]
       })
@@ -134,6 +141,12 @@ export class SourceBlockView implements NodeView {
 
   private get inView(): boolean { return this.host.checkVisibility({ contentVisibilityAuto: true }) }
   scrolled(): void { if (this.made && this.inView) this.made.scrollDOM.dispatchEvent(new Event('scroll')) }
+
+  private lockExtensions(): Extension { return this.fixed ? [CMState.readOnly.of(true), CM.editable.of(false)] : [] }
+  lock(): void {
+    if (this.langInput) this.langInput.readOnly = this.fixed
+    this.made?.dispatch({ effects: this.locked.reconfigure(this.lockExtensions()) })
+  }
 
   private optionExtensions(): Extension {
     const s = this.ctx.settings()
@@ -175,7 +188,7 @@ export class SourceBlockView implements NodeView {
   /** Copies edits and selection from CodeMirror into the ProseMirror document. */
   private forward(u: ViewUpdate): void {
     const pos = this.getPos()
-    if (this.updating || pos === undefined || !(this.cm.hasFocus || u.docChanged)) return
+    if (this.updating || this.fixed || pos === undefined || !(this.cm.hasFocus || u.docChanged)) return
     let offset = pos + 1
     const { main } = u.state.selection
     const from = offset + main.from
@@ -418,6 +431,7 @@ export class SourceBlockView implements NodeView {
   }
 
   setSelection(anchor: number, head: number): void {
+    if (this.fixed) return
     this.dom.classList.add('md-editing')
     this.cm.focus()
     this.updating = true

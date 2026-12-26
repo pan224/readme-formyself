@@ -33,6 +33,8 @@ export interface LiveContext {
   pictures(): { onPaper: boolean; captions: boolean }
   /** Of a comment only a ring is left in the text, see margin.ts. */
   remarks(): boolean
+  /** The document is only being read, see `Editor.reader`. */
+  reader: boolean
 }
 
 const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
@@ -360,10 +362,10 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
 }
 
 /** The textblock holding the whole selection, if it has inline Markdown. */
-function activeBlock(state: EditorState): number {
+function activeBlock(state: EditorState, ctx: LiveContext): number {
   const { $from, $to } = state.selection
   // Where nothing can be edited, the signs stay hidden.
-  return !isReadOnly(state) && state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
+  return !ctx.reader && !isReadOnly(state) && state.selection instanceof TextSelection && $from.sameParent($to) && hasInline($from.parent) ? $from.before() : -1
 }
 
 /** Takes the selection away as typing a letter does; the letter is taken back. */
@@ -395,7 +397,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
     const { key } = found
     // What was worked out with them is remembered together with them.
     const { refs, notes } = prev?.refsKey === key ? prev : found
-    const active = activeBlock(state)
+    const active = activeBlock(state, ctx)
     const deco = eachBlock(state.doc, (block, offset) => {
       const inside = active >= offset && active < offset + block.nodeSize
       const hit = inside ? undefined : made.get(block)
@@ -445,7 +447,7 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
       })
     })
     if (dirty.size > MANY) return full(state, prev)
-    const active = activeBlock(state)
+    const active = activeBlock(state, ctx)
     if (oldActive >= 0) dirty.add(oldActive)
     if (active >= 0) dirty.add(active)
 
@@ -510,9 +512,10 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
 }
 
 /** Marks the focused textblock and its top-level ancestor, for heading hints, focus mode and node views. */
-export const focusMarks = (): Plugin => new Plugin({
+export const focusMarks = (ctx: LiveContext): Plugin => new Plugin({
   props: {
     decorations(state) {
+      if (ctx.reader) return null
       const { $anchor, $head, from, to } = state.selection
       const out: Decoration[] = []
       // Blocks shown by an editor of their own do not take part in the browser's selection reliably.

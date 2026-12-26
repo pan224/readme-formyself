@@ -343,6 +343,45 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 @media (max-height: 800px) { #toolbox:not(.strip) .tool-group { margin-bottom: 11px; } #toolbox:not(.strip) .tool-size { margin: -5px 0 11px; } #toolbox:not(.strip) .tool-drawer:has(> .tool-body .tool-alerts) { margin-top: -6px; } }
 @media (max-height: 760px) { #toolbox.strip .tool-scroll > .tool-group button, #toolbox.strip .tool-handle { height: 24px; } .strip .tool-scroll > * { padding: 3px 0; } }
 
+/* Reading: the page and nothing else. See ui/reader.ts. */
+.reader :is(#sidebar, #toolbox, #tabs, #statusbar, .md-table-tools, .md-table-handle, .md-lang-input, .ProseMirror-gapcursor), .reader #titlebar:not(.menu-open) { display: none !important; }
+body.reader #titlebar { background: var(--bg-color); }
+#reader-bar { display: flex; align-items: center; gap: 4px; grid-area: 2 / 1 / 3 / 4; height: 36px; padding: 0 14px 0 10px; background: var(--bg-color); color: var(--meta-content-color); font: 12.5px/1 var(--ui-font); user-select: none; white-space: nowrap; -webkit-app-region: drag; }
+/* The buttons of the window are in the corner. */
+body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { padding-right: 152px; }
+#reader-bar button { display: grid; place-items: center; flex: none; width: 28px; height: 26px; padding: 0; color: inherit; background: none; border: 0; border-radius: 5px; -webkit-app-region: no-drag; }
+#reader-bar button:hover { color: var(--control-text-hover-color); background: var(--item-hover-bg-color); }
+.reader-where { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+.reader-where b { font-weight: 600; color: var(--text-color); }
+.reader-chapter:not(:empty) { margin-left: 1.4em; }
+.reader-progress { flex: none; font-variant-numeric: tabular-nums; }
+.reader #main { grid-area: 3 / 1 / 4 / 4; border-top: 0 !important; }
+.reader #content { cursor: auto; scrollbar-gutter: auto; }
+.reader #content::-webkit-scrollbar { width: 0; }
+.reader #write { line-height: 1.9 !important; }
+.reader #write a.md-link { cursor: pointer; }
+.reader :is(.md-image, .md-fences > .md-preview) { cursor: zoom-in; }
+.reader .md-image.md-img-error, .reader .md-preview { cursor: auto; }
+.reader .md-fences.md-has-preview > .md-preview:has(svg) { cursor: zoom-in; }
+.reader #write :is(.md-proof, .md-proof-now) { background: none; box-shadow: none; }
+.reader .md-task-list-item > input { pointer-events: none; }
+.reader .margin-remark { cursor: auto; }
+.reader-here { position: absolute; width: 16px; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--remark); pointer-events: none; }
+#reader-thread { position: absolute; inset: 10px 0 14px auto; z-index: 20; width: 22px; font: 13px/1.5 var(--ui-font); user-select: none; }
+#reader-thread.none { display: none; }
+.thread-line { position: absolute; inset: 0; cursor: pointer; }
+.thread-line::before { content: ''; position: absolute; inset: 0 9px 0 auto; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--text-color) 11%, transparent); }
+.thread-done { position: absolute; top: 0; right: 9px; width: 2px; border-radius: 2px; background: var(--remark); }
+.thread-line > div > i { position: absolute; right: 6px; width: 8px; height: 1px; background: color-mix(in srgb, var(--text-color) 38%, transparent); }
+.thread-list { position: absolute; top: 50%; right: 22px; display: flex; flex-direction: column; width: max-content; max-width: min(340px, 60vw); max-height: 100%; padding: 6px; overflow: auto; transform: translateY(-50%); background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .3); border-radius: 7px; box-shadow: 0 8px 28px rgba(0, 0, 0, .16); }
+.thread-list button { flex: none; padding: 4px 12px; overflow: hidden; font: inherit; color: var(--text-color); text-align: left; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; border-radius: 5px; }
+.thread-list .lower { padding-left: 26px; color: var(--control-text-color); }
+.thread-list button:hover { background: var(--item-hover-bg-color); }
+.thread-list .now { color: var(--remark); }
+#figure { position: fixed; inset: 0; z-index: 60; overflow: hidden; background: var(--bg-color); cursor: zoom-out; touch-action: none; -webkit-app-region: no-drag; }
+.figure-place { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.figure-hint { position: absolute; left: 0; right: 0; bottom: 14px; font: 12px/1.5 var(--ui-font); color: var(--meta-content-color); text-align: center; pointer-events: none; }
+
 /* Status bar */
 #statusbar { display: flex; align-items: center; height: 26px; grid-area: 4 / 2; padding: 0 6px; overflow: hidden; font: 12px var(--ui-font); color: var(--control-text-color); user-select: none; white-space: nowrap; }
 .status-item { flex: none; height: 22px; padding: 0 8px; font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }

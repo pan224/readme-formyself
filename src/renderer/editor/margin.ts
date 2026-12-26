@@ -27,8 +27,10 @@ export interface MarginHost {
   inlineOptions(): InlineOptions
   /** Notes are wanted, and there is a page to have them on. */
   on(): boolean
-  /** An earlier version is in view: nothing can be changed, and the text stays where it is. */
+  /** Nothing can be changed. */
   fixed(): boolean
+  /** An earlier version is in view: the text stays where it was. */
+  still(): boolean
   render(paragraph: string): string
   openLink(href: string): void
   /** Changes the page without the editor taking it for an edit. */
@@ -99,7 +101,7 @@ export class Margin {
     if (opts && !width) return
     const was = layer.dataset.on
     const before = write.offsetLeft
-    const room = blocks.length || (host.fixed() && layer.dataset.on) ? this.makeRoom(write, width) : null
+    const room = blocks.length || (host.still() && layer.dataset.on) ? this.makeRoom(write, width) : null
     if (!room) this.clear(write)
     // The first note of a document moves the text, and so does taking away the last one: slowly enough to be followed.
     if (edited && was !== (room ? 'true' : undefined) && !matchMedia('(prefers-reduced-motion: reduce)').matches) write.animate([{ translate: `${before - write.offsetLeft}px` }, { translate: '0' }], { duration: 180, easing: 'ease-out' })

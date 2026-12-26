@@ -467,3 +467,5 @@ export function clickHandling(openLink: (href: string, view: EditorView) => void
 }
 
 export const refreshLive = (view: EditorView): void => view.dispatch(view.state.tr.setMeta(liveKey, 'all'))
+/** Only the block with the caret: whether its signs show is another matter now. */
+export const refreshCaret = (view: EditorView): void => view.dispatch(view.state.tr.setMeta(liveKey, 'block'))

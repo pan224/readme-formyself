@@ -78,7 +78,7 @@ await suite('chrome', { open: 'a.md', files }, {
     await t.page.waitForFunction(() => window.__app.settings.zoom === 1)
   },
   'the theme panel changes theme and text size and returns to the text': async (t) => {
-    await t.page.locator('#statusbar .status-item').nth(2).click()
+    await t.page.locator('#statusbar .status-item[title^="主题"]').click()
     await t.page.waitForSelector('#theme-panel .swatch')
     assert.equal(await t.page.locator('#theme-panel .swatch').count(), 13)
     assert.deepEqual(await t.page.locator('.swatch[aria-checked=true] .swatch-name').allTextContents(), ['素笺', '夜间'])
@@ -120,7 +120,7 @@ await suite('chrome', { open: 'a.md', files }, {
     }, dark)
     await t.cmd('theme', 'ciqing')
     await themeIs(t, 'ciqing')
-    await t.page.locator('#statusbar .status-item').nth(2).click()
+    await t.page.locator('#statusbar .status-item[title^="主题"]').click()
     await t.page.locator('.mode-switch button', { hasText: '白天' }).click()
     await themeIs(t, 'sujian')
     await t.press('ArrowRight')
@@ -150,7 +150,7 @@ await suite('chrome', { open: 'a.md', files }, {
     const share = () => t.page.evaluate(() => document.getElementById('write').offsetWidth / document.getElementById('content').clientWidth)
     await t.page.evaluate(() => { document.getElementById('content').scrollTop = 3000 })
     const [line, own] = [await first(), await share()]
-    await t.page.locator('#statusbar .status-item').nth(2).click()
+    await t.page.locator('#statusbar .status-item[title^="主题"]').click()
     const slider = t.page.locator('#text-width')
     // It starts where the lines are: taking that value over must not change them.
     const lines = () => t.page.evaluate(() => document.querySelector('#write > p').offsetWidth)
