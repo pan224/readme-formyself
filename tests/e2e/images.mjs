@@ -146,6 +146,81 @@ await suite('images', {
     assert.deepEqual(await widths(t), [11])
     await save(t)
   },
+  'a save in source mode puts names in order as well': async (t) => {
+    writeFileSync(join(t.work, '源码二.md'), '# 源码二\n\n正文\n')
+    await open(t, '源码二.md')
+    await t.caret('正文', 2)
+    await add(t, 'pics/猫.svg', 'pics/狗.svg')
+    await save(t)
+    await t.cmd('sourceMode')
+    await t.page.waitForFunction(() => window.__app.editor.source)
+    await t.page.evaluate(() => { const s = window.__app.editor.source; const at = s.state.doc.toString().indexOf('正文'); s.dispatch({ selection: { anchor: at } }) })
+    await add(t, 'pics/鸟.svg')
+    await save(t)
+    const names = [...disk(t, '源码二.md').matchAll(/源码二-[^)]*/g)].map(String)
+    assert.deepEqual(names, ['源码二-1-鸟.svg', '源码二-2-猫.svg', '源码二-3-狗.svg'])
+    assert.deepEqual(list(t).filter((x) => x.startsWith('源码二')), names)
+    // The caret is where it was, behind the new picture.
+    assert.match(await t.page.evaluate(() => { const { state } = window.__app.editor.source; return state.sliceDoc(state.selection.main.head) }), /^正文/)
+    await t.cmd('sourceMode')
+    await t.page.waitForFunction(() => !window.__app.editor.source)
+    assert.deepEqual(await widths(t), [14, 11, 12])
+  },
+  'a picture that was taken out gets its file and number back': async (t) => {
+    writeFileSync(join(t.work, '再来.md'), '# 再来\n\n正文\n')
+    await open(t, '再来.md')
+    const own = () => list(t).filter((x) => x.startsWith('再来'))
+    await t.caret('正文', 2)
+    await add(t, 'pics/猫.svg')
+    await paste(t)
+    await save(t)
+    assert.deepEqual(own(), ['再来-1-猫.svg', '再来-2.png'])
+    await t.press('Control+z', 'Control+z')
+    assert.equal(await t.text(), '# 再来\n\n正文\n')
+    await add(t, 'pics/猫.svg')
+    await paste(t)
+    assert.match(await t.text(), /再来-1-猫\.svg\)!\[image\]\([^)]*再来-2\.png/)
+    assert.deepEqual(own(), ['再来-1-猫.svg', '再来-2.png'])
+    // One that is still shown gets a second file, and so does another picture of the same name.
+    await add(t, 'pics/猫.svg')
+    mkdirSync(join(t.work, '别处'), { recursive: true })
+    writeFileSync(join(t.work, '别处', '猫.svg'), svg(35))
+    await t.press('Control+a', 'Delete')
+    await add(t, '别处/猫.svg')
+    assert.deepEqual(await widths(t), [35])
+    await t.press('Control+z', 'Control+z')
+    assert.deepEqual(await widths(t), [11, 33, 11])
+    await save(t)
+    assert.deepEqual(await widths(t), [11, 33, 11])
+  },
+  'a click on a picture shows which one it is and where the caret is': async (t) => {
+    const at = () => t.page.evaluate(() => {
+      const s = getSelection()
+      const r = document.createRange()
+      const { anchorNode: x, anchorOffset: i } = s
+      if (x.nodeType !== 3 || !i) return null
+      r.setStart(x, i - 1); r.setEnd(x, i)
+      const [a, b] = [r.getBoundingClientRect(), x.parentElement.nextElementSibling.getBoundingClientRect()]
+      return { behind: r.toString(), above: a.height > 0 && a.bottom <= b.top + 1, framed: [...document.querySelectorAll('#write .md-image')].map((m) => getComputedStyle(m).outlineStyle === 'solid') }
+    })
+    for (const [source, last] of [['![猫](pics/猫.svg)', ')'], ['<img src="pics/猫.svg" width="50%" />', '>']]) {
+      for (const [before, after] of [['', ''], ['前面 ', ' 后面'], ['', '<!-- 换一张 -->']]) {
+        await t.load(`上\n\n${before}${source}${after}\n\n![狗](pics/狗.svg)\n\n下\n`)
+        await t.page.locator('#write .md-image').first().click()
+        assert.deepEqual(await at(), { behind: last, above: before === '', framed: [true, false] }, source + after)
+        // Nothing stays behind of what is drawn, wherever the text goes.
+        await t.type('字')
+        assert.equal(await t.text(), `上\n\n${before}${source}字${after}\n\n![狗](pics/狗.svg)\n\n下\n`)
+        assert.equal((await widths(t)).length, 2)
+        await t.press('Backspace', 'Enter')
+        assert.equal((await widths(t)).length, 2)
+        await t.press('ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown')
+        assert.equal((await widths(t)).length, 2)
+      }
+    }
+    await t.answer(1)
+    await open(t, '源码.md')
+  },
   'chapter numbers and kept names': async (t) => {
     await set(t, { imageNaming: 'number' })
     await add(t, 'pics/狗.svg')

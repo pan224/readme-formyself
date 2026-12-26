@@ -109,13 +109,14 @@ async function dropEmpty(dir: string, stop: string): Promise<void> {
   }
 }
 
-/** Writes a new file into `dir` through `put`, which must refuse to replace one. Returns its path. */
-async function addImage(dir: string, ext: string, place: ImagePlace | undefined, original: string, put: (path: string) => Promise<void>): Promise<string> {
+/** Writes a new file into `dir` through `put`, which must refuse to replace one, unless `is` finds one that the text has left there. Returns its path. */
+async function addImage(dir: string, ext: string, place: ImagePlace | undefined, original: string, put: (path: string) => Promise<void>, is?: (path: string) => Promise<boolean>): Promise<string> {
   await mkdir(dir, { recursive: true })
   for (let i = 0; ; i++) {
     const name = place ? imageName(place.chapter, place.n + i, original) : `${original || 'image-' + stamp()}${i ? '-' + i : ''}`
     const path = join(dir, name + ext)
     try { await put(path); return path } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+    if (place?.free?.includes(path.toLowerCase()) && await is?.(path)) return path
   }
 }
 
@@ -186,12 +187,13 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
     const upload = settings.imageInsertAction === 'upload' && !req.copyTo
     // A relative folder has no place yet while the document has none.
     const waits = !folder && !docPath && !!imageFolder(settings, req.copyTo, '')
-    const added = async (ext: string, original: string, put: (path: string) => Promise<void>): Promise<Result> =>
-      ({ ok: true, src: toSrc(await addImage(folder!, ext, place, original, put), docPath), ...(place ? { original } : {}) })
+    const added = async (ext: string, original: string, put: (path: string) => Promise<void>, is: (path: string) => Promise<boolean>): Promise<Result> =>
+      ({ ok: true, src: toSrc(await addImage(folder!, ext, place, original, put, is), docPath), ...(place ? { original } : {}) })
+    const holds = (data: Uint8Array) => async (path: string) => (await stat(path)).size === data.byteLength && (await readFile(path)).equals(data)
     if (req.data) {
       const ext = '.' + (/image\/([a-z]+)/.exec(req.mime ?? '')?.[1] ?? 'png').replace('jpeg', 'jpg')
       const put = (path: string) => writeFile(path, Buffer.from(req.data!), { flag: 'wx' })
-      if (folder && !upload) return await added(ext, '', put)
+      if (folder && !upload) return await added(ext, '', put, holds(Buffer.from(req.data)))
       const path = await addImage(userDir('user-images'), ext, undefined, '', put)
       return upload ? { ok: true, src: await uploadImage(path) } : { ok: true, src: toSrc(path, docPath), ...(waits ? { waits } : {}) }
     }
@@ -201,14 +203,14 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
       const { data, ext } = await download(source)
       let original = basename(new URL(source).pathname, ext)
       try { original = decodeURIComponent(original) } catch { /* keep the literal text */ }
-      return await added(ext, original.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), (path) => writeFile(path, data, { flag: 'wx' }))
+      return await added(ext, original.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), (path) => writeFile(path, data, { flag: 'wx' }), holds(data))
     }
     if (upload && settings.imageActionForLocal) return { ok: true, src: await uploadImage(source) }
     const applies = settings.imageActionForLocal || !!req.copyTo
     if (!folder || !applies || dirname(source).toLowerCase() === folder.toLowerCase()) return { ok: true, src: toSrc(source, docPath), ...(waits && applies ? { waits } : {}) }
     const ext = extname(source)
     const name = basename(source, ext)
-    return await added(ext, place ? nameBefore(name, dirname(source), place.chapters ?? []) : name, (path) => copyFile(source, path, constants.COPYFILE_EXCL))
+    return await added(ext, place ? nameBefore(name, dirname(source), place.chapters ?? []) : name, (path) => copyFile(source, path, constants.COPYFILE_EXCL), (path) => sameContent(source, path))
   } catch (e) { return fail(e) }
 }
 

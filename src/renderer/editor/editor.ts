@@ -1277,7 +1277,10 @@ export class Editor implements LiveContext {
       this.offscreen.drawAround(block)
       this.offscreen.drawNew(block)
       const active = document.activeElement?.closest('.cm-editor') ? window.getSelection()?.getRangeAt(0).getBoundingClientRect() : null
-      const c = active?.height ? active : this.view.coordsAtPos(this.view.state.selection.head)
+      const { head } = this.view.state.selection
+      const here = this.view.coordsAtPos(head)
+      // Behind the source of a picture that would be the picture.
+      const c = active?.height ? active : here.bottom - here.top > 3 * this.lineHeight ? this.view.coordsAtPos(head, -1) : here
       const box = this.content.getBoundingClientRect()
       this.content.scrollBy({ top: (c.top + c.bottom) / 2 - box.top - box.height / 2 })
     })

@@ -17,7 +17,7 @@ import { later } from './later'
 import { liveKey, type LiveState } from './live-key'
 import { groundOf, knownGround, printOn, saysHow } from './paper'
 import { perBlock } from './per-block'
-import { captionOf, figureWord, placeImage, type Caption } from './picture'
+import { captionOf, figureWord, isAlone, placeImage, type Caption } from './picture'
 import { hasInline, isSourceBlock, n } from './schema'
 import { linkDefs } from './parse'
 import { isReadOnly } from './read-only'
@@ -263,8 +263,11 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
   const caption = captions ? captionOf(node, nodes) : null
   /** What else a picture is drawn by. */
   const more = `${onPaper}:${caption ? `${caption.numbered}:${caption.text}` : ''}`
-  const isAlone = (x: InlineNode) => !text.slice(0, x.from).trim() && !text.slice(x.to).trim()
-  const source = (x: InlineNode) => (isAlone(x) ? 'md-meta md-image-src md-image-line' : 'md-meta md-image-src')
+  const alone = (x: InlineNode) => isAlone(text, nodes, x)
+  const source = (x: InlineNode) => (alone(x) ? 'md-meta md-image-src md-image-line' : 'md-meta md-image-src')
+  /** Behind the caret at the end of its source. The caret would otherwise stand beside the picture, where nobody sees it. */
+  const picture = (at: number, key: string, dom: (v: EditorView, p: () => number | undefined) => HTMLElement) =>
+    out.push(Decoration.widget(start + at, dom, { side: 1, key, ignoreSelection: true, marks: [] }))
   const visit = (list: InlineNode[], insideLink: boolean) => {
     for (const x of list) {
       const open = !!sel && sel.from <= x.to && sel.to >= x.from
@@ -299,7 +302,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
           inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-          wid(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}:${more}`, imageWidget(x.href!, alt, x.title!, {}, false, caption, ctx))
+          picture(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}:${more}`, imageWidget(x.href!, alt, x.title!, {}, false, caption, ctx))
           break
         }
         case 'autolink': case 'url':
@@ -351,7 +354,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
             inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-            wid(x.to, `h:${ctx.src(a.src ?? '')}:${isAlone(x)}:${x.attrs}:${more}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, isAlone(x), caption, ctx))
+            picture(x.to, `h:${ctx.src(a.src ?? '')}:${alone(x)}:${x.attrs}:${more}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, alone(x), caption, ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }
       }
@@ -459,6 +462,9 @@ export function livePreview(ctx: LiveContext): Plugin<LiveState> {
       // quadratic. In one step, a decoration of the whole text, such as that of an image alone in a paragraph, would stay.
       const { size } = node.content
       if (size) deco = deco.map(new Mapping([new StepMap([pos + 1, size, 0]), new StepMap([pos + 1, 0, size])]), state.doc)
+      // What stands behind the caret at the very end goes through that, and into the next paragraph when Enter is pressed.
+      const left = deco.find(pos + 1, pos + 1 + size)
+      if (left.length) deco = deco.remove(left)
       add.push(...forBlock(node, pos, state, active, prev))
     }
     return { deco: deco.add(state.doc, add), refs, notes, refsKey, active }

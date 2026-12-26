@@ -58,6 +58,14 @@ describe('captions', () => {
     // Inserted, a picture is called like its file, and this name was meant to be read.
     expect(of('![滚转角曲线](image_md/2-1-滚转角曲线.png)')).toBe('图 7　滚转角曲线')
   })
+  it('are what somebody has called a picture, if only “截图”', () => {
+    expect(of('![截图](asset/x/image/安装-2-截图.png)')).toBe('图 7　截图')
+    expect(of('![照片](照片.jpg)')).toBe('图 7　照片')
+  })
+  it('do not mind notes beside the picture', () => {
+    for (const x of ['![滚转角](a.png)<!-- 换一张清楚的 -->', '<img src="a.png" alt="滚转角" /> <!-- 一 --><!-- 二 -->']) expect(of(x)).toBe('图 7　滚转角')
+    expect(of('![滚转角](a.png)<!-- 换一张 -->文字')).toBeNull()
+  })
   it('keep the number that the author has given', () => {
     expect(['图 3-2 滚转角', '图3 滚转角', 'Figure 4: Roll', 'Fig. 5 Roll', '附图一 流程'].map((x) => of(`![${x}](a.png)`))).toEqual(['图 3-2 滚转角', '图3 滚转角', 'Figure 4: Roll', 'Fig. 5 Roll', '附图一 流程'])
     expect(of('![图像处理的流程](a.png)')).toBe('图 7　图像处理的流程')

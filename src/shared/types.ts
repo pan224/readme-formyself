@@ -339,6 +339,8 @@ export interface ImagePlace {
   n: number
   /** What pictures of the document may be called after, to know a name that one of them had before. */
   chapters?: string[]
+  /** Paths, in lower case, of its pictures that are not in the text any more. If the same one comes back, it gets its file and its number back. */
+  free?: string[]
 }
 
 export interface ImageMove { from: string; to: string }

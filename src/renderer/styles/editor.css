@@ -67,6 +67,8 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 /* Images */
 .md-image-line { display: block; }
 .md-image { cursor: pointer; }
+/* The one that was clicked: its source is above it, the caret behind that. */
+.md-image-src + .md-image:not(.md-img-error) { outline: 2px solid color-mix(in srgb, var(--primary-color) 60%, transparent); outline-offset: 1px; border-radius: 1px; }
 /* For a moment, until it is known whether it is printed on the paper. */
 .md-image-wait > img { visibility: hidden; }
 /* A picture that is a block of its own, or at the side, is not followed by a line. The break after it stays, being the only place for the caret. */

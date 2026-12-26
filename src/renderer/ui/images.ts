@@ -1,7 +1,7 @@
 /** Image insertion, the names of image files, and the image commands of the Format menu. */
 import type { Editor } from '../editor/editor'
 import { editImage, imageAt } from '../editor/commands'
-import { chapterFinder, imageRefs, isPicture, shownFiles } from '../editor/image-refs'
+import { chapterFinder, imageRefs, isPicture, shownFiles, type ImageRef } from '../editor/image-refs'
 import { treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
 import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
@@ -85,7 +85,11 @@ export class ImageActions {
     const chapter = chapterAt(at)
     const before = new Set(imageRefs(doc, opts).filter((r) => isPicture(r) && r.from < at && chapterAt(r.from).toLowerCase() === chapter.toLowerCase()).map((r) => this.file(r.src)?.toLowerCase()))
     const chapters = [this.docStem, ...collectHeadings(this.editor.document, opts).map((h) => h.text)].map(chapterName).filter(Boolean)
-    return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1, chapters }
+    // What is selected goes away for the new one.
+    const { from, to } = view.state.selection
+    const goes = (r: ImageRef) => !source && pos === undefined && r.from >= from && r.to <= to
+    const shown = new Set(this.editor.imageRefs().filter((r) => !goes(r)).map((r) => this.file(r.src)?.toLowerCase()))
+    return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1, chapters, free: [...this.managed.keys()].filter((p) => !shown.has(p)) }
   }
 
   private async insert(list: { from: Source; alt: string }[], pos?: number): Promise<void> {
@@ -100,6 +104,7 @@ export class ImageActions {
         const plain = r.src!.replace(/^<(.*)>$/, '$1')
         const key = this.file(plain)?.toLowerCase() ?? ''
         if (r.original !== undefined) { this.managed.set(key, { original: r.original, src: plain }); place.n++ }
+        place.free = place.free!.filter((p) => p !== key)
         if (r.waits) this.waiting.add(plain)
         // Without the chapter and the number that it had in another place.
         const own = r.original?.replace(/[[\]]/g, '')
@@ -127,9 +132,10 @@ export class ImageActions {
   async arrange(): Promise<(() => Promise<void>) | null> {
     const docPath = this.docPath()
     const by = this.settings().imageNaming
-    if (!docPath || by === 'original' || !this.managed.size || this.editor.source || this.editor.composing) return null
-    const refs = this.editor.imageRefs().map((r) => ({ ...r, key: this.file(r.src)?.toLowerCase() ?? '' })).filter((r) => this.managed.has(r.key))
-    const chapter = chapterFinder(this.editor.view.state.doc, this.editor.inlineOptions(), by, this.docStem)
+    if (!docPath || by === 'original' || !this.managed.size || this.editor.composing) return null
+    const doc = this.editor.written()
+    const refs = this.editor.imageRefs(doc).map((r) => ({ ...r, key: this.file(r.src)?.toLowerCase() ?? '' })).filter((r) => this.managed.has(r.key))
+    const chapter = chapterFinder(doc, this.editor.inlineOptions(), by, this.docStem)
     const items = new Map<string, { src: string; chapter: string; original: string }>()
     const counts = new Map<string, number>()
     let fits = true

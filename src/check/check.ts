@@ -14,7 +14,7 @@ import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type Link
 import { leadTo, linkIssues, nameFigures } from '../renderer/editor/figure-links'
 import { collectNumbered, mentionIssues } from '../renderer/editor/mentions'
 import { linkDefs, parseMarkdown } from '../renderer/editor/parse'
-import { captionOf } from '../renderer/editor/picture'
+import { captionOf, onlyPicture } from '../renderer/editor/picture'
 import { proofread } from '../renderer/editor/proof'
 import { remarkOf } from '../renderer/editor/remarks'
 import { n } from '../renderer/editor/schema'
@@ -163,7 +163,7 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
     if (node.type === n.paragraph) {
       const broken = /[\p{Script=Han}，、；：]\n(?=[\p{Script=Han}A-Za-z\d])/u.exec(raw)
       if (broken && raw.split('\n')[0].length > 14) say('warn', line(broken.index), '段内换行会原样显示成换行，一段写成一行')
-      if (nodes.length === 1 && (nodes[0].type === 'image' || nodes[0].value === 'img') && !raw.slice(0, nodes[0].from).trim() && !raw.slice(nodes[0].to).trim()) {
+      if (onlyPicture(node, nodes)) {
         const caption = captionOf(node, nodes)
         if (!caption) say('hint', line(0), '单独成行的图片，方括号（alt）里写一句说明，会显示为“图 N　说明”')
         else if (!caption.numbered) say('hint', line(0), '图号会自动编，说明里不用写“图 1”')
