@@ -137,7 +137,11 @@ await suite('figure-links', { files, open: 'a.md' }, {
   'numbers written by hand become links by one command, which can be undone': async (t) => {
     const text = MD.replace('看这里。', '看图 2 和表 1，说的是式 (1)。流程图 1 不动。').replace('E = mc^2', 'E = mc^2 \\tag{1}').replace('| LUT | 1200 |', '| LUT，见图 1   | 1200 |')
     await t.load(text)
-    await t.cmd('linkNumbers')
+    await t.page.locator('.menu-name', { hasText: '格式' }).click()
+    await t.page.waitForSelector('.menu-panel')
+    await t.shot('figure-links-menu')
+    await t.page.locator('.menu-item', { hasText: '把手写的图号换成链接' }).click()
+    await wait(t, () => document.querySelector('.md-toast'))
     const now = text.replace('看图 2 和表 1，说的是式 (1)。', '看[图 2](#通路) 和[表 1](#占用)，说的是式 \\eqref{eq:1}。').replace('\\tag{1}', '\\tag{1} \\label{eq:1}').replace('LUT，见图 1 ', 'LUT，见[图 1](#整机) ')
     assert.equal(await t.text(), now)
     assert.match(await t.page.textContent('.md-toast'), /4 处换成了链接.*1 处拿不准/)

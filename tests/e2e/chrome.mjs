@@ -1,4 +1,5 @@
 /** The parts of the window drawn around the document: menu bar, theme panel, preferences. */
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, output, suite } from './harness.mjs'
 
@@ -22,6 +23,33 @@ await suite('chrome', { open: 'a.md', files }, {
     assert.equal(await t.page.locator('.menu-panel').count(), 0)
     await t.page.waitForFunction(() => window.__app.editor.getText().includes('**正文 abc**'))
     await t.press('Control+z')
+  },
+  'what the documents say about the menu can be found there': async (t) => {
+    const plain = (s) => s.replace(/\(&?.\)$|&(?=.)/g, '').replace(/…$/, '')
+    const menu = await t.page.evaluate(() => window.cinnabar.menu())
+    const names = menu.map((x) => plain(x.label))
+    const missing = []
+    let seen = 0
+    for (const f of ['src/renderer/reference.md', 'src/renderer/guide.md', 'README.md', 'CHANGELOG.md', 'skills/cinnabar-markdown/SKILL.md']) {
+      let text = readFileSync(join(import.meta.dirname, '../..', f), 'utf8')
+      // Older versions had other menus.
+      if (f === 'CHANGELOG.md') text = text.split(/^## /m)[1]
+      for (const [, path] of text.matchAll(/(?:\*\*|“)([^*“”→\n]{1,12} → [^*”\n]+?)(?:\*\*|”)/g)) {
+        const steps = path.split(' → ').map(plain)
+        if (!names.includes(steps[0])) continue
+        seen++
+        let items = menu
+        for (const step of steps) {
+          const found = items.find((x) => plain(x.label) === step)
+          if (!found) { missing.push(`${f}: ${path}`); break }
+          // What comes after that is within its window.
+          if (!found.items.length) break
+          items = found.items
+        }
+      }
+    }
+    assert.deepEqual(missing, [])
+    assert.ok(seen > 8, `only ${seen} found`)
   },
   'submenus open to the side and check marks show the state': async (t) => {
     await t.page.locator('.menu-name', { hasText: '视图' }).click()
