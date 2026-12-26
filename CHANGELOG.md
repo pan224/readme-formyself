@@ -2,7 +2,9 @@
 
 安装包在 [Releases](https://github.com/pan224/readme-formyself/releases)。
 
-## 未发布
+## 0.9.6（2026-12-26）
+
+一个小补丁：时序图里的箭头分了颜色，箭头末端也画正了；很长的代码导出 PDF 不用再等。
 
 **时序图**
 
