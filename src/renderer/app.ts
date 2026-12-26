@@ -50,7 +50,7 @@ import { docSuggest, emojiSuggest, formulaSuggest, type DocsHost } from './ui/su
 import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
-import { chooseSkills } from './ui/skills'
+import { chooseSkills, skillsBehind } from './ui/skills'
 import { importVcd } from './ui/vcd'
 import { watchWaves, type WaveCursor } from './ui/wave-cursor'
 import { openThemePanel, type ThemePanel } from './ui/themes'
@@ -1583,6 +1583,7 @@ export class App {
       })
     },
     skills: () => chooseSkills(),
+    skillsBehind: (names) => skillsBehind(names as string[]),
     quickStart: () => this.showGuide(tr('快速上手', 'Quick Start'), quickStart),
     markdownReference: () => this.showGuide(tr('Markdown 语法参考', 'Markdown Reference'), reference)
   }
@@ -1822,11 +1823,11 @@ const ROOM_WITH_STRIP = 340
 const GLOBAL = new Set(['new', 'newWindow', 'open', 'quickOpen', 'reopenClosed', 'save', 'saveAs', 'print', 'preferences', 'close', 'closeWindow', 'find', 'findNext', 'findPrev', 'replace',
   'toggleSidebar', 'toggleToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'readingMode', 'sourceMode', 'focusMode', 'typewriterMode', 'fullscreen', 'zoomReset', 'zoomIn', 'zoomOut', 'nextTab', 'prevTab', 'nextWindow', 'devTools'])
 /** What an earlier version in view does not stand in the way of. */
-const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
+const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'skillsBehind', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'history', 'revealFile', 'revealInSidebar',
   'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'selectLine', 'selectWord', 'selectScope', 'jumpTop', 'jumpBottom', 'jumpSelection', 'find', 'findNext', 'findPrev', 'openLink', 'copyLink', 'toggleSidebar', 'toggleToolbox', 'foldToolbox',
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 /** What is still done while the document is only being read, and what ends that. */
-const WHILE_READER = new Set(['readingMode', 'requestClose', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'revealFile',
+const WHILE_READER = new Set(['readingMode', 'requestClose', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'skillsBehind', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'revealFile',
   'save', 'saveAs', 'reopenEncoding', 'lineEnding', 'deleteFile', 'export', 'print', 'copyMarkdown', 'copyPlain', 'copyHtml', 'jumpTop', 'jumpBottom', 'find', 'findNext', 'findPrev', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 const ENDS_READER = new Set(['new', 'import', 'history', 'revealInSidebar', 'toggleSidebar', 'toggleToolbox', 'foldToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'replace'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])

@@ -101,11 +101,57 @@ try {
       await t.app.evaluate(({ shell }) => { shell.trashItem = async (p) => { process.getBuiltinModule('fs').rmSync(p, { recursive: true }) } })
       await t.cmd('skills')
       await t.page.waitForSelector(dialog)
-      assert.match((await rows(t)).find((x) => x[0] === 'dsh')[2], /改过/)
+      assert.match((await rows(t)).find((x) => x[0] === 'dsh')[2], /你改过，不会动它/)
       await t.page.click('.skill-list [data-id="dsh"]')
       await t.page.click('.skill-list [data-id="claude"]')
       await ok(t)
       assert.deepEqual([existsSync(at('.claude', '')), existsSync(at('.dsh', ''))], [false, false])
+      // As the last step found it.
+      await t.page.evaluate(() => window.cinnabar.setSkill(['claude', 'dsh']))
+      clean(t)
+    } finally { await t.close() }
+  })
+  await step('whoever has changed it hears of a new one, once, and can have it', async () => {
+    const own = readFileSync(at('.claude'), 'utf8')
+    // An older one, in which somebody has written.
+    const note = JSON.parse(readFileSync(at('.claude', 'cinnabar.json'), 'utf8'))
+    writeFileSync(at('.claude', 'cinnabar.json'), JSON.stringify({ version: '0.5.0', files: { ...note.files, 'SKILL.md': '0'.repeat(64) } }))
+    writeFileSync(at('.claude'), 'mine\n')
+    let t = await start({ env })
+    try {
+      await t.page.waitForSelector('.md-toast')
+      assert.match(await t.page.textContent('.md-toast'), /有新版。Claude Code 里的你改过，没有换/)
+      await t.shot('skill-behind')
+      await t.app.evaluate(({ shell }) => { shell.trashItem = async (p) => { process.getBuiltinModule('fs').rmSync(p, { recursive: true }) } })
+      await t.page.click('.md-toast button')
+      await t.page.waitForSelector(dialog)
+      const row = async () => (await rows(t))[0]
+      assert.deepEqual(await row(), ['claude', true, '有新版，你改过换成新版'])
+      assert.equal(await t.page.locator(dialog + ' .primary').isDisabled(), true)
+      await t.shot('skill-newer')
+      // The button chooses, the box stays as it is, and nothing happens before the dialog is confirmed.
+      const swap = '.skill-list [data-id="claude"] button'
+      await t.page.click(swap)
+      assert.deepEqual(await row(), ['claude', true, '会换掉，旧的进回收站还是留着'])
+      await t.page.click(swap)
+      assert.equal(await t.page.locator(dialog + ' .primary').isDisabled(), true)
+      await t.page.click(swap)
+      assert.match(await t.page.textContent(dialog + ' .primary'), /换掉 1 个/)
+      assert.equal(readFileSync(at('.claude'), 'utf8'), 'mine\n')
+      await t.shot('skill-swapped')
+      await ok(t)
+      assert.equal(readFileSync(at('.claude'), 'utf8'), own)
+      clean(t)
+      // Told once, also if it stays as it is.
+      writeFileSync(at('.claude'), 'mine\n')
+      writeFileSync(at('.claude', 'cinnabar.json'), JSON.stringify({ version: '0.5.0', files: { ...note.files, 'SKILL.md': '0'.repeat(64) } }))
+      const gone = new Promise((r) => t.app.process().once('exit', r))
+      await t.app.evaluate(({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows()[0].close()) })
+      await gone
+      t = await start({ reuse: t, env, settings: null })
+      await t.page.waitForTimeout(700)
+      assert.equal(await t.page.locator('.md-toast').count(), 0)
+      assert.equal(readFileSync(at('.claude'), 'utf8'), 'mine\n')
       clean(t)
     } finally { await t.close() }
   })

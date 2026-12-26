@@ -85,6 +85,37 @@ describe('the skill for other programs', () => {
     await next.set([])
     expect(binned).toEqual([at()])
   })
+  it('replaces what somebody has changed only when asked to, and says where there is a later one', async () => {
+    const newer = async (s: Skills) => (await s.places()).filter((p) => p.newer).map((p) => p.id)
+    await make().set(['claude', 'codex', 'dsh'])
+    writeFileSync(at('SKILL.md'), 'my own rules\n')
+    // Changed, but there is nothing later than what was changed.
+    expect([await newer(make()), (await make().refresh()).behind]).toEqual([[], []])
+    const next = make({ ...FILES, 'references/layout.md': 'new\n' }, '1.0.0+1')
+    expect(await newer(next)).toEqual(['claude'])
+    const { behind, mark } = await next.refresh()
+    expect(behind).toEqual(['Claude Code'])
+    expect(await states(next)).toEqual({ claude: 'changed', codex: 'current', dsh: 'current' })
+    // The same skill in a later app is no news; another one is.
+    expect((await make({ ...FILES, 'references/layout.md': 'new\n' }, '1.0.0+2').refresh()).mark).toBe(mark)
+    expect((await make({ ...FILES, 'references/layout.md': 'newer\n' }, '1.0.0').refresh()).mark).not.toBe(mark)
+    // Whoever has the later copy of the app loses nothing to an earlier one.
+    await make().refresh()
+    expect(await states(next)).toEqual({ claude: 'changed', codex: 'current', dsh: 'current' })
+    expect(await next.set(['claude', 'codex', 'dsh'], ['claude'])).toEqual([])
+    expect(await states(next)).toEqual({ claude: 'current', codex: 'current', dsh: 'current' })
+    expect(binned).toEqual([at()])
+    expect(await newer(next)).toEqual([])
+  })
+  it('knows nothing of a copy that came another way, but can replace it', async () => {
+    write(at('SKILL.md'), 'by hand\n')
+    const s = make()
+    expect((await s.places()).find((p) => p.id === 'claude')).toMatchObject({ state: 'changed', newer: false })
+    expect((await s.refresh()).behind).toEqual([])
+    await s.set(['claude'], ['claude'])
+    expect(await states(s)).toEqual({ claude: 'current' })
+    expect(binned).toEqual([at()])
+  })
   it('leaves files of others in its folder', async () => {
     await make().set(['claude'])
     write(at('scripts/mine.txt'), 'mine')

@@ -22,6 +22,8 @@ export interface AppState {
   bounds: { x?: number; y?: number; width: number; height: number; maximized?: boolean }
   /** The app is new here, and has not asked yet which AI programs should learn to write for it. */
   offerSkill: boolean
+  /** The skill of which somebody has been told that it did not replace what they had changed. */
+  skillTold: string | null
 }
 
 export const userDir = (...p: string[]) => join(app.getPath('userData'), ...p)
@@ -43,7 +45,7 @@ function replaceFile(path: string, text: string): void {
 
 export let settings: Settings = { ...defaultSettings }
 export let state: AppState = {
-  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], reopen: [], bounds: { width: 1000, height: 720 }, offerSkill: false
+  recentFiles: [], recentFolders: [], closedFiles: [], lastFile: null, lastFolder: null, openedFolder: null, trustedServers: [], reopen: [], bounds: { width: 1000, height: 720 }, offerSkill: false, skillTold: null
 }
 /** Keeps what has the right form: the app must start whatever the file holds. */
 function sanitizeState(raw: Record<string, unknown>): AppState {

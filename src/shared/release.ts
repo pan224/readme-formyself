@@ -29,3 +29,9 @@ export function isNewer(version: string, than: string): boolean {
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
   return false
 }
+
+/** The same with the fourth number: which of two copies of the app was made later. */
+export function isLater(version: string, than: string): boolean {
+  const [a, b] = [version, than].map((v) => Number(/\+(\d+)$/.exec(v)?.[1] ?? 0))
+  return isNewer(version, than) || !isNewer(than, version) && a > b
+}

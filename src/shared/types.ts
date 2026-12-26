@@ -279,6 +279,8 @@ export interface SkillPlace {
   /** It seems to be used on this computer. */
   found: boolean
   state: 'none' | 'current' | 'old' | 'changed'
+  /** Of what is `changed`: this app has a later one than that which was changed. */
+  newer: boolean
   /** The others in whose folders it looks as well. */
   reads: string[]
 }
@@ -464,8 +466,8 @@ export interface Bridge {
   /** `path` is the local file that the address leads to, if any. */
   /** `first`: nobody has been asked yet, which is only once. */
   skillPlaces(): Promise<{ places: SkillPlace[]; first: boolean }>
-  /** Has the skill where it is wanted, and nowhere else. */
-  setSkill(ids: string[]): Promise<{ failed: string[] }>
+  /** Has the skill where it is wanted, and nowhere else. What somebody has changed stays, unless it is to be replaced. */
+  setSkill(ids: string[], replace?: string[]): Promise<{ failed: string[] }>
   imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
   pathForFile(f: File): string
 

@@ -502,10 +502,12 @@ body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { paddin
 .skill-list label:hover { background: var(--item-hover-bg-color); }
 .skill-list label.absent:not(:has(:checked)) b { font-weight: 400; color: var(--meta-content-color); }
 .md-dialog .skill-list input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--primary-color); }
-.skill-list span { flex: 1; min-width: 0; }
+.skill-list label > span { flex: 1; min-width: 0; }
 .skill-list b { display: block; font-weight: 600; }
 .skill-list small { display: block; color: var(--meta-content-color); overflow-wrap: anywhere; }
-.skill-list em { flex: none; font-style: normal; color: var(--meta-content-color); }
+.skill-list em { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-style: normal; color: var(--meta-content-color); }
+.md-dialog .skill-list em button { padding: 0; border: 0; background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
+.md-dialog .skill-list em button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-dialog.vcd { width: min(1040px, calc(100vw - 40px)); box-sizing: border-box; }
 .vcd h3 small { margin-left: 10px; color: var(--meta-content-color); font-weight: 400; }
 .vcd-parts { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; height: min(430px, calc(100vh - 250px)); }

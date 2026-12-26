@@ -551,7 +551,7 @@ function registerIpc(): void {
     if (first) saveState({ offerSkill: false })
     return { places, first }
   })
-  handle('set-skill', async (_w, ids: string[]) => ({ failed: await skills.set(ids) }))
+  handle('set-skill', async (_w, ids: string[], replace?: string[]) => ({ failed: await skills.set(ids, replace) }))
   handle('clean-images', async (w, req: Parameters<Bridge['cleanImages']>[0]): ReturnType<Bridge['cleanImages']> => {
     const found = await unusedImages(req, w.folder)
     if ('message' in found) return { removed: [], message: found.message }
@@ -702,7 +702,12 @@ else {
     watchForUpdates()
     // On a new computer, but not in front of a document that somebody has opened.
     if (alone && state.offerSkill && await skills.anybody()) dispatch('skills', undefined, allWins()[0])
-    if (home && (app.isPackaged || process.env.CINNABAR_E2E)) setTimeout(() => void skills.refresh().catch(console.error), process.env.CINNABAR_E2E ? 0 : 8000)
+    if (home && (app.isPackaged || process.env.CINNABAR_E2E)) setTimeout(() => void skills.refresh().then(({ behind, mark }) => {
+      const w = focused()
+      if (!w || !behind.length || state.skillTold === mark) return
+      tell(w, 'cmd', 'skillsBehind', behind)
+      saveState({ skillTold: mark })
+    }).catch(console.error), process.env.CINNABAR_E2E ? 0 : 8000)
     // Later: nothing may hold up the first window.
     setTimeout(() => void history.tidy().catch(console.error), 60_000)
   })

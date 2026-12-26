@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { access, lstat, mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { SkillPlace } from '../shared/types'
-import { isNewer } from '../shared/release'
+import { isLater } from '../shared/release'
 
 export const SKILL = 'cinnabar-markdown'
 /** Lies beside the files and says what they were like when they were put there. */
@@ -65,6 +65,15 @@ export async function stateOf(folder: string, files: Record<string, string>): Pr
   return note && there.every((x, i) => x === (note.files[names[i]] ?? null) || x === now[i]) ? 'old' : 'changed'
 }
 
+const hashes = (files: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, hash(v)]))
+/** Whether what was put there is an earlier one than this app has. Of what came another way nothing is known. */
+async function isBehind(folder: string, files: Record<string, string>, version: string): Promise<boolean> {
+  const note = await noteIn(folder)
+  if (!note || isLater(note.version, version)) return false
+  const now = hashes(files)
+  return Object.keys({ ...now, ...note.files }).some((f) => now[f] !== note.files[f])
+}
+
 async function put(folder: string, files: Record<string, string>, version: string): Promise<void> {
   const before = await noteIn(folder)
   for (const [name, text] of Object.entries(files)) {
@@ -72,7 +81,7 @@ async function put(folder: string, files: Record<string, string>, version: strin
     await writeFile(join(folder, name), text)
   }
   for (const name of Object.keys(before?.files ?? {})) if (!(name in files)) await rm(join(folder, name), { force: true })
-  await writeFile(join(folder, NOTE), JSON.stringify({ version, files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, hash(v)])) } satisfies Note, null, 2))
+  await writeFile(join(folder, NOTE), JSON.stringify({ version, files: hashes(files) } satisfies Note, null, 2))
 }
 
 /** What somebody has changed goes to the recycle bin; of the rest only the files that came from here go. */
@@ -95,16 +104,20 @@ export class Skills {
 
   async places(): Promise<SkillPlace[]> {
     const files = await this.files()
-    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir, reads }) => ({
-      id, name, reads, folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, found: await exists(sign), state: await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const)
-    })))
+    return Promise.all(toolsIn(this.home, this.env).map(async ({ id, name, sign, dir, reads }) => {
+      const state = await stateOf(join(dir, SKILL), files).catch(() => 'changed' as const)
+      return { id, name, reads, folder: dir.startsWith(this.home) ? '~' + dir.slice(this.home.length) : dir, found: await exists(sign), state, newer: state === 'changed' && await isBehind(join(dir, SKILL), files, this.version) }
+    }))
   }
 
   /** Whether somebody here uses one of the programs. */
   async anybody(): Promise<boolean> { return (await Promise.all(toolsIn(this.home, this.env).map((t) => exists(t.sign)))).some(Boolean) }
 
-  /** Puts it where it is wanted and takes it away everywhere else. Returns what went wrong. */
-  async set(wanted: string[]): Promise<string[]> {
+  /**
+   * Puts it where it is wanted and takes it away everywhere else. What somebody has changed is only replaced where that
+   * is asked for, and is in the recycle bin then. Returns what went wrong.
+   */
+  async set(wanted: string[], replace: string[] = []): Promise<string[]> {
     const files = await this.files()
     const failed: string[] = []
     const tools = toolsIn(this.home, this.env)
@@ -115,18 +128,26 @@ export class Skills {
       try {
         const state = await stateOf(folder, files)
         if (!wanted.includes(id)) { if (state !== 'none' && !kept.has(await placeOf(folder))) await takeAway(folder, files, this.trash) } else if (state !== 'changed') await put(folder, files, this.version)
+        else if (replace.includes(id)) { await takeAway(folder, files, this.trash); await put(folder, files, this.version) }
       } catch (e) { failed.push(`${name}: ${(e as Error).message}`) }
     }
     return failed
   }
 
-  /** After an update of the app: brings along what it has put somewhere, unless a later version did that or somebody has changed it. */
-  async refresh(): Promise<void> {
+  /**
+   * After an update of the app: brings along what it has put somewhere, unless a later version did that or somebody has
+   * changed it. Those who have are `behind` then, by the names of the programs; `mark` is another one for each new skill.
+   */
+  async refresh(): Promise<{ behind: string[]; mark: string }> {
     const files = await this.files()
-    for (const { dir } of toolsIn(this.home, this.env)) {
+    const behind: string[] = []
+    for (const { name, dir } of toolsIn(this.home, this.env)) {
       const folder = join(dir, SKILL)
-      const note = await noteIn(folder)
-      if (note && !isNewer(note.version, this.version) && await stateOf(folder, files) === 'old') await put(folder, files, this.version)
+      if (!await isBehind(folder, files, this.version)) continue
+      const state = await stateOf(folder, files)
+      if (state === 'old') await put(folder, files, this.version)
+      else if (state === 'changed') behind.push(name)
     }
+    return { behind, mark: hash(JSON.stringify(hashes(files))).slice(0, 16) }
   }
 }
