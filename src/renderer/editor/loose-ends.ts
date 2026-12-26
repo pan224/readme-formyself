@@ -109,7 +109,7 @@ export interface About {
 
 /** What is still open, in the order of the text. */
 export function looseEnds(doc: PMNode, opts: InlineOptions, { headings, equations, files, numbers }: About): Issue[] {
-  const out: Issue[] = numbers.map((x) => ({ ...x, end: 'number' }))
+  const out: Issue[] = numbers.map((x) => ({ ...x, before: x.before.slice(-6), end: 'number' }))
   const blocks = new Map(equations.list.map((x) => [x.pos, x]))
   const names = new Set([...equations.labels.keys()].map((l) => equationId(l).toLowerCase()))
   let ids: Set<string> | null = null

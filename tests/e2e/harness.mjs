@@ -52,7 +52,9 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     Object.assign(clipboard, {
       write: async (x) => { items = x },
       read: async () => items,
-      readText: async () => { const x = items.find((x) => x.types.includes('text/plain')); return x ? (await x.getType('text/plain')).text() : '' }
+      readText: async () => { const x = items.find((x) => x.types.includes('text/plain')); return x ? (await x.getType('text/plain')).text() : '' },
+      // Nothing in the app does this, and in a script it would go to the real one.
+      writeText: () => { throw new Error('use clipboard.write in tests') }
     })
     a.on('render-process-gone', (_e, _w, d) => console.error('renderer gone: ' + JSON.stringify(d)))
     // A dialog no step prepared for is cancelled and reported; a real one would wait for a person.

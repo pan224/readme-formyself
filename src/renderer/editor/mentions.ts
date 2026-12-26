@@ -23,6 +23,8 @@ export interface Mention {
   before: string; after: string
   /** It speaks of another document. */
   foreign: boolean
+  /** It may do so. */
+  unsure: boolean
 }
 /** Something that has a number. */
 export interface Numbered {
@@ -45,7 +47,9 @@ const FIGURE = new RegExp(`(?:${BEFORE})(附?)([图表])\\s?(${NUMBER})${PARTS}(
 const FORMULA = new RegExp(`(?:公式|方程|(?:${BEFORE})式)\\s?[(（]\\s?(${NUMBER})\\s?[)）]`, 'gu')
 const ENGLISH = new RegExp(`(?<![A-Za-z])(?:(Figure|Fig\\.|Table)\\s?(${NUMBER})${PARTS}|(?:Equation|Eq\\.)\\s?\\((${NUMBER})\\))(?![A-Za-z0-9%])`, 'g')
 const MAYBE = /[图表式程]\s?[(（]?\s?\d|\b(?:Fig|Table|Eq)/
-const OTHERS = /《[^》]*》|§|附录|第\s?[\d.]+\s?[节章页]|手册|文献|论文|原文|原书|教材|规范|标准|协议|白皮书|那篇|另一篇|该文|该书|书中|\b[Dd]atasheet|\b[Mm]anual|\b[Pp]aper|\bAppendix|\[\d+\]|(?<![A-Za-z])(?:pp?\.?|PG|UG|DS|AN|XAPP|RFC)\s?\d/
+const OTHERS = /《[^》]*》|§|手册|文献|论文|原文|原书|教材|白皮书|那篇|另一篇|该文|该书|书中|\b[Dd]atasheet|\b[Mm]anual|\b[Pp]aper|\bAppendix|\[\d+\]|(?<![A-Za-z])(?:pp?\.?|PG|UG|DS|AN|XAPP|RFC|GB(?:\/T)?|YD\/T|ISO|IEC|IEEE|ITU)[-\s]?\d|(?:标准|规范|协议)(?:文档|文件|正文|文本|附录)?[里中上的]?\s?$/
+/** Places in this document as well as in another one: what has such a number here may be meant, but nobody can say that one is missing. */
+const MAYBE_OTHERS = /附录|第\s?[\d.]+\s?[节章页]/
 
 /** The number at the beginning of a caption, with what follows it. */
 const OWN = new RegExp(`^[\\s\\ufffc]*(附?)(图|表|figure|fig\\.|table)\\s*(${NUMBER})${PARTS}(?![A-Za-z0-9%–~～]|-\\d)(.*)$`, 'iu')
@@ -99,7 +103,7 @@ const inBlock = perBlock((block, opts): Found => {
       const [before, after] = context(prose, a, b)
       out.mentions.push({
         kind, number, from: base + from, to: base + to, digits: [base + prose.at[digits], base + prose.end[digits + long - 1]], text: prose.text.slice(a, b), before, after,
-        foreign: elsewhere(prose, a, b) || links.some((x) => x.to <= from && !x.href?.startsWith('#') && !/[。！？\n；]/.test(raw.slice(x.to, from)))
+        unsure: MAYBE_OTHERS.test(sentenceBefore(prose, a)), foreign: elsewhere(prose, a, b) || links.some((x) => x.to <= from && !x.href?.startsWith('#') && !/[。！？\n；]/.test(raw.slice(x.to, from)))
       })
     }
     for (const m of prose.text.matchAll(FIGURE)) put(m[2] === '图' ? 'figure' : 'table', plainNumber(m[1], m[3]), m.index, m[0].length, m.index + m[0].indexOf(m[3]), m[3].length)
@@ -110,8 +114,10 @@ const inBlock = perBlock((block, opts): Found => {
   if (!block.isTextblock) block.descendants((node, pos, parent) => { look(node, pos + 1, parent); return !node.isTextblock })
   return out
 })
-function elsewhere({ text }: Prose, from: number, to: number): boolean {
-  const before = text.slice(Math.max(0, from - 60), from).split(/[。！？\n；]/).at(-1)!
+const sentenceBefore = ({ text }: Prose, from: number): string => text.slice(Math.max(0, from - 60), from).split(/[。！？\n；]/).at(-1)!
+function elsewhere(prose: Prose, from: number, to: number): boolean {
+  const { text } = prose
+  const before = sentenceBefore(prose, from)
   return OTHERS.test(before) || /^[^。！？\n；]{0,4}[(（]?[^。！？\n；]{0,4}《|^[)）]?[，,]?\s?[(（]?(?:印刷页|PDF|第\s?\d+(?:[-–、]\d+)*\s?页|pp?\.?\s?\d)|^[)）]?【|^ (?:of|in) (?:\[|the )/.test(text.slice(to, to + 16))
 }
 
@@ -180,7 +186,7 @@ export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readon
       const at = m.text.search(/\d/)
       return [issue(m, { edits: [{ from: m.digits[0], to: m.digits[1], text: old.now }], now: m.text.slice(0, at) + old.now + m.text.slice(at + b - a), why: tr(`这里说的${what}现在是 ${old.now} 号`, `The ${what} it speaks of has number ${old.now} now`) })]
     }
-    if (m.foreign || findNumbered(numbered, m)) return []
+    if (m.foreign || m.unsure || findNumbered(numbered, m)) return []
     const own = numbered.filter((x) => x.kind === m.kind).map((x) => x.number)
     // 图 3-2 is known only where the others are written like that, and may be 3 to 2 elsewhere.
     const form = (s: string) => s.replace(/\d+/g, '0')

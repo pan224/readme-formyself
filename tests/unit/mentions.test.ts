@@ -34,6 +34,12 @@ describe('Figures spoken of by a number', () => {
   it('are of another document if the sentence says so', () => {
     for (const x of ['《用户手册》的图 5', '数据手册图 5', '文献 [3] 的表 2', '见 §8.1 表 30', '按图 12（《说明》）', '表 4.5（印刷页 56）', '[原理](b.md) 图 5', 'UG470 图 5']) expect(found(x + '。'), x).toEqual([])
     expect(found('见手册。图 5 是我们的。')).toEqual(['f5'])
+    expect(found('按标准的图 5 和 GB/T 1234 图 6。')).toEqual([])
+    // The same words mean something else as well.
+    expect(found('探头和标准温度计放在一起，接法见图 3。协议栈见图 4，规范化以后如图 5。')).toEqual(['f3', 'f4', 'f5'])
+    // A chapter may be one of this document, but that a number is missing there cannot be said.
+    expect(found('第 3 章的图 5。')).toEqual(['f5'])
+    expect(wrong(`${pictures(2)}\n\n见第 3 章的图 3，附录里的图 4。`)).toEqual([])
   })
   it('are not in links, code and captions', () => {
     expect(found('[图 3](#a)、`图 4`。\n\n图 5 测试台\n\n```\n见图 6\n```')).toEqual([])
@@ -134,6 +140,19 @@ describe('When something is put in before them', () => {
     e.undo()
     expect(e.stale()).toEqual([])
     expect(e.text()).toBe('见图 1、图 2 和**图 3**(b)。')
+  })
+  it('a number that nothing had does not get a meaning by an undo', () => {
+    const e = open(`${pictures(3)}\n\n见图 4，那张还没有。`)
+    e.insert('![照片 新](new.png)', '照片 甲')
+    e.undo()
+    expect(e.stale()).toEqual([])
+    const f = open(`${pictures(3)}\n\n见图 2 和图 4。`)
+    f.insert('![照片 新](new.png)', '照片 甲')
+    f.fix()
+    f.undo()
+    f.undo()
+    expect(f.stale()).toEqual([])
+    expect(f.text()).toBe('见图 2 和图 4。')
   })
   it('writing beside a picture takes it out of the count for a while', () => {
     const e = open(DOC)

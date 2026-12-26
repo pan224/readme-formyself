@@ -99,15 +99,17 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number) => void): 
         if (tr.getMeta(liveKey) === 'all') return prev.list.length ? { ...prev, list: [] } : prev
         if (!tr.docChanged) return prev
         const steps = !!tr.getMeta('history$')
-        // An undo of what has been put right brings the old numbers back, and with them what they mean.
+        // An undo of what has been put right brings the old numbers back, and with them what they mean. A number that nothing had
+        // may have fitted a figure for a while; after the undo it has to mean nothing again.
         const list = steps && prev.past.findLast((x) => x.doc.eq(state.doc))?.list || next(tr, prev, old, state)
-        if (!list.length && !prev.list.length) return prev
+        const counting = figuresAt(old).length !== figuresAt(state).length || equationsOf(old).list.length !== equationsOf(state).list.length
+        if (!list.length && !prev.list.length && !counting) return prev
         const { mapping } = tr
         const more = list.some((x) => x.now !== null && !prev.list.some((y) => y.now === x.now && y.text === x.text && mapping.map(y.from, 1) === x.from))
         const byHand = !steps && tr.getMeta('addToHistory') !== false
         return {
-          list, news: prev.news + (more && byHand || !list.length ? 1 : 0),
-          past: list.length < prev.list.length ? [...prev.past, { doc: old.doc, list: prev.list }].slice(-PAST) : prev.past
+          list, news: prev.news + (more && byHand || !list.length && prev.list.length ? 1 : 0),
+          past: counting || list.length < prev.list.length ? [...prev.past, { doc: old.doc, list: prev.list }].slice(-PAST) : prev.past
         }
       }
     },
