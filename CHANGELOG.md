@@ -2,7 +2,9 @@
 
 安装包在 [Releases](https://github.com/pan224/readme-formyself/releases)。
 
-## 未发布
+## 0.9.5（2026-12-26）
+
+一个小补丁：给 AI 用的 skill 出了新版，而你改过自己那一份时，会告诉你，也能一键换掉。
 
 **给 AI 用的 skill**
 
