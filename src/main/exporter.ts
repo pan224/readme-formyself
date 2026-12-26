@@ -81,6 +81,30 @@ export const forPaper = (win: BrowserWindow, width?: number) => win.webContents.
     box.style.overflow = 'visible'
   }
   document.body.style.width = ''
+  // Printing takes a time that grows with the square of the coloured words in one block: half a minute for 5000 lines.
+  for (const code of document.querySelectorAll('.md-fences > code')) {
+    if (code.childElementCount < 500) continue
+    const parts = []
+    for (;;) {
+      const texts = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+      let lines = 0, end = 0, text
+      while (lines < 40 && (text = texts.nextNode())) {
+        for (end = 0; lines < 40 && (end = text.data.indexOf('\\n', end) + 1);) lines++
+      }
+      if (!text) break
+      // Whatever goes on over the end, as a long comment does, is in both parts then. The line break stays: an empty last line would be lost without it.
+      const range = document.createRange()
+      range.setStart(code, 0)
+      range.setEnd(text, end)
+      const part = document.createElement('div')
+      part.append(range.extractContents())
+      parts.push(part)
+    }
+    if (code.textContent) { const rest = document.createElement('div'); rest.append(...code.childNodes); parts.push(rest) }
+    // A page may end between any two lines, as before: only at the very beginning and end no line stands alone.
+    parts.forEach((x, i) => { if (i) x.style.orphans = 1; if (i < parts.length - 1) x.style.widows = 1 })
+    code.replaceChildren(...parts)
+  }
 })()`).catch(() => { /* they are cut off, but the rest is fine */ })
 
 export function toPdf(html: string, title: string): Promise<Buffer> {

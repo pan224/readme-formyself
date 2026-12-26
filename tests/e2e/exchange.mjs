@@ -245,6 +245,37 @@ await suite('exchange', {
     }, 'data:image/png;base64,' + readFileSync(join(t.work, 'whole.png')).toString('base64'))
     assert.ok(colours.blue > 5000 && colours.reds >= 2, JSON.stringify(colours))
   },
+  'long code is printed in parts, and nothing of it is lost': async (t) => {
+    // Empty lines where a part may end, and a comment that goes on over several of them.
+    const line = (i) => (i % 40 > 37 ? '' : `reg[${i}] = (value >> ${i % 8}) & 0x3f;  // ${i}`)
+    const code = [...Array.from({ length: 600 }, (_, i) => line(i)), '/* ' + 'Kommentar\n\n'.repeat(70) + '*/', ...Array.from({ length: 1400 }, (_, i) => line(i)), '', 'end'].join('\n')
+    await t.load('# 甲\n\n```c\n' + code + '\n```\n\n```js\nconst a = 1\n```\n')
+    await t.app.evaluate(({ app }) => {
+      app.once('browser-window-created', (_e, w) => {
+        const print = w.webContents.printToPDF.bind(w.webContents)
+        w.webContents.printToPDF = async (o) => {
+          globalThis.__code = await w.webContents.executeJavaScript(`(() => {
+            const [long, short] = document.querySelectorAll('.md-fences > code')
+            const height = long.parentElement.offsetHeight
+            const seen = { text: long.textContent, words: [...long.children].map((x) => x.tagName === 'DIV' ? x.querySelectorAll('span').length : Infinity), short: short.innerHTML, height }
+            const whole = long.cloneNode()
+            for (const part of long.children) for (const x of part.childNodes) whole.append(x.cloneNode(true))
+            long.replaceWith(whole)
+            seen.before = whole.parentElement.offsetHeight
+            whole.replaceWith(long)
+            return seen
+          })()`)
+          return print(o)
+        }
+      })
+    })
+    await exportTo(t, 'pdf', 'code.pdf')
+    const seen = await t.app.evaluate(() => globalThis.__code)
+    assert.equal(seen.text, code)
+    assert.ok(seen.words.length > 50 && Math.max(...seen.words) < 500, `${seen.words.length} parts of ${Math.max(...seen.words)} words`)
+    assert.equal(seen.height, seen.before)
+    assert.doesNotMatch(seen.short, /<div/)
+  },
   'long lines in preformatted HTML are not cut off on paper': async (t) => {
     const line = Array.from({ length: 60 }, (_, i) => 'Wort' + i).join(' ')
     await t.load(`<pre>
