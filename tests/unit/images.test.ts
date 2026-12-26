@@ -154,13 +154,15 @@ describe('a file may be mentioned', () => {
 
 describe('a picture copied from another place', () => {
   it('loses the chapter and the number it had there', () => {
-    const before = (stem: string, folder = 'D:\\图', chapter = '误差') => nameBefore(stem, folder, chapter)
+    const before = (stem: string, folder = 'D:\\图', ...chapters: string[]) => nameBefore(stem, folder, ['误差', '标定', ...chapters])
     expect(before('误差-7-截图')).toBe('截图')
+    expect(before('标定-2-截图')).toBe('截图')
     expect(before('安装-7-截图', 'D:\\x\\asset\\笔记\\image')).toBe('截图')
     expect(before('安装-7-截图', 'D:/x/image_md')).toBe('截图')
     // Anywhere else that may be the name that somebody has given it.
     expect(before('安装-7-截图')).toBe('安装-7-截图')
     expect(before('截图')).toBe('截图')
+    expect(before('1-2-方案', 'D:\\图', '1')).toBe('1-2-方案')
     // Pasted ones had only a chapter and a number.
     expect(before('误差-7')).toBe('')
   })

@@ -208,7 +208,7 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
     if (!folder || !applies || dirname(source).toLowerCase() === folder.toLowerCase()) return { ok: true, src: toSrc(source, docPath), ...(waits && applies ? { waits } : {}) }
     const ext = extname(source)
     const name = basename(source, ext)
-    return await added(ext, place ? nameBefore(name, dirname(source), place.chapter) : name, (path) => copyFile(source, path, constants.COPYFILE_EXCL))
+    return await added(ext, place ? nameBefore(name, dirname(source), place.chapters ?? []) : name, (path) => copyFile(source, path, constants.COPYFILE_EXCL))
   } catch (e) { return fail(e) }
 }
 
@@ -453,7 +453,7 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
       if (!from) {
         if (!folder || !(waits || kept)) continue
         // Pasted pictures have only been given a name there; those of an imported document lie in a folder of their own, under the names they had.
-        const original = same(dirname(path), store) ? '' : nameBefore(basename(path, ext), dirname(path), place.chapter)
+        const original = same(dirname(path), store) ? '' : nameBefore(basename(path, ext), dirname(path), [place.chapter])
         const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
         out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
         continue

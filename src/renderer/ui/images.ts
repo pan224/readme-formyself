@@ -10,7 +10,8 @@ import { knownGround, sameGround, saysHow } from '../editor/paper'
 import { isName } from '../editor/picture'
 import { altOf as wordsOf, asHtml, asMarkdown, isPlain, rawAttrs, sized, titled, withAlt, withAttrs, withStyle, type Img } from '../editor/tags'
 import { addressKey, mapAddresses, type Around } from '../../shared/addresses'
-import { mentionCounter, ownFolders, parseImageName } from '../../shared/image-names'
+import { collectHeadings } from '../editor/headings'
+import { chapterName, mentionCounter, ownFolders, parseImageName } from '../../shared/image-names'
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
 import { toast } from './dom'
@@ -83,7 +84,8 @@ export class ImageActions {
     const chapterAt = chapterFinder(doc, opts, naming === 'number' ? naming : 'chapter', this.docStem)
     const chapter = chapterAt(at)
     const before = new Set(imageRefs(doc, opts).filter((r) => isPicture(r) && r.from < at && chapterAt(r.from).toLowerCase() === chapter.toLowerCase()).map((r) => this.file(r.src)?.toLowerCase()))
-    return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1 }
+    const chapters = [this.docStem, ...collectHeadings(this.editor.document, opts).map((h) => h.text)].map(chapterName).filter(Boolean)
+    return { chapter, n: [...before].filter((p) => p && this.managed.has(p)).length + 1, chapters }
   }
 
   private async insert(list: { from: Source; alt: string }[], pos?: number): Promise<void> {

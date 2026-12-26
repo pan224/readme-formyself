@@ -337,6 +337,8 @@ export interface MenuState {
 export interface ImagePlace {
   chapter: string
   n: number
+  /** What pictures of the document may be called after, to know a name that one of them had before. */
+  chapters?: string[]
 }
 
 export interface ImageMove { from: string; to: string }

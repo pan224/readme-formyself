@@ -1,5 +1,5 @@
 /** Inserted images: folder, names, renaming on save, documents that change place. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, start, suite } from './harness.mjs'
 
@@ -32,6 +32,19 @@ await suite('images', {
   files: { ...pics, '笔记.md': '# 案头清单\n\n第一段\n\n*  保留  *原样*\n\n## 二、购物\n\n末段\n' },
   open: '笔记.md', settings: { imageDotSlash: true, imageFolder: './image_md' }
 }, {
+  'a picture that had a place elsewhere loses the chapter and number of that': async (t) => {
+    const before = await t.text()
+    mkdirSync(join(t.work, '别处'), { recursive: true })
+    for (const [name, width] of [['二、购物-7-袋子', 31], ['随便-7-袋子', 32]]) writeFileSync(join(t.work, '别处', `${name}.svg`), svg(width))
+    await t.caret('第一段', 3)
+    await add(t, '别处/二、购物-7-袋子.svg', '别处/随便-7-袋子.svg')
+    // The second has a name that somebody gave it, for all one knows.
+    assert.match(await t.text(), /第一段!\[袋子\]\(\.\/image_md\/案头清单-1-袋子\.svg\)\s*!\[随便-7-袋子\]\(\.\/image_md\/案头清单-2-随便-7-袋子\.svg\)/)
+    assert.deepEqual(await widths(t), [31, 32])
+    await t.press('Control+z')
+    assert.equal(await t.text(), before)
+    rmSync(join(t.work, 'image_md'), { recursive: true })
+  },
   'inserted images get chapter, number and name': async (t) => {
     await t.caret('第一段', 3)
     await add(t, 'pics/猫.svg')
