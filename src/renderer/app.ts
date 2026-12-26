@@ -173,7 +173,7 @@ export class App {
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
-      onNumbers: (count) => this.tellNumbers(count),
+      onNumbers: (count, loose) => this.tellNumbers(count, loose),
       plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest({
         files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
         current: () => this.file.path,
@@ -535,11 +535,19 @@ export class App {
 
   private numbersNote: HTMLElement | null = null
   /** A figure was put in or taken out, and the text speaks of those behind it by their old numbers. Nothing is changed unless somebody says so. */
-  private tellNumbers(count: number): void {
+  private tellNumbers(count: number, loose: number): void {
     this.numbersNote?.remove()
-    this.numbersNote = count ? toast(tr(`后面的编号变了，文中有 ${count} 处写的还是旧号`, `The numbers behind it have changed; ${count} ${count > 1 ? 'places' : 'place'} in the text still ${count > 1 ? 'have' : 'has'} the old one`), {
-      label: tr('改过来', 'Update'), run: () => { this.editor.putRight('number', new Map(), () => false); this.proof.refresh() }
-    }, 12_000) : null
+    this.numbersNote = null
+    // Those of which it is not sure that they mean a figure, one by one.
+    const look = { label: tr('看看', 'Look'), run: () => { if (this.run('proofread')) this.proof.choose('number') } }
+    if (count) this.numbersNote = toast(tr(`后面的编号变了，文中有 ${count} 处写的还是旧号`, `The numbers behind it have changed; ${count} ${count > 1 ? 'places' : 'place'} in the text still ${count > 1 ? 'have' : 'has'} the old one`), {
+      label: tr('改过来', 'Update'), run: () => {
+        this.editor.putRight('number', new Map(), () => false)
+        this.proof.refresh()
+        if (loose) toast(tr(`改好了 ${count} 处，还有 ${loose} 处拿不准`, `${count} changed; ${loose} may mean something else`), look)
+      }
+    }, 12_000)
+    else if (loose) this.numbersNote = toast(tr(`后面的编号变了，文中有 ${loose} 处可能要跟着改`, `The numbers behind it have changed; ${loose} ${loose > 1 ? 'places' : 'place'} in the text may have to follow`), look, 12_000)
   }
   private historySoon = debounce(() => void this.listVersions(), 500, 2000)
   private tellState(): void {

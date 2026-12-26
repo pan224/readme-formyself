@@ -25,7 +25,7 @@ import { collectHeadings, type Heading } from './headings'
 import { Margin } from './margin'
 import { nodesAt, parseInline } from './inline'
 import { collectDocLinks, type DocLink } from './doc-links'
-import { proofread, putRight, type Issue, type Rule } from './proof'
+import { atOnce, proofread, putRight, type Issue, type Rule } from './proof'
 import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
 import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
@@ -128,7 +128,7 @@ export interface EditorHost {
   dropText(e: DragEvent, pos: number): boolean
   tableMenu(): void
   /** So many places in the text speak of figures by a number that was theirs before something was put in or taken out. */
-  onNumbers(count: number): void
+  onNumbers(count: number, loose: number): void
   /** Extra plugins that need key events before the editor's own keymaps. */
   plugins(): Plugin[]
 }
@@ -498,7 +498,7 @@ export class Editor implements LiveContext {
         tableColumns(this),
         figureNumbers(this),
         equationNumbers(() => settings().numberAllMath, renumber),
-        mentionKeeper(this, (count) => this.host.onNumbers(count)),
+        mentionKeeper(this, (count, loose) => this.host.onNumbers(count, loose)),
         focusMarks(this),
         // What a command, a click or a drop would change. New addresses are no undo step.
         new Plugin({ filterTransaction: (tr) => !this.reader || !tr.docChanged || this.outside || tr.getMeta('addToHistory') === false }),
@@ -876,7 +876,7 @@ export class Editor implements LiveContext {
     this.view.dispatch(closeHistory(this.view.state.tr))
   }
   private renumber(tr: Transaction, ignored: (x: Issue) => boolean): { count: number; ignored: string[] } {
-    const list = this.numberIssues().filter((x) => x.edits.length && !ignored(x))
+    const list = this.numberIssues().filter((x) => atOnce(x) && !ignored(x))
     for (const e of list.flatMap((x) => x.edits).sort((a, b) => b.from - a.from)) tr.insertText(e.text, e.from, e.to)
     return { count: list.length, ignored: [] }
   }

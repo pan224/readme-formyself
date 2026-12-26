@@ -25,6 +25,8 @@ export interface Mention {
   foreign: boolean
   /** It may do so. */
   unsure: boolean
+  /** The word may be longer: 时序图 3 is figure 3, or the third of its kind. */
+  loose: boolean
 }
 /** Something that has a number. */
 export interface Numbered {
@@ -35,16 +37,18 @@ export interface Numbered {
   counted: boolean
 }
 
-/** What may stand before 图, 表 or 式 so that it is the beginning of a word, not the end of 时序图, 代表 or 形式. */
-const BEFORE = '(?<![A-Za-z0-9\\p{Script=Han}]|\\p{Script=Han} )|(?<=[如见与和及在由从对按将把看参考照查据于是的至到或以即同用给合比跟而则若后前自为示因了、] ?)'
+/** Words of which 图, 表 or 式 is only the end. */
+const COMPOUND = /(?:代表|列表|仪表|手表|电表|外表|发表|图表|地图|试图|(?<!注)意图|企图|力图|拼图|版图|贴图|绘图|[形格方模样款仪制版]式|(?:嵌入|分布|响应|交互|沉浸|渐进|启发|声明|命令|开放|封闭|集成|便携|手持|流水线)式)$/
+/** Behind these 图 and 表 begin a word: 如图 3, 说明图 3, 通过表 2. */
+const LED = /(?:[如见与和及在由从对按将把看参考照查据于是的至到或以即同用给合比跟而则若后前自为示因了出较察析除换掉有像等上下成只也都就还再又过让使被向着得但且并故均详释述证阅读改新加补去说请中]|[说证表标注阐指]明|[对相]应|[上下前后里]面|[本正上下前]文|[本上下前]节|[本上下前]章|[代插放填写计记]入|[误差值数]取|[此这那]时|[理了求]解|[由因据如]此|[类近相]似|注意|绘制|直接|需要|另外|此外|这里|那里|左边|右边)$/
 /** Counted things, not numbers: 图 3 张, 表 2 个. */
 const COUNTED = '个张幅种次倍行列页年月日天位条项步级层路秒分轮遍组类套份台只块点人款处根支段帧篇'
 /** Words that begin like one of them: 图 3 只画了一半, 图 3 根据实测数据. */
 const WORDS = '列[出举了]|位[于置]|分[别为成析]|根据|类似|只[有画是给能标]|天线|组成|幅[度值]|点出|层次|级联|步骤|行为|条件|项目|人工|处[理于]|段落|支[持撑]|路[径由]|日志|页面|次[要序]|秒级'
 const NUMBER = '\\d+(?:[-.]\\d+)*'
 const PARTS = '(?:[a-z](?![A-Za-z0-9])|\\s?[(（][a-z][)）])?'
-const FIGURE = new RegExp(`(?:${BEFORE})(附?)([图表])\\s?(${NUMBER})${PARTS}(?![A-Za-z0-9%°℃]|\\s?(?:(?!${WORDS})[${COUNTED}]|小时|毫|微|千|万|[-–~～至到]\\s?\\d))`, 'gu')
-const FORMULA = new RegExp(`(?:公式|方程|(?:${BEFORE})式)\\s?[(（]\\s?(${NUMBER})\\s?[)）]`, 'gu')
+const FIGURE = new RegExp(`(?<![A-Za-z0-9])(附?)([图表])\\s?(${NUMBER})${PARTS}(?![A-Za-z0-9%°℃]|\\s?(?:(?!${WORDS})[${COUNTED}]|小时|毫|微|千|万|[-–~～至到]\\s?\\d))`, 'gu')
+const FORMULA = new RegExp(`(?:公式|方程式?|(?<![A-Za-z0-9])式)\\s?[(（]\\s?(${NUMBER})\\s?[)）]`, 'gu')
 const ENGLISH = new RegExp(`(?<![A-Za-z])(?:(Figure|Fig\\.|Table)\\s?(${NUMBER})${PARTS}|(?:Equation|Eq\\.)\\s?\\((${NUMBER})\\))(?![A-Za-z0-9%])`, 'g')
 const MAYBE = /[图表式程]\s?[(（]?\s?\d|\b(?:Fig|Table|Eq)/
 const OTHERS = /《[^》]*》|§|手册|文献|论文|原文|原书|教材|白皮书|那篇|另一篇|该文|该书|书中|\b[Dd]atasheet|\b[Mm]anual|\b[Pp]aper|\bAppendix|\[\d+\]|(?<![A-Za-z])(?:pp?\.?|PG|UG|DS|AN|XAPP|RFC|GB(?:\/T)?|YD\/T|ISO|IEC|IEEE|ITU)[-\s]?\d|(?:标准|规范|协议)(?:文档|文件|正文|文本|附录)?[里中上的]?\s?$/
@@ -96,6 +100,9 @@ const inBlock = perBlock((block, opts): Found => {
     const put = (kind: NumberedKind, number: string, a: number, length: number, digits: number, long: number) => {
       const b = a + length
       if (taken.has(a)) return
+      const sign = prose.text[a]
+      const led = prose.text.slice(Math.max(0, a - 4), a).replace(/ $/, '')
+      if (/[图表式]/.test(sign) && COMPOUND.test(led + sign)) return
       const [from, to] = [prose.at[a], prose.end[b - 1]]
       if (links.some((x) => x.from < to && from < x.to)) return
       // Signs of Markdown within the number: whatever that is.
@@ -103,7 +110,7 @@ const inBlock = perBlock((block, opts): Found => {
       const [before, after] = context(prose, a, b)
       out.mentions.push({
         kind, number, from: base + from, to: base + to, digits: [base + prose.at[digits], base + prose.end[digits + long - 1]], text: prose.text.slice(a, b), before, after,
-        unsure: MAYBE_OTHERS.test(sentenceBefore(prose, a)), foreign: elsewhere(prose, a, b) || links.some((x) => x.to <= from && !x.href?.startsWith('#') && !/[。！？\n；]/.test(raw.slice(x.to, from)))
+        loose: /[图表]/.test(sign) && /\p{Script=Han}$/u.test(led) && !LED.test(led), unsure: MAYBE_OTHERS.test(sentenceBefore(prose, a)), foreign: elsewhere(prose, a, b) || links.some((x) => x.to <= from && !x.href?.startsWith('#') && !/[。！？\n；]/.test(raw.slice(x.to, from)))
       })
     }
     for (const m of prose.text.matchAll(FIGURE)) put(m[2] === '图' ? 'figure' : 'table', plainNumber(m[1], m[3]), m.index, m[0].length, m.index + m[0].indexOf(m[3]), m[3].length)
@@ -170,9 +177,9 @@ export const findNumbered = (all: readonly Numbered[], { kind, number }: { kind:
 const NAMES = (kind: NumberedKind): string => ({ figure: tr('图', 'figure'), table: tr('表', 'table'), formula: tr('公式', 'formula') })[kind]
 
 /** A mention whose number was right until something was put in or taken out before what it means. */
-export interface Stale { from: number; to: number; text: string; kind: NumberedKind; /** The number that it has now, or null if it is gone. */ now: string | null }
+export interface Stale { from: number; to: number; text: string; kind: NumberedKind; /** The number that it has now, or null if it is gone. */ now: string | null; /** See `Mention`. */ loose: boolean }
 
-const issue = (m: Mention, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
+const issue = (m: Mention, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ ...(m.loose && { unsure: true }), rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
 
 /** What is not right about them. */
 export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readonly Numbered[], stale: readonly Stale[] = []): Issue[] {
@@ -186,7 +193,7 @@ export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readon
       const at = m.text.search(/\d/)
       return [issue(m, { edits: [{ from: m.digits[0], to: m.digits[1], text: old.now }], now: m.text.slice(0, at) + old.now + m.text.slice(at + b - a), why: tr(`这里说的${what}现在是 ${old.now} 号`, `The ${what} it speaks of has number ${old.now} now`) })]
     }
-    if (m.foreign || m.unsure || findNumbered(numbered, m)) return []
+    if (m.foreign || m.unsure || m.loose || findNumbered(numbered, m)) return []
     const own = numbered.filter((x) => x.kind === m.kind).map((x) => x.number)
     // 图 3-2 is known only where the others are written like that, and may be 3 to 2 elsewhere.
     const form = (s: string) => s.replace(/\d+/g, '0')

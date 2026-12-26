@@ -138,6 +138,34 @@ await suite('mentions', { files, open: 'a.md' }, {
     await t.press('Control+y')
     assert.equal(await spoken(), now)
   },
+  'whatever word stands before a number, it is found': async (t) => {
+    await t.load(MD.replace('先看图 2', '偏差变成负，说明式 (2) 还差一点，通过表 1 也能看出。\n\n先看图 2'))
+    await rest(t, '式 (2)')
+    await shown(t)
+    assert.equal((await peek(t)).title, '公式 (2)')
+    await rest(t, '表 1')
+    await shown(t)
+    assert.ok((await peek(t)).table)
+    await away(t)
+  },
+  'where a number may mean something else, a person decides': async (t) => {
+    const put = () => t.page.evaluate(() => { const { view } = window.__app.editor; const { doc, schema } = view.state; view.dispatch(view.state.tr.insert(doc.child(0).nodeSize, schema.nodes.paragraph.create(null, schema.text('![新图](a.svg)')))) })
+    const text = () => t.page.evaluate(() => window.__app.editor.getText())
+    await t.load(MD.replace('先看图 2', '先看图 2、流程图 3'))
+    await put()
+    await wait(t, () => /有 3 处写的还是旧号/.test(document.querySelector('.md-toast')?.textContent))
+    await t.page.click('.md-toast button')
+    await wait(t, () => /改好了 3 处，还有 1 处拿不准/.test(document.querySelector('.md-toast')?.textContent))
+    assert.ok((await text()).includes('先看图 3、流程图 3 和**图 4**'), await text())
+    await t.page.click('.md-toast button')
+    await wait(t, () => document.querySelectorAll('.proof-row').length > 0)
+    assert.ok(await t.page.evaluate(() => [...document.querySelectorAll('.proof-row')].some((x) => x.textContent.includes('流程'))))
+    await t.press('F7')
+    await t.load(MD.replace(/先看.*/, '流程图 3。'))
+    await put()
+    await wait(t, () => /有 1 处可能要跟着改/.test(document.querySelector('.md-toast')?.textContent))
+    assert.ok((await text()).includes('流程图 3。'))
+  },
   'the list changes them all by one button, and can be undone': async (t) => {
     await t.load(MD)
     await t.page.evaluate(() => { const { view } = window.__app.editor; const { doc, schema } = view.state; view.dispatch(view.state.tr.insert(doc.child(0).nodeSize, schema.nodes.paragraph.create(null, schema.text('![新图](a.svg)')))) })

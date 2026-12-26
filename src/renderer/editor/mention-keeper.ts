@@ -45,8 +45,8 @@ function countedIn(state: EditorState): Counted[] {
 const wordsAt = (doc: PMNode, pos: number) => doc.nodeAt(pos)?.textContent ?? ''
 const textAt = (doc: PMNode, from: number, to: number) => (from < to && to <= doc.content.size ? doc.textBetween(from, to, '\n') : '')
 
-/** Belongs after the plugins that count. `tell`: so many places have to follow now. */
-export function mentionKeeper(ctx: LiveContext, tell: (count: number) => void): Plugin<Keeping> {
+/** Belongs after the plugins that count. `tell`: so many places have to follow now, and so many more may have to. */
+export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: number) => void): Plugin<Keeping> {
   const next = (tr: Transaction, prev: Keeping, old: EditorState, state: EditorState): Kept[] => {
     const [before, now] = [countedIn(old), countedIn(state)]
     const { mapping } = tr
@@ -84,7 +84,7 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number) => void): 
       const heir = was ? heirs.get(was) : lost.get(nameOf(known!))
       if (heir?.number === m.number) return []
       return [{
-        ...at, text, kind: m.kind, now: heir?.number ?? null, pos: heir?.pos ?? null, row: (was ?? known!).row,
+        ...at, text, kind: m.kind, loose: m.loose, now: heir?.number ?? null, pos: heir?.pos ?? null, row: (was ?? known!).row,
         spot: heir ? null : place(was ? was.pos : known!.spot), words: heir ? '' : was ? wordsAt(old.doc, was.pos) : known!.words
       }]
     })
@@ -116,7 +116,7 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number) => void): 
     view: () => ({
       update: (view, before) => {
         const [a, b] = [key.getState(before), key.getState(view.state)]
-        if (a && b && a !== b && a.news !== b.news) tell(b.list.filter((x) => x.now !== null).length)
+        if (a && b && a !== b && a.news !== b.news) tell(...[false, true].map((loose) => b.list.filter((x) => x.now !== null && x.loose === loose).length) as [number, number])
       }
     })
   })

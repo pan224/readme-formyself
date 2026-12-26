@@ -9,6 +9,7 @@ import { figureNumbers, type LiveContext } from '../../src/renderer/editor/live'
 import { mentionKeeper, staleMentions } from '../../src/renderer/editor/mention-keeper'
 import { collectMentions, collectNumbered, findNumbered, mentionIssues } from '../../src/renderer/editor/mentions'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
+import { atOnce } from '../../src/renderer/editor/proof'
 import { collectThings } from '../../src/renderer/editor/things'
 
 // There is no page here to be cleaned.
@@ -29,7 +30,17 @@ describe('Figures spoken of by a number', () => {
     expect(found('See Figure 2, Table 3 and Eq. (4).')).toEqual(['f2', 't3', 'f4'])
   })
   it('are no counted things, and no other words', () => {
-    expect(found('共有图 3 张，表 2 个，代表 3 组，时序图 3，仪表 1，形式 (1)，图 3D，列表 2，图 3–5，图 2 到 4，格式 (2)，图 15% 以上。')).toEqual([])
+    expect(found('共有图 3 张，表 2 个，代表 3 组，仪表 1，形式 (1)，嵌入式 (1)，两种方式 (2)，图 3D，列表 2，图 3–5，图 2 到 4，格式 (2)，图 15% 以上。')).toEqual([])
+  })
+  it('may stand behind any word', () => {
+    const words = '说明 通过 给出 画出 比较 分析 其中 本文 对应 类似 上面 只有 注意 修改 参阅 代入 不是 除了 利用 根据 观察 得到 此时 以上 上述 需要 直接 由此 关于 加上 图中 例如 列出 补上 就是'.split(' ')
+    for (const w of words) expect(collectMentions(read(`${w}图 3 可知。\n\n${w}表 3 可知。\n\n${w}式 (2) 可知。`), opts).filter((m) => !m.loose).length, w).toBe(3)
+    expect(found('联立式 (1)，由关系式 (2) 和方程式 (3)，解式 (4)。')).toEqual(['f1', 'f2', 'f3', 'f4'])
+  })
+  it('may be the third of its kind as well, which nobody is told is missing', () => {
+    const doc = read(`${pictures(3)}\n\n流程图 2，时序图 5。`)
+    expect(collectMentions(doc, opts).map((m) => `${m.number} ${m.loose}`)).toEqual(['2 true', '5 true'])
+    expect(mentionIssues(doc, opts, all(doc))).toEqual([])
   })
   it('are of another document if the sentence says so', () => {
     for (const x of ['《用户手册》的图 5', '数据手册图 5', '文献 [3] 的表 2', '见 §8.1 表 30', '按图 12（《说明》）', '表 4.5（印刷页 56）', '[原理](b.md) 图 5', 'UG470 图 5']) expect(found(x + '。'), x).toEqual([])
@@ -68,10 +79,8 @@ describe('Figures spoken of by a number', () => {
 
 describe('When something is put in before them', () => {
   const ctx = { pictures: () => ({ captions: true, paper: false }), inline: () => opts, settings: () => ({}) } as unknown as LiveContext
-  let told: number[] = []
   const open = (text: string) => {
-    told = []
-    let state = EditorState.create({ doc: read(text), plugins: [history({ newGroupDelay: 0 }), figureNumbers(ctx), equationNumbers(() => false, () => {}), mentionKeeper(ctx, (k) => told.push(k))] })
+    let state = EditorState.create({ doc: read(text), plugins: [history({ newGroupDelay: 0 }), figureNumbers(ctx), equationNumbers(() => false, () => {}), mentionKeeper(ctx, () => {})] })
     const apply = (tr: Transaction) => { state = state.apply(tr) }
     const at = (words: string) => { let pos = -1; state.doc.descendants((x, p) => { if (pos < 0 && x.isTextblock && x.textContent.includes(words)) pos = p; return pos < 0 }); return pos }
     return {
@@ -130,6 +139,12 @@ describe('When something is put in before them', () => {
     expect(e.stale()).toEqual(['图 2→3', '图 3→4'])
     e.insert('![照片 再](new3.png)', '照片 新')
     expect(e.stale()).toEqual(['图 4→5', '图 2→4', '图 3→5'])
+  })
+  it('what may mean something else is left for a person to decide', () => {
+    const e = open(`${pictures(3)}\n\n见图 2 和流程图 3。`)
+    e.insert('![照片 新](new.png)', '照片 甲')
+    expect(e.stale()).toEqual(['图 2→3', '图 3→4'])
+    expect(mentionIssues(e.state.doc, opts, all(e.state.doc, equationsOf(e.state)), staleMentions(e.state)).map(atOnce)).toEqual([true, false])
   })
   it('what was put right comes back with its meaning when that is undone', () => {
     const e = open(DOC)
