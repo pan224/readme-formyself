@@ -116,7 +116,7 @@ export function dress(x: Tag, o: Drawing): Tag | null {
   const content = inside(x).filter((c, i) => !(label && !i)).flatMap((c, i): unknown[] => {
     if (!isTag(c)) return typeof c === 'object' ? [] : [c]
     const [mark, before] = [marks[i], marks[i - 1]]
-    if (mark) return [arrow(c, o, tie(pairOf(mark[1], mark[2])))]
+    if (mark) return arrow(c, o, tie(pairOf(mark[1], mark[2])))
     const made = c[0] === 'use' ? null : dress(c, o)
     if (made && before && !o.named.has(plain(made).trim())) attrsOf(made).class = `${attrsOf(made).class ?? ''}${tie(pairOf(before[1], before[2]))}`
     return made ? [made] : []
@@ -229,9 +229,11 @@ function away(c: Curve, from: Dot, distance: number): number {
  * The head at the end of a line, and the line cut off where the head takes over. It points where the last stretch leads, as
  * long as the head itself: a curve that turns only within it would come in from the side.
  */
-function headOn(c: Curve, gap: number): { head: string; line: Curve } {
-  const size = Math.max(0.5, Math.min(1, (apart(c[0], c[3]) - gap) / 12))
-  const tip = gap ? until(c, away(c, c[3], gap))[3] : c[3]
+function headOn(whole: Curve, gap: number): { head: string; line: Curve } {
+  const size = Math.max(0.5, Math.min(1, (apart(whole[0], whole[3]) - gap) / 12))
+  // Without what lies behind the letter, or that would be taken for the way to the tip.
+  const c = gap ? until(whole, away(whole, whole[3], gap)) : whole
+  const tip = c[3]
   const back = until(c, away(c, tip, 7 * size))[3]
   const long = apart(tip, back) || 1
   const [ux, uy] = [(tip[0] - back[0]) / long, (tip[1] - back[1]) / long]
@@ -241,8 +243,11 @@ function headOn(c: Curve, gap: number): { head: string; line: Curve } {
 }
 const reversed = ([a, b, c, d]: Curve): Curve => [d, c, b, a]
 
-/** With heads that are drawn, because those of SVG are found by an id, and there may be several diagrams in a document. */
-export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag {
+/**
+ * With heads that are drawn, because those of SVG are found by an id, and there may be several diagrams in a document.
+ * If there are two, the first is a line straight down at a moment, which may lie behind the signals.
+ */
+export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag[] {
   const { d, style, id } = attrsOf(x)
   const kind = String(style)
   const [, from = '', to = ''] = /^gmark_(.)_(.)$/su.exec(String(id)) ?? []
@@ -257,10 +262,25 @@ export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag 
     if (apart(last, end) > 0.5) parts.push(round_ ? [last, at.slice(0, 2) as Dot, at.slice(2, 4) as Dot, end] : straight(last, end))
     last = end
   }
-  if (!parts.length) return ['g', {}]
+  if (!parts.length) return []
+  let upright: Curve | null = null
   const [dx, dy] = [Math.abs(last[0] - parts[0][0][0]), Math.abs(last[1] - parts[0][0][1])]
   if (round_) {
-    // Between two moments that are close to each other but far below one another, a curve that begins and ends level has no room to turn.
+    // Between two moments that are close to each other but far below one another, a curve would be a slanted scratch across
+    // all that is between them, at places that mean nothing. As the way across is time, it goes down at the first moment,
+    // where the line of a span is as well, and only then over to the second.
+    const [start, end] = [parts[0][0], last]
+    const gap = named.has(to) ? 6 : 0
+    if (dx >= 5 + gap && dx < 60 && dy > 2 * dx) {
+      const [right, down] = [Math.sign(end[0] - start[0]), Math.sign(end[1] - start[1])]
+      const turn = Math.max(0, Math.min(8, dx - gap - 10))
+      const [before, corner, after]: Dot[] = [[start[0], end[1] - down * turn], [start[0], end[1]], [start[0] + right * turn, end[1]]]
+      upright = straight(start, before)
+      parts.splice(0, 1, ...(turn ? [[before, between(before, corner, 0.55), between(after, corner, 0.55), after] as Curve] : []), straight(after, end))
+    }
+  }
+  if (round_ && !upright) {
+    // Closer still there is no room to turn at all.
     const steep = Math.max(0, Math.min(0.85, (dy / Math.max(1, dx) - 1.2) / 3))
     const [a, b, c, e] = parts[0]
     const direct = straight(a, e)
@@ -270,6 +290,17 @@ export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag 
     const x = last[0] - 14 * Math.sign(last[0] - parts[2][0][0])
     const [a, down, up]: Dot[] = [parts[0][0], [x, parts[0][0][1]], [x, last[1]]]
     parts.splice(0, 3, straight(a, down), straight(down, up), straight(up, last))
+  }
+  // A last stretch that has no room for a head is left out, and the one before leads to the end.
+  const short = (c: Curve, node: string) => parts.length > 1 && apart(c[0], c[3]) < 4 + (named.has(node) ? 6 : 0)
+  if (onEnd && !upright && short(parts.at(-1)!, to)) parts.splice(-2, 2, straight(parts.at(-2)![0], last))
+  if (onStart && !upright && short(parts[0], from)) parts.splice(0, 2, straight(parts[0][0], parts[1][3]))
+  // At one and the same moment only the end of it lies in front.
+  if (!upright && !tee && parts.length === 1 && dx < 1 && dy > 24) {
+    const [start, end] = [parts[0][0], last]
+    const near = between(end, start, 12 / apart(start, end))
+    upright = straight(start, near)
+    parts[0] = straight(near, end)
   }
   const heads: string[] = []
   if (tee) {
@@ -282,7 +313,14 @@ export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag 
   }
   // It ends at the letter of the node if there is one.
   if (onEnd) { const { head, line } = headOn(parts.at(-1)!, named.has(to) ? 6 : 0); heads.push(head); parts.splice(-1, 1, line) }
-  if (onStart) { const { head, line } = headOn(reversed(parts[0]), named.has(from) ? 6 : 0); heads.push(head); parts.splice(0, 1, reversed(line)) }
+  if (onStart) {
+    const { head, line } = headOn(reversed(upright ?? parts[0]), named.has(from) ? 6 : 0)
+    heads.push(head)
+    if (upright) upright = reversed(line)
+    else parts.splice(0, 1, reversed(line))
+  }
   const drawn: Step[] = [['M', ...parts[0][0]], ...parts.map((c): Step => (round_ ? ['C', ...c[1], ...c[2], ...c[3]] : ['L', ...c[3]]))]
-  return ['g', { class: (/#F00/.test(kind) ? 'w-arrow w-wrong' : 'w-arrow') + tie }, ['path', { class: 'w-line', d: write(drawn) }], ...(heads.length ? [['path', { class: tee ? 'w-line' : 'w-head', d: heads.join('') }]] : [])]
+  const own = { class: (/#F00/.test(kind) ? 'w-arrow w-wrong' : 'w-arrow') + tie }
+  return [...(upright ? [['g', { ...own }, ['path', { class: 'w-line', d: write([['M', ...upright[0]], ['L', ...upright[3]]]) }]] as Tag] : []),
+    ['g', own, ['path', { class: 'w-line', d: write(drawn) }], ...(heads.length ? [['path', { class: tee ? 'w-line' : 'w-head', d: heads.join('') }]] : [])]]
 }

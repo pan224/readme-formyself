@@ -257,7 +257,9 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
     const shape = kind.replace(/^<|>$/g, '')
     const [[x1, y1], [x2, y2]] = [spot(from), spot(to)]
     const style = (kind === '+' ? 'marker-end:url(#tee)' : '') + (kind.endsWith('>') ? 'marker-end:url(#arrowhead)' : '') + (kind.startsWith('<') ? ';marker-start:url(#arrowtail)' : '')
-    front.push(arrow(['path', { id: `gmark_${mark.at(0)}_${mark.at(-1)}`, d: `M${x1} ${y1}` + (Object.hasOwn(SHAPES, shape) ? SHAPES[shape](x2 - x1, y2 - y1) : `L${x2} ${y2}`), style }], kept, tie(pair({ from, to }))))
+    const made = arrow(['path', { id: `gmark_${mark.at(0)}_${mark.at(-1)}`, d: `M${x1} ${y1}` + (Object.hasOwn(SHAPES, shape) ? SHAPES[shape](x2 - x1, y2 - y1) : `L${x2} ${y2}`), style }], kept, tie(pair({ from, to })))
+    back.push(...made.slice(0, -1))
+    front.push(...made.slice(-1))
     const x = shape === '-|' ? x2 : shape === '|-' ? x1 : shape === '-~' ? x1 + (x2 - x1) * 0.75 : shape === '~-' ? x1 + (x2 - x1) * 0.25 : (x1 + x2) / 2
     if (words) front.push(['g', { class: 'w-label' + tie(pair({ from, to })) }, text(x, (y1 + y2) / 2 + 4, said(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
   }
