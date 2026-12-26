@@ -1,5 +1,6 @@
 node_modules/
 out/
 release/
+md_test/
 tests/e2e/output/
 *.log

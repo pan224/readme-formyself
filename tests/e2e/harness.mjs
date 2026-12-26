@@ -15,7 +15,7 @@ const packaged = process.env.CINNABAR_EXE
 const endTree = (child) => spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
 
 /** Starts the built app with a throwaway profile and working folder, or with those of an earlier start (`reuse`). */
-export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse, args = [], cwd } = {}) {
+export async function start({ files = {}, open, settings = {}, env = {}, drafts = {}, ignore, reuse, args = [], cwd, limit = 85_000 } = {}) {
   const dir = reuse?.dir ?? mkdtempSync(join(tmpdir(), 'cinnabar-e2e-'))
   const work = join(dir, 'work')
   const profile = join(dir, 'profile')
@@ -38,7 +38,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   })
   const child = app.process()
   // A step can wait for ever, for example on an app that has gone. Ends below the limit in run.mjs, and takes the app along.
-  const watchdog = setTimeout(() => { console.log('  FAIL  the suite did not end in time'); endTree(child); process.exit(1) }, 85_000).unref()
+  const watchdog = setTimeout(() => { console.log('  FAIL  the suite did not end in time'); endTree(child); process.exit(1) }, limit).unref()
   const errors = []
   const watch = (p) => { p.on('pageerror', (e) => errors.push(e.stack ?? String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load resource/.test(m.text()) && !ignore?.test(m.text())) errors.push(m.text()) }) }
   app.on('window', watch)
