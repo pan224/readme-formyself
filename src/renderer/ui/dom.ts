@@ -150,6 +150,13 @@ export function ask(title: string, fields: { id: string; label: string; value: s
 }
 
 let toastTimer = 0
+/** Another line for a message that is still there, which then stays a little longer. */
+export function toastMore(el: HTMLElement, message: string, action: { label: string; run: () => void }, ms = 9000): void {
+  if (!el.isConnected) return
+  el.append(h('div', null, message, h('button', { onclick: () => { el.remove(); action.run() } }, action.label)))
+  clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => el.remove(), ms)
+}
 export function toast(message: string, action?: { label: string; run: () => void }, ms = action ? 6000 : 3500): HTMLElement {
   document.querySelector('.md-toast')?.remove()
   const el = h('div', { className: 'md-toast', role: 'status' }, message, action && h('button', { onclick: () => { el.remove(); action.run() } }, action.label))

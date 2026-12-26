@@ -21,6 +21,7 @@ import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { escapeHtml } from './editor/entities'
 import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
 import { collectRefs } from './editor/live'
+import { countUp } from './editor/loose-ends'
 import { basename, dirname, isInside, linkAddress, relativePath, resolveSrc, stem } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
@@ -28,13 +29,14 @@ import { formatSource } from './editor/source-format'
 import type { Align } from './editor/tags'
 import quickStart from './guide.md?raw'
 import reference from './reference.md?raw'
-import { $, ask, debounce, fade, h, icon, themeLink, toast } from './ui/dom'
+import { $, ask, debounce, fade, h, icon, themeLink, toast, toastMore } from './ui/dom'
 import { buildForPandoc, buildHtml, widthOf } from './ui/exporter'
 import { FindBar } from './ui/find'
 import { HistoryPanel, versionName } from './ui/history'
 import { ImageActions, type Pictures } from './ui/images'
 import { MenuBar, reportFrame } from './ui/menubar'
 import { forgetPlaces, keepPlaceOf, movePlaces, placeOf } from './ui/places'
+import { LooseEnds } from './ui/loose-ends'
 import { ProofPanel } from './ui/proof'
 import { linkPeek } from './ui/link-peek'
 import { quickOpen } from './ui/quickopen'
@@ -118,6 +120,7 @@ export class App {
   private menuBar: MenuBar | null = null
   private themePanel: ThemePanel | null = null
   private proof: ProofPanel
+  private ends: LooseEnds
   private history: HistoryPanel
   private historyOpen = false
   /** The earlier version in view, in place of the document, which waits in `tab.left` meanwhile. */
@@ -190,7 +193,9 @@ export class App {
       step: (by) => this.stepChange(by),
       open: (open) => void this.inTurn(() => this.openHistory(open))
     })
+    this.ends = new LooseEnds(this.editor, () => this.file.path, () => this.proofSoon())
     this.proof = new ProofPanel({
+      ends: (anew) => { if (anew) this.ends.forget(); return this.ends.list() },
       doc: () => this.tab.id,
       issues: (choice) => (this.tab.left ? null : this.editor.issues(choice)),
       mark: (issues, now) => this.editor.markIssues(issues, now),
@@ -1667,8 +1672,15 @@ export class App {
     const pandoc = !['pdf', 'html', 'html-plain', 'image'].includes(format)
     const meta = Object.fromEntries(['title', 'subtitle', 'author', 'date'].flatMap((k) => { const v = this.editor.frontMatter(k) ?? (k === 'title' && format === 'epub' ? title : null); return v ? [[k, v]] : [] }))
     const r = await window.cinnabar.exportDoc({ format, title, sourcePath: this.file.path, ...(pandoc ? { ...await this.hold(buildForPandoc(this.editor, this.settings, format)), meta } : { html: await this.hold(this.exportHtml(format)) }) })
-    if (r.ok) toast(tr('已导出到 ', 'Exported to ') + basename(r.path!) + (r.message ? tr('。', '. ') + r.message : ''), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) }, r.message ? 9000 : undefined)
+    if (r.ok) void this.tellEnds(toast(tr('已导出到 ', 'Exported to ') + basename(r.path!) + (r.message ? tr('。', '. ') + r.message : ''), { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) }, r.message ? 9000 : undefined))
     return r.ok ? r.path! : null
+  }
+
+  /** Says below the message about an export what is still open in the text. It has been exported all the same. */
+  private async tellEnds(note: HTMLElement): Promise<void> {
+    const { tab } = this
+    const ends = this.proof.worth(await this.ends.all())
+    if (ends.length && this.tab === tab) toastMore(note, tr('还有 ', 'Still in it: ') + countUp(ends), { label: tr('看看', 'Look'), run: () => { if (this.tab === tab && this.run('proofread')) this.proof.choose('end') } })
   }
 
   private showGuide(name: string, text: string): Promise<void> {

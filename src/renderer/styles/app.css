@@ -215,6 +215,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .proof-text > span { opacity: .82; }
 .proof-text :is(del, ins, mark) { padding: 0 2px; border-radius: 2px; color: var(--control-text-hover-color); }
 .proof-row.active .proof-text { white-space: pre-wrap; }
+.proof-text > small { margin-right: 8px; opacity: .7; }
 .proof-text del { background: rgba(var(--gone), .16); text-decoration-color: rgb(var(--gone)); }
 .proof-text ins { margin-left: 2px; background: rgba(var(--came), .2); text-decoration: none; }
 .proof-text mark { background: rgba(var(--gone), .16); box-shadow: 0 1.5px 0 rgba(var(--gone), .75); }
@@ -481,6 +482,7 @@ body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { paddin
 .md-tip { position: fixed; z-index: 45; max-width: 380px; padding: 6px 12px; pointer-events: none; }
 .md-tip p { margin: 4px 0; }
 .md-toast { position: fixed; z-index: 70; left: 50%; bottom: 44px; transform: translateX(-50%); max-width: 80vw; padding: 8px 14px; }
+.md-toast > div { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line, rgba(128, 128, 128, .25)); }
 .md-toast button { margin-left: 12px; font: inherit; color: var(--primary-color); background: none; border: 0; cursor: pointer; }
 .md-dialog { min-width: 300px; padding: 18px 20px; }
 .md-dialog::backdrop { background: rgba(0, 0, 0, .18); }

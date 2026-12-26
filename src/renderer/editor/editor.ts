@@ -26,6 +26,7 @@ import { Margin } from './margin'
 import { nodesAt, parseInline } from './inline'
 import { collectDocLinks, type DocLink } from './doc-links'
 import { proofread, putRight, type Issue, type Rule } from './proof'
+import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
 import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
@@ -820,8 +821,17 @@ export class Editor implements LiveContext {
   }
   /** What a proofreader would mark. Only for the page that can be edited. */
   issues(choice: ReadonlyMap<string, string>): Issue[] | null {
-    if (this.source || this.peeking) return null
+    if (!this.canProof) return null
     return [...this.numberIssues(), ...proofread(this.view.state.doc, this.inlineOptions(), choice)].sort((a, b) => a.from - b.from || a.to - b.to)
+  }
+  /** Whether the text on the page is the one that is written. */
+  get canProof(): boolean { return !this.source && !this.peeking }
+  /** The files that the document leads to. */
+  filesIn(): Address[] { return filesIn(this.view.state.doc, this.inlineOptions()) }
+  /** What is still open, by what is known of those files. */
+  looseEnds(files: ReadonlyMap<string, Lost>): Issue[] {
+    const { state } = this.view
+    return looseEnds(state.doc, this.inlineOptions(), { headings: this.headings, equations: equationsOf(state), files, numbers: this.numberIssues() })
   }
   private numberIssues(): Issue[] {
     const { state } = this.view
@@ -884,7 +894,13 @@ export class Editor implements LiveContext {
   /** Brings a place in the text into view, unless it is there. The caret stays where it is, since it would show the signs around it. */
   showPlace(pos: number): void {
     this.offscreen.drawAround(this.view.state.doc.resolve(pos).index(0))
-    this.bring(this.view.coordsAtPos(pos), this.view.domAtPos(pos).node)
+    const { node } = this.view.domAtPos(pos)
+    // The source of a picture or a note is out of sight, but beside it stands what is shown for it.
+    let el = node instanceof Element ? node : node.parentElement!
+    const seen = (x: Element | null) => (x?.getClientRects().length ? x : null)
+    if (seen(el)) { const at = this.view.coordsAtPos(pos); if (at.bottom > at.top) { this.bring(at, node); return } }
+    while (!seen(el)) el = seen(el.nextElementSibling) ?? seen(el.previousElementSibling) ?? el.parentElement!
+    this.bring(el.getBoundingClientRect(), el)
   }
   private bring(at: { top: number; bottom: number }, node: Node): void {
     const { content } = this

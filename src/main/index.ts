@@ -403,6 +403,12 @@ function registerIpc(): void {
   })
   handle('link-targets', (_w, path: string, addresses: string[]) => targetsOf(path, addresses, reachable))
   handle('link-preview', (_w, path: string, address: string) => previewOf(path, address, reachable))
+  handle('files-there', (_w, paths: string[]) => Promise.all(paths.map(async (path) => {
+    if (!reachable(path)) return null
+    // As a link is followed: one without an ending may mean a document.
+    const info = await look(path) ?? (extname(path) ? null : await look(path + '.md'))
+    return info === undefined ? null : info !== null
+  })))
   handle('outlines', (w, folder: string | null, titles = false) => {
     w.outlines?.abort()
     w.outlines = new AbortController()

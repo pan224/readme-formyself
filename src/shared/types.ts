@@ -406,6 +406,8 @@ export interface Bridge {
   /** Where the links of a document lead, by their addresses; null for one that leads to no other document. */
   linkTargets(path: string, addresses: string[]): Promise<(LinkTarget | null)[]>
   linkPreview(path: string, address: string): Promise<LinkPreview | null>
+  /** Whether these files, by their whole paths, are there; null where that cannot be told. */
+  filesThere(paths: string[]): Promise<(boolean | null)[]>
   /** Titles and headings of all documents in a folder. With null, nobody waits for those asked for before. */
   /** With `titles`, only those: of thousands of documents the headings are much to hand over. */
   outlines(folder: string | null, titles?: boolean): Promise<DocOutline[]>

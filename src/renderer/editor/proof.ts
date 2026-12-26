@@ -11,11 +11,12 @@ import { tr } from '../../shared/i18n'
 import { headingFor, slug } from '../../shared/outline'
 import { collectHeadings } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import type { End } from './loose-ends'
 import { perBlock } from './per-block'
 
-/** `number`: figures and tables that are spoken of by a number, see `mentions.ts`. */
-export type Rule = 'number' | 'punct' | 'quote' | 'space' | 'repeat' | 'pair' | 'term'
-export const RULES: Rule[] = ['number', 'punct', 'quote', 'space', 'repeat', 'pair', 'term']
+/** `number`: figures and tables that are spoken of by a number, see `mentions.ts`. `end`: what is still open, see `loose-ends.ts`; it is no mistake and never listed among the others. */
+export type Rule = 'number' | 'punct' | 'quote' | 'space' | 'repeat' | 'pair' | 'term' | 'end'
+export const RULES: Rule[] = ['number', 'punct', 'quote', 'space', 'repeat', 'pair', 'term', 'end']
 /** Those that can be put right all at once. The others need somebody to read what is around them. */
 export const AT_ONCE: Rule[] = ['number', 'punct', 'quote', 'term', 'space']
 export interface Edit { from: number; to: number; text: string }
@@ -37,6 +38,8 @@ export interface Issue {
   term?: { key: string; forms: [string, number][] }
   /** What is there may be meant, or links lead to this heading by its words: not to be changed together with the others. */
   unsure?: true
+  /** What is still open there. */
+  end?: End
 }
 /** What is put right when all of its kind are. */
 export const atOnce = (x: Issue): boolean => AT_ONCE.includes(x.rule) && x.edits.length > 0 && !x.unsure

@@ -42,6 +42,7 @@ const bridge: Bridge = {
   linksTo: call('links-to'),
   linkTargets: call('link-targets'),
   linkPreview: call('link-preview'),
+  filesThere: call('files-there'),
   outlines: call('outlines'),
   versions: call('versions'),
   versionText: call('version-text'),
