@@ -92,7 +92,6 @@ export interface Drawing { parts: Map<string, Brick[]>; step: number; label: num
 /** The same element as it goes on the page: colours by name, no ids, nothing that could lead out of it. */
 export function dress(x: Tag, o: Drawing): Tag | null {
   const from = attrsOf(x)
-  if (x[0] === 'path' && /marker-|#00F|#F00/.test(String(from.style)) && /^gmark_/.test(String(from.id))) return arrow(x, o)
   if (!TAGS.has(x[0])) return null
   const attrs: Attrs = {}
   for (const [k, v] of Object.entries(from)) {
@@ -111,9 +110,15 @@ export function dress(x: Tag, o: Drawing): Tag | null {
   if (label) attrs.class = 'w-label'
   // Only titles have their colour written on them.
   if (x[0] === 'text' && from.fill === '#000' && from['text-anchor'] === 'middle') { delete attrs.fill; attrs.class = Number(from.y) < 0 ? 'w-title' : 'w-foot' }
-  const content = inside(x).filter((c, i) => !(label && !i)).flatMap((c): unknown[] => {
+  // The arrows, each with its words behind it, and at the end the letters of the nodes.
+  const marks = /^wavearcs_/.test(String(from.id)) ? tagsIn(x).map((c) => /^gmark_(.)_(.)$/su.exec(String(attrsOf(c).id))) : []
+  const tie = tiesOf(marks.flatMap((m) => (m ? [pairOf(m[1], m[2])] : [])))
+  const content = inside(x).filter((c, i) => !(label && !i)).flatMap((c, i): unknown[] => {
     if (!isTag(c)) return typeof c === 'object' ? [] : [c]
+    const [mark, before] = [marks[i], marks[i - 1]]
+    if (mark) return [arrow(c, o, tie(pairOf(mark[1], mark[2])))]
     const made = c[0] === 'use' ? null : dress(c, o)
+    if (made && before && !o.named.has(plain(made).trim())) attrsOf(made).class = `${attrsOf(made).class ?? ''}${tie(pairOf(before[1], before[2]))}`
     return made ? [made] : []
   })
   const uses = tagsIn(x).filter((c) => c[0] === 'use')
@@ -187,33 +192,97 @@ export function scaleOf(value: unknown, count: number, first = 0, every = 1): st
   })
 }
 
+/** How many colours there are for what belongs together, `w-tie1` and so on in content.css. Red is left out: it says that something is wrong. */
+const TIES = 5
+/**
+ * The class that gives an arrow, and a span between the same two moments, a colour of their own, by what `keys` says of all of them.
+ * If there is only one pair, it keeps the colour of the theme.
+ */
+export function tiesOf(keys: string[]): (key: string) => string {
+  const all = [...new Set(keys)]
+  return (key) => (all.length > 1 ? ` w-tie${all.indexOf(key) % TIES + 1}` : '')
+}
+export const pairOf = (a: string, b: string) => [a, b].sort().join(' ')
+
+type Curve = [Dot, Dot, Dot, Dot]
+type Dot = [number, number]
+const between = (a: Dot, b: Dot, t: number): Dot => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+const apart = (a: Dot, b: Dot) => Math.hypot(a[0] - b[0], a[1] - b[1])
+const straight = (a: Dot, b: Dot): Curve => [a, between(a, b, 1 / 3), between(a, b, 2 / 3), b]
+/** A curve as far as `t`. */
+function until([a, b, c, d]: Curve, t: number): Curve {
+  const [ab, bc, cd] = [between(a, b, t), between(b, c, t), between(c, d, t)]
+  const [abc, bcd] = [between(ab, bc, t), between(bc, cd, t)]
+  return [a, ab, abc, between(abc, bcd, t)]
+}
+/** Where a curve is so far away from a point near its end for the last time. */
+function away(c: Curve, from: Dot, distance: number): number {
+  const at = (t: number) => apart(until(c, t)[3], from)
+  let t = 1
+  while (t > 0 && at(t) < distance) t -= 0.02
+  if (t <= 0) return 0
+  let [near, far] = [Math.min(1, t + 0.02), t]
+  for (let i = 0; i < 12; i++) { const middle = (near + far) / 2; if (at(middle) < distance) near = middle; else far = middle }
+  return far
+}
+/**
+ * The head at the end of a line, and the line cut off where the head takes over. It points where the last stretch leads, as
+ * long as the head itself: a curve that turns only within it would come in from the side.
+ */
+function headOn(c: Curve, gap: number): { head: string; line: Curve } {
+  const size = Math.max(0.5, Math.min(1, (apart(c[0], c[3]) - gap) / 12))
+  const tip = gap ? until(c, away(c, c[3], gap))[3] : c[3]
+  const back = until(c, away(c, tip, 7 * size))[3]
+  const long = apart(tip, back) || 1
+  const [ux, uy] = [(tip[0] - back[0]) / long, (tip[1] - back[1]) / long]
+  const at = (behind: number, side: number) => `${round(tip[0] - (ux * behind + uy * side) * size)} ${round(tip[1] - (uy * behind - ux * side) * size)}`
+  // The line goes on for a little under the head, so that nothing shows between them.
+  return { head: `M${at(0, 0)}L${at(8.5, 3.2)}L${at(7, 0)}L${at(8.5, -3.2)}Z`, line: until(c, away(c, tip, 6.2 * size)) }
+}
+const reversed = ([a, b, c, d]: Curve): Curve => [d, c, b, a]
+
 /** With heads that are drawn, because those of SVG are found by an id, and there may be several diagrams in a document. */
-export function arrow(x: Tag, { named }: Drawing): Tag {
+export function arrow(x: Tag, { named }: Pick<Drawing, 'named'>, tie = ''): Tag {
   const { d, style, id } = attrsOf(x)
-  const line = steps(d)
-  const [, from, to] = /^gmark_(.)_(.)$/su.exec(String(id)) ?? []
-  const points = line.flatMap(([, ...at]) => at.flatMap((v, i) => (i % 2 ? [] : [[v, at[i + 1]]])))
-  const heads: string[] = []
-  const head = (end: number[], others: number[][], node: string, is: 'arrow' | 'tee') => {
-    const before = others.find(([px, py]) => Math.hypot(px - end[0], py - end[1]) > 0.5)
-    if (!before) return
-    const length = Math.hypot(end[0] - before[0], end[1] - before[1])
-    const [ux, uy] = [(end[0] - before[0]) / length, (end[1] - before[1]) / length]
-    if (is === 'tee') { heads.push(`M${round(end[0] - uy * 4)} ${round(end[1] + ux * 4)}L${round(end[0] + uy * 4)} ${round(end[1] - ux * 4)}`); return }
-    const at = (back: number, side: number) => `${round(end[0] - ux * back - uy * side)} ${round(end[1] - uy * back + ux * side)}`
-    // It ends at the letter of the node if there is one. The line stops short of the tip, which would not be sharp otherwise.
-    const gap = named.has(node) ? 6 : 0
-    heads.push(`M${at(gap, 0)}L${at(gap + 8.5, 3.2)}L${at(gap + 7, 0)}L${at(gap + 8.5, -3.2)}Z`)
-    if (!gap) { end[0] -= ux * 3; end[1] -= uy * 3 }
-  }
-  const [first, last] = [points[0], points.at(-1)!]
   const kind = String(style)
-  if (/marker-end:url\(#arrowhead/.test(kind)) head(last, points.slice(0, -1).reverse(), to, 'arrow')
-  if (/marker-start:url\(#arrowtail/.test(kind)) head(first, points.slice(1), from, 'arrow')
-  if (/marker-end:url\(#tee/.test(kind)) { head(last, points.slice(0, -1).reverse(), to, 'tee'); head(first, points.slice(1), from, 'tee') }
-  // The ends may have moved.
-  let k = 0
-  const drawn = line.map(([sign, ...at]): Step => [sign, ...at.map((_v, i) => points[k + (i >> 1)][i % 2]), ...((k += at.length / 2), [])])
-  const wrong = /#F00/.test(kind)
-  return ['g', { class: wrong ? 'w-arrow w-wrong' : 'w-arrow' }, ['path', { class: 'w-line', d: write(drawn) }], ...(heads.length ? [['path', { class: /tee/.test(kind) ? 'w-line' : 'w-head', d: heads.join('') }]] : [])]
+  const [, from = '', to = ''] = /^gmark_(.)_(.)$/su.exec(String(id)) ?? []
+  const [onEnd, onStart, tee] = [/marker-end:url\(#arrowhead/, /marker-start:url\(#arrowtail/, /marker-end:url\(#tee/].map((r) => r.test(kind))
+  const line = steps(d)
+  const round_ = line.some(([sign]) => sign === 'C')
+  let last = line[0]?.slice(1, 3) as Dot
+  const parts: Curve[] = []
+  for (const [, ...at] of line.slice(1)) {
+    const end = at.slice(-2) as Dot
+    // Corners of a line that is straight after all.
+    if (apart(last, end) > 0.5) parts.push(round_ ? [last, at.slice(0, 2) as Dot, at.slice(2, 4) as Dot, end] : straight(last, end))
+    last = end
+  }
+  if (!parts.length) return ['g', {}]
+  const [dx, dy] = [Math.abs(last[0] - parts[0][0][0]), Math.abs(last[1] - parts[0][0][1])]
+  if (round_) {
+    // Between two moments that are close to each other but far below one another, a curve that begins and ends level has no room to turn.
+    const steep = Math.max(0, Math.min(0.85, (dy / Math.max(1, dx) - 1.2) / 3))
+    const [a, b, c, e] = parts[0]
+    const direct = straight(a, e)
+    parts[0] = [a, between(b, direct[1], steep), between(c, direct[2], steep), e]
+  } else if (parts.length === 3 && onEnd && !onStart && apart(parts[2][0], last) < 14) {
+    // Down between the two, and then across: the last part has to be longer than the head.
+    const x = last[0] - 14 * Math.sign(last[0] - parts[2][0][0])
+    const [a, down, up]: Dot[] = [parts[0][0], [x, parts[0][0][1]], [x, last[1]]]
+    parts.splice(0, 3, straight(a, down), straight(down, up), straight(up, last))
+  }
+  const heads: string[] = []
+  if (tee) {
+    for (const c of [parts.at(-1)!, reversed(parts[0])]) {
+      const [[px, py], [ex, ey]] = [c[0], c[3]]
+      const long = apart(c[0], c[3])
+      const [ux, uy] = [4 * (ex - px) / long, 4 * (ey - py) / long]
+      heads.push(`M${round(ex - uy)} ${round(ey + ux)}L${round(ex + uy)} ${round(ey - ux)}`)
+    }
+  }
+  // It ends at the letter of the node if there is one.
+  if (onEnd) { const { head, line } = headOn(parts.at(-1)!, named.has(to) ? 6 : 0); heads.push(head); parts.splice(-1, 1, line) }
+  if (onStart) { const { head, line } = headOn(reversed(parts[0]), named.has(from) ? 6 : 0); heads.push(head); parts.splice(0, 1, reversed(line)) }
+  const drawn: Step[] = [['M', ...parts[0][0]], ...parts.map((c): Step => (round_ ? ['C', ...c[1], ...c[2], ...c[3]] : ['L', ...c[3]]))]
+  return ['g', { class: (/#F00/.test(kind) ? 'w-arrow w-wrong' : 'w-arrow') + tie }, ['path', { class: 'w-line', d: write(drawn) }], ...(heads.length ? [['path', { class: tee ? 'w-line' : 'w-head', d: heads.join('') }]] : [])]
 }

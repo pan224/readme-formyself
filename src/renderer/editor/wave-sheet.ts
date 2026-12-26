@@ -3,7 +3,7 @@ import tspan from 'tspan'
 import { tr } from '../../shared/i18n'
 import { clean } from '../../shared/time'
 import { countOf, type Plan } from './wave-read'
-import { arrow, aside, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, scaleOf, type Tag, isTag, tone, widthOf, write } from './wave-parts'
+import { arrow, aside, type Attrs, type Brick, type Drawing, dress, fitted, pairOf, plain, round, scaleOf, type Tag, tiesOf, isTag, tone, widthOf, write } from './wave-parts'
 import { lanesOf, type Wave } from './wave-source'
 import { type Change, type Point, type Span, type TimedLane, type Timeline, timeline } from './wave-time'
 
@@ -218,6 +218,14 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
     for (const r of l.rails) { const at = rows[i] + (r.above ? HIGH - 3 : LOW + 3); out.push(['path', { style: `fill:none;stroke:${tone(RAILS[Number(r.colour) - 1] ?? 'ink')};stroke-width:3`, d: line([X(r.from) + 3, at], [X(r.to) - 3, at]) }]) }
   })
 
+  const arrows = (w.edge ?? []).flatMap((e) => {
+    const [, mark, words] = /^\s*(\S+)\s*(.*)$/s.exec(typeof e === 'string' ? e : '') ?? []
+    const [from, to] = [t.nodes.get(mark?.at(0) ?? ''), t.nodes.get(mark?.at(-1) ?? '')]
+    return from && to ? [{ mark, words, from, to }] : []
+  })
+  // An arrow and a span from and to the same edges speak of the same, and have the same colour.
+  const pair = ({ from, to }: { from: Point; to: Point }) => { const name = ({ x, lane }: Point) => `${Math.round(x * 1e4)}/${lane}`; return pairOf(name(from), name(to)) }
+  const tie = tiesOf([...t.spans, ...arrows].map(pair))
   // From an edge down to the span that is measured from it.
   const foot = ({ x, lane }: Point, to: number) => {
     if (lane === null) return line([X(x), to - 12], [X(x), to + 5])
@@ -225,31 +233,33 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
     return line([X(x), rows[lane] + (upright ? LOW : MIDDLE)], [X(x), to + 5])
   }
   const tip = (x: number, at: number, way: 1 | -1) => line([x, at], [x - 7 * way, at - 3], [x - 7 * way, at + 3]) + 'Z'
+  const levelOf = ({ lane, row }: { lane: number; row: number }) => rows[lane] + ROW + row * SPAN + SPAN / 2 + 1
+  // Behind the signals, so that they cross no words. Where two spans have one in common, the shorter part is on top, in its own colour.
+  for (const x of spans.toSorted((p, q) => levelOf(q) - levelOf(p))) {
+    const { s } = x
+    const at = levelOf(x)
+    back.push(['g', { class: ((s.wrong ? 'w-wrong' : '') + tie(pair(s))).trim() }, ['path', { class: 'w-foot-line', d: foot(s.from, at) + foot(s.to, at) }]])
+  }
   for (const { s, a, b, words, middle, tight, lane, row } of spans) {
-    const at = rows[lane] + ROW + row * SPAN + SPAN / 2 + 1
-    // Behind the signals, so that it crosses no words.
-    back.push(['g', { class: s.wrong ? 'w-wrong' : '' }, ['path', { class: 'w-foot-line', d: foot(s.from, at) + foot(s.to, at) }]])
-    out.push(['g', { class: s.wrong ? 'w-arrow w-wrong' : 'w-arrow' }, ...(s.wrong ? [['title', {}, ...escaped(s.wrong).map(plain)]] : []),
+    const at = levelOf({ lane, row })
+    out.push(['g', { class: (s.wrong ? 'w-arrow w-wrong' : 'w-arrow') + tie(pair(s)) }, ...(s.wrong ? [['title', {}, ...escaped(s.wrong).map(plain)]] : []),
       ['path', { class: 'w-line', d: tight ? line([a - 14, at], [a - 5, at]) + line([b + 5, at], [b + 14, at]) : line([a + 5, at], [b - 5, at]) }],
       ['path', { class: 'w-head', d: tight ? tip(a, at, 1) + tip(b, at, -1) : tip(a, at, -1) + tip(b, at, 1) }]])
     // No halo of its own for each letter here: that of the subscript would cover the letter before.
     const wide = long(words, SMALL)
-    front.push(['g', { ...(s.wrong && { class: 'w-bad' }) }, ['rect', { class: 'w-blank', x: round(middle - wide / 2 - 3), y: round(at - 7), width: round(wide + 6), height: 14 }], text(middle, at + 4, escaped(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
+    front.push(['g', { class: s.wrong ? 'w-bad' : 'w-said' + tie(pair(s)) }, ['rect', { class: 'w-blank', x: round(middle - wide / 2 - 3), y: round(at - 7), width: round(wide + 6), height: 14 }], text(middle, at + 4, escaped(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
   }
 
   // Arrows, as WaveDrom has them.
   const spot = (p: Point): Spot => [X(p.x), rows[p.lane!] + MIDDLE]
-  for (const e of w.edge ?? []) {
-    const [, mark, words] = /^\s*(\S+)\s*(.*)$/s.exec(typeof e === 'string' ? e : '') ?? []
-    const [from, to] = [t.nodes.get(mark?.at(0) ?? ''), t.nodes.get(mark?.at(-1) ?? '')]
-    if (!from || !to) continue
+  for (const { mark, words, from, to } of arrows) {
     const kind = mark.slice(1, -1)
     const shape = kind.replace(/^<|>$/g, '')
     const [[x1, y1], [x2, y2]] = [spot(from), spot(to)]
     const style = (kind === '+' ? 'marker-end:url(#tee)' : '') + (kind.endsWith('>') ? 'marker-end:url(#arrowhead)' : '') + (kind.startsWith('<') ? ';marker-start:url(#arrowtail)' : '')
-    front.push(arrow(['path', { id: `gmark_${mark.at(0)}_${mark.at(-1)}`, d: `M${x1} ${y1}` + (Object.hasOwn(SHAPES, shape) ? SHAPES[shape](x2 - x1, y2 - y1) : `L${x2} ${y2}`), style }], kept))
+    front.push(arrow(['path', { id: `gmark_${mark.at(0)}_${mark.at(-1)}`, d: `M${x1} ${y1}` + (Object.hasOwn(SHAPES, shape) ? SHAPES[shape](x2 - x1, y2 - y1) : `L${x2} ${y2}`), style }], kept, tie(pair({ from, to }))))
     const x = shape === '-|' ? x2 : shape === '|-' ? x1 : shape === '-~' ? x1 + (x2 - x1) * 0.75 : shape === '~-' ? x1 + (x2 - x1) * 0.25 : (x1 + x2) / 2
-    if (words) front.push(['g', { class: 'w-label' }, text(x, (y1 + y2) / 2 + 4, said(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
+    if (words) front.push(['g', { class: 'w-label' + tie(pair({ from, to })) }, text(x, (y1 + y2) / 2 + 4, said(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
   }
   for (const [name, p] of t.nodes) if (name === name.toLowerCase() && p.x >= t.from && p.x <= t.to && (w.edge?.length ?? 0) > 0) front.push(['g', { class: 'w-label' }, text(...((([x, at]) => [x, at + 4]) as (p: Spot) => Spot)(spot(p)), escaped(name), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
 
@@ -299,7 +309,7 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
       const at = c.number ? x + widths[i] / 2 : x + 13
       const more: Attrs = { 'font-size': `${SMALL}px`, ...(c.number && { 'text-anchor': 'middle' }) }
       cells_.push(text(at, y + 16, escaped(c.title), { ...more, 'font-weight': '600' }))
-      listed.forEach((s, k) => cells_.push(text(at, y + 23 + k * 22 + 15, escaped(c.of(s) || (c.number ? '—' : '')), { ...more, ...(c.bad?.(s) && { class: 'w-bad' }) })))
+      listed.forEach((s, k) => cells_.push(text(at, y + 23 + k * 22 + 15, escaped(c.of(s) || (c.number ? '—' : '')), { ...more, ...(c.bad?.(s) ? { class: 'w-bad' } : !i && !s.wrong && { class: 'w-said' + tie(pair(s)) }) })))
       x += widths[i]
     })
     out.push(['g', { class: 'w-table' }, ...cells_])

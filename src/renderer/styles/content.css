@@ -150,7 +150,7 @@ svg.md-wave .w-arrow > .w-line { stroke: var(--w-accent); }
 /* In real time (wave-sheet.ts): where an edge may come, spans with their limits, and what is marked. */
 svg.md-wave .w-doubt { fill: color-mix(in srgb, var(--w-ink) 20%, var(--w-paper)); }
 svg.md-wave .w-grid { fill: none; stroke: var(--w-soft); stroke-width: .5; stroke-dasharray: 1 3; }
-svg.md-wave .w-foot-line { fill: none; stroke: var(--w-accent); stroke-width: .6; opacity: .75; }
+svg.md-wave .w-foot-line { fill: none; stroke: color-mix(in srgb, var(--w-accent) 78%, var(--w-paper)); stroke-width: .7; }
 svg.md-wave .w-blank { fill: var(--w-paper); }
 svg.md-wave .w-group { fill: none; stroke: var(--w-accent); stroke-width: 1; }
 svg.md-wave .w-rule { fill: none; stroke: var(--w-soft); stroke-width: .8; }
@@ -158,6 +158,9 @@ svg.md-wave .w-band { fill: color-mix(in srgb, var(--w-accent) 13%, var(--w-pape
 svg.md-wave .w-moment { fill: none; stroke: var(--w-accent); stroke-width: 1; stroke-dasharray: 4 3; }
 svg.md-wave .w-note { font-size: 12px; fill: var(--w-accent); }
 svg.md-wave .w-arrow > .w-head { fill: var(--w-accent); }
+/* What belongs together, if there is more than one: an arrow, the span between the same two edges, its lines down from there, and its name. */
+svg.md-wave .w-tie1 { --w-accent: color-mix(in srgb, #3a76d2 78%, var(--w-ink)); } svg.md-wave .w-tie2 { --w-accent: color-mix(in srgb, #b8620e 78%, var(--w-ink)); } svg.md-wave .w-tie3 { --w-accent: color-mix(in srgb, #2f8a4c 78%, var(--w-ink)); } svg.md-wave .w-tie4 { --w-accent: color-mix(in srgb, #8d5fd0 78%, var(--w-ink)); } svg.md-wave .w-tie5 { --w-accent: color-mix(in srgb, #17868c 78%, var(--w-ink)); }
+svg.md-wave [class*=w-tie]:is(.w-said, .w-label) text, svg.md-wave text.w-said[class*=w-tie] { fill: color-mix(in srgb, var(--w-accent) 90%, var(--w-ink)); }
 svg.md-wave .w-wrong > :is(.w-line, .w-foot-line) { stroke: var(--w-red); }
 svg.md-wave .w-wrong > .w-head, svg.md-wave .w-bad, svg.md-wave .w-bad text { fill: var(--w-red); }
 /* A halo of paper around the words lets no line run through them. */
