@@ -150,10 +150,11 @@ export function ask(title: string, fields: { id: string; label: string; value: s
 }
 
 let toastTimer = 0
-export function toast(message: string, action?: { label: string; run: () => void }, ms = action ? 6000 : 3500): void {
+export function toast(message: string, action?: { label: string; run: () => void }, ms = action ? 6000 : 3500): HTMLElement {
   document.querySelector('.md-toast')?.remove()
   const el = h('div', { className: 'md-toast', role: 'status' }, message, action && h('button', { onclick: () => { el.remove(); action.run() } }, action.label))
   document.body.append(el)
   clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => el.remove(), ms)
+  return el
 }

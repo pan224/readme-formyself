@@ -170,6 +170,7 @@ export class App {
       dropFiles: (files, pos) => this.dropFiles(files, pos),
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
+      onNumbers: (count) => this.tellNumbers(count),
       plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest({
         files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
         current: () => this.file.path,
@@ -469,6 +470,16 @@ export class App {
         const { refs, notes } = collectRefs(parseMarkdown(x.defs).doc)
         const src = (s: string) => resolveSrc(s, { docPath: x.path, rootUrl: null })
         return docToHtml(doc, { ...this.editor.htmlOptions(false, src), inline: { ...this.editor.inline(), refs, notes }, equations: undefined })
+      },
+      figureAt: (x, y) => {
+        const found = this.editor.mentionAt(x, y)
+        if (!found) return null
+        const { to, mention, range } = found
+        const name = `${{ figure: tr('图', 'Figure'), table: tr('表', 'Table'), formula: tr('公式', 'Formula') }[to.kind]} ${to.kind === 'formula' ? `(${to.number})` : to.number}`
+        return {
+          range, name, note: to.number === mention.number ? '' : tr(`文中写的还是 ${mention.text}，校对里可以一次改过来`, `The text still says ${mention.text}; proofreading can change them all at once`),
+          html: () => this.editor.figureHtml(to), go: () => { if (this.reader.on) this.reader.remember(); this.editor.showBlock(to.pos) }
+        }
       }
     })
     relayScrolling($('content'))
@@ -517,6 +528,14 @@ export class App {
     if (this.reader?.on) { if (doc && !this.editor.view.state.doc.textContent) this.leaveReader(); else this.reader.changed() }
   }
 
+  private numbersNote: HTMLElement | null = null
+  /** A figure was put in or taken out, and the text speaks of those behind it by their old numbers. Nothing is changed unless somebody says so. */
+  private tellNumbers(count: number): void {
+    this.numbersNote?.remove()
+    this.numbersNote = count ? toast(tr(`后面的编号变了，文中有 ${count} 处写的还是旧号`, `The numbers behind it have changed; ${count} ${count > 1 ? 'places' : 'place'} in the text still ${count > 1 ? 'have' : 'has'} the old one`), {
+      label: tr('改过来', 'Update'), run: () => { this.editor.putRight('number', new Map(), () => false); this.proof.refresh() }
+    }, 12_000) : null
+  }
   private historySoon = debounce(() => void this.listVersions(), 500, 2000)
   private tellState(): void {
     const { tab, dirty, name } = this
@@ -1319,7 +1338,7 @@ export class App {
     }),
     setFolder: (p) => { this.sidebar.setFolder(String(p)); this.sidebar.show('files') },
     forgetPlaces: () => forgetPlaces(),
-    notice: (text) => toast(String(text)),
+    notice: (text) => { toast(String(text)) },
     updateCard: () => this.update.show(),
     folderChanged: (p) => this.sidebar.setFolder(String(p)),
     pathChanged: (x) => { const { id, path } = x as { id: string; path: string }; const tab = this.tabs.find((t) => t.id === id); if (tab) this.setPath(tab, path) },
@@ -1469,7 +1488,7 @@ export class App {
     imagesCopyAll: this.visual(() => this.hold(this.images.copyAll())),
     imagesUploadAll: this.visual(() => this.hold(this.images.uploadAll())),
     imagesClean: () => this.images.clean(),
-    imagesGather: () => (this.file.path ? this.save({ gather: true }) : toast(tr('请先保存文档', 'Save the document first'))),
+    imagesGather: () => { if (this.file.path) return this.save({ gather: true }); toast(tr('请先保存文档', 'Save the document first')) },
 
     toggleSidebar: () => { this.patch({ sidebarVisible: !this.settings.sidebarVisible }); void this.sidebar.draw() },
     toggleToolbox: () => {

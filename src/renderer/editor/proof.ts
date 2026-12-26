@@ -13,10 +13,11 @@ import { collectHeadings } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 
-export type Rule = 'punct' | 'quote' | 'space' | 'repeat' | 'pair' | 'term'
-export const RULES: Rule[] = ['punct', 'quote', 'space', 'repeat', 'pair', 'term']
+/** `number`: figures and tables that are spoken of by a number, see `mentions.ts`. */
+export type Rule = 'number' | 'punct' | 'quote' | 'space' | 'repeat' | 'pair' | 'term'
+export const RULES: Rule[] = ['number', 'punct', 'quote', 'space', 'repeat', 'pair', 'term']
 /** Those that can be put right all at once. The others need somebody to read what is around them. */
-export const AT_ONCE: Rule[] = ['punct', 'quote', 'term', 'space']
+export const AT_ONCE: Rule[] = ['number', 'punct', 'quote', 'term', 'space']
 export interface Edit { from: number; to: number; text: string }
 export interface Issue {
   rule: Rule
@@ -41,11 +42,11 @@ export interface Issue {
 export const atOnce = (x: Issue): boolean => AT_ONCE.includes(x.rule) && x.edits.length > 0 && !x.unsure
 
 /** The text as it is read, with the place of each letter in the Markdown. */
-interface Prose { text: string; at: number[]; end: number[] }
+export interface Prose { text: string; at: number[]; end: number[] }
 /** Stands for a formula, code, a picture or an address. */
 const OBJECT = '\ufffc'
 
-function proseOf(raw: string, nodes: InlineNode[]): Prose {
+export function proseOf(raw: string, nodes: InlineNode[]): Prose {
   const out: Prose = { text: '', at: [], end: [] }
   const put = (c: string, from: number, to: number) => { for (let i = 0; i < c.length; i++) { out.text += c[i]; out.at.push(from); out.end.push(to) } }
   const plain = (from: number, to: number) => { for (let i = from; i < to; i++) put(raw[i], i, i + 1) }
@@ -225,7 +226,7 @@ function wordsOf(prose: Prose, base: number, out: Word[]): void {
   }
 }
 
-function context({ text }: Prose, from: number, to: number): [string, string] {
+export function context({ text }: Prose, from: number, to: number): [string, string] {
   let start = Math.max(0, from - 12)
   // No half words and numbers.
   if (/[\w.]/.test(text[start - 1] ?? '')) while (start < from && /[\w.]/.test(text[start])) start++

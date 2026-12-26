@@ -11,12 +11,14 @@ import { DIAGRAMS } from '../renderer/editor/diagrams'
 import { collectEquations, equationId, texOf, withRefs } from '../renderer/editor/equations'
 import { collectHeadings } from '../renderer/editor/headings'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from '../renderer/editor/inline'
+import { collectNumbered, mentionIssues } from '../renderer/editor/mentions'
 import { linkDefs, parseMarkdown } from '../renderer/editor/parse'
 import { captionOf } from '../renderer/editor/picture'
 import { proofread } from '../renderer/editor/proof'
 import { remarkOf } from '../renderer/editor/remarks'
 import { n } from '../renderer/editor/schema'
 import { offsetInBlock } from '../renderer/editor/source-map'
+import { collectThings } from '../renderer/editor/things'
 import { readWave, waveIssues } from '../renderer/editor/wave-source'
 import { isTimed, timingIssues } from '../renderer/editor/wave-time'
 import { headingFor, outlineOf } from '../shared/outline'
@@ -230,6 +232,8 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
   const labels = new Set<string>()
   for (const { pos: p, plan } of equations.list) for (const label of plan.rows.flatMap((r) => r.labels)) { if (labels.has(label)) say('error', lineAt(p + 1), `\\label{${label}} 用了两次，引用只会指向第一个`); labels.add(label) }
   for (const [label, p] of notes) if (!cited.has(label)) say('warn', lineAt(p), `脚注 [^${label}] 没有在正文里引用`)
+  const numbered = collectNumbered(doc, opts, collectThings(doc, opts, { captions: true, diagrams: DIAGRAMS, equations }), equations)
+  for (const x of mentionIssues(doc, opts, numbered)) say('warn', lineAt(x.from), `文中提到“${x.text}”，${x.why}`)
   const tops = headings.filter((x) => x.level === 1)
   if (tops.length > 1) say('hint', lineAt(tops[1].pos + 1), '一级标题只用一个，作为文档的题目，章节从 ## 开始')
   headings.forEach((x, i) => { if (i && x.level > headings[i - 1].level + 1) say('hint', lineAt(x.pos + 1), `标题从 ${headings[i - 1].level} 级跳到了 ${x.level} 级`) })

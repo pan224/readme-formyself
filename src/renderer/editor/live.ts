@@ -545,6 +545,10 @@ const numberedIn = perBlock((block, opts) => {
   if (!block.isTextblock) block.descendants((node, pos) => { look(node, pos + 1); return !node.isTextblock && node.type !== n.table })
   return out
 })
+const figuresKey = new PluginKey<{ deco: DecorationSet; at: number[] }>('figure-numbers')
+/** Where the pictures with a number are, in the order in which they are counted. */
+export const figuresAt = (state: EditorState): readonly number[] => figuresKey.getState(state)?.at ?? NO_FIGURES
+const NO_FIGURES: readonly number[] = []
 /** Numbers the pictures. A number stands on the paragraph, so that the picture itself need not be made anew when it changes. */
 export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; at: number[] }> {
   const find = (state: EditorState): number[] => {
@@ -557,9 +561,8 @@ export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; a
   const full = (state: EditorState, at = find(state)) => ({
     at, deco: DecorationSet.create(state.doc, at.map((pos, i) => Decoration.node(pos, pos + state.doc.nodeAt(pos)!.nodeSize, { style: `--figure: ${i + 1}` })))
   })
-  const key = new PluginKey<{ deco: DecorationSet; at: number[] }>('figure-numbers')
   return new Plugin({
-    key,
+    key: figuresKey,
     state: {
       init: (_c, state) => full(state),
       apply(tr, prev, _old, state) {
@@ -573,7 +576,7 @@ export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; a
         return !tr.docChanged || !moved.length ? prev : { deco: prev.deco.map(tr.mapping, tr.doc), at: moved }
       }
     },
-    props: { decorations: (state) => key.getState(state)!.deco }
+    props: { decorations: (state) => figuresKey.getState(state)!.deco }
   })
 }
 

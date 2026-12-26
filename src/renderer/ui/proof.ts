@@ -19,7 +19,7 @@ export interface ProofHost {
   leave(): void
 }
 
-const NAMES: Record<Rule, [string, string]> = { punct: ['标点', 'Punctuation'], quote: ['引号', 'Quotes'], space: ['空格', 'Spaces'], repeat: ['重复', 'Repeats'], pair: ['括号', 'Brackets'], term: ['用词', 'Words'] }
+const NAMES: Record<Rule, [string, string]> = { number: ['图号', 'Numbers'], punct: ['标点', 'Punctuation'], quote: ['引号', 'Quotes'], space: ['空格', 'Spaces'], repeat: ['重复', 'Repeats'], pair: ['括号', 'Brackets'], term: ['用词', 'Words'] }
 const name = (rule: Rule): string => tr(...NAMES[rule])
 /** Longer lists say nothing more, and take their time. */
 const MOST = 200
@@ -157,7 +157,7 @@ export class ProofPanel {
     }, this.rule ? tr(`改正这 ${count} 处`, `Change all ${count}`) : tr(`改${name(rule)}`, name(rule))))].filter((x) => x !== false) : []))
     this.list.replaceChildren(...shown.map((x) => this.row(x, x === now)))
     if (count(this.rule) > shown.length) this.list.append(h('p', null, tr(`还有 ${count(this.rule) - shown.length} 处，看完上面的再列出来。`, `${count(this.rule) - shown.length} more will be listed when these are done.`)))
-    if (!all.length) this.list.append(h('p', null, tr('检查了标点、引号、数字和单位之间的空格、重复的字、成对的括号，以及同一个词的不同写法。全部在本机完成。', 'Punctuation, quotes, spaces between numbers and units, repeated words, brackets, and words in several spellings were checked, all on this computer.')))
+    if (!all.length) this.list.append(h('p', null, tr('检查了图号、标点、引号、数字和单位之间的空格、重复的字、成对的括号，以及同一个词的不同写法。全部在本机完成。', 'Punctuation, quotes, spaces between numbers and units, repeated words, brackets, and words in several spellings were checked, all on this computer.')))
     const link = (label: string, run: () => void) => h('button', { type: 'button', onclick: () => { run(); this.refresh() } }, label)
     const only = this.rule ?? (rules.length === 1 ? rules[0] : null)
     const { off, ignored, words } = this

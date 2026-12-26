@@ -26,14 +26,17 @@ import { Margin } from './margin'
 import { nodesAt, parseInline } from './inline'
 import { collectDocLinks, type DocLink } from './doc-links'
 import { proofread, putRight, type Issue, type Rule } from './proof'
+import { mentionKeeper, staleMentions } from './mention-keeper'
+import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
 import { headingFor } from '../../shared/outline'
-import { forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
+import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshCaret, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
+import { knownGround } from './paper'
 import { parseMarkdown } from './parse'
 import { localFile, resolveSrc, type PathContext } from './paths'
 import { hasInline, isSourceBlock, n, schema } from './schema'
@@ -123,6 +126,8 @@ export interface EditorHost {
   dropFiles(files: File[], pos: number): boolean
   dropText(e: DragEvent, pos: number): boolean
   tableMenu(): void
+  /** So many places in the text speak of figures by a number that was theirs before something was put in or taken out. */
+  onNumbers(count: number): void
   /** Extra plugins that need key events before the editor's own keymaps. */
   plugins(): Plugin[]
 }
@@ -492,6 +497,7 @@ export class Editor implements LiveContext {
         tableColumns(this),
         figureNumbers(this),
         equationNumbers(() => settings().numberAllMath, renumber),
+        mentionKeeper(this, (count) => this.host.onNumbers(count)),
         focusMarks(this),
         // What a command, a click or a drop would change. New addresses are no undo step.
         new Plugin({ filterTransaction: (tr) => !this.reader || !tr.docChanged || this.outside || tr.getMeta('addToHistory') === false }),
@@ -813,7 +819,41 @@ export class Editor implements LiveContext {
     this.host.onChange(false)
   }
   /** What a proofreader would mark. Only for the page that can be edited. */
-  issues(choice: ReadonlyMap<string, string>): Issue[] | null { return this.source || this.peeking ? null : proofread(this.view.state.doc, this.inlineOptions(), choice) }
+  issues(choice: ReadonlyMap<string, string>): Issue[] | null {
+    if (this.source || this.peeking) return null
+    return [...this.numberIssues(), ...proofread(this.view.state.doc, this.inlineOptions(), choice)].sort((a, b) => a.from - b.from || a.to - b.to)
+  }
+  private numberIssues(): Issue[] {
+    const { state } = this.view
+    return mentionIssues(state.doc, this.inlineOptions(), this.numbered(), staleMentions(state))
+  }
+  private numbered(): Numbered[] { const { state } = this.view; return collectNumbered(state.doc, this.inlineOptions(), this.things(), equationsOf(state)) }
+  /** The figure, table or formula that the text speaks of at a point of the window. */
+  mentionAt(x: number, y: number): { mention: Mention; to: Numbered; range: Range } | null {
+    if (this.source) return null
+    const { view } = this
+    const at = view.posAtCoords({ left: x, top: y })
+    const mention = at && mentionAt(view.state.doc, this.inlineOptions(), at.pos)
+    if (!mention) return null
+    const range = document.createRange()
+    const [a, b] = [view.domAtPos(mention.from, 1), view.domAtPos(mention.to, -1)]
+    range.setStart(a.node, a.offset)
+    range.setEnd(b.node, b.offset)
+    if (![...range.getClientRects()].some((r) => x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 2 && y <= r.bottom + 2)) return null
+    const stale = staleMentions(view.state).find((s) => s.from === mention.from)
+    if (stale && stale.now === null || !stale && mention.foreign) return null
+    const to = findNumbered(this.numbered(), stale ? { kind: stale.kind, number: stale.now! } : mention)
+    return to ? { mention, to, range } : null
+  }
+  /** What has a number, by itself, for a look at it from elsewhere. */
+  async figureHtml({ kind, number, pos }: Numbered): Promise<{ text: string; html: string }> {
+    const { state } = this.view
+    const equations = equationsOf(state)
+    const node = state.doc.nodeAt(pos)
+    const text = kind === 'formula' ? '' : this.things().find((x) => x.pos === pos && x.number.endsWith(number))?.text ?? ''
+    if (!node) return { text, html: '' }
+    return { text, html: await docToHtml(schema.node('doc', null, [node]), { ...this.htmlOptions(false, (s) => this.src(s)), equations: { ...equations, list: equations.list.filter((x) => x.pos === pos) }, pictures: { captions: false, numbers: false, ground: (s) => (this.host.settings().picturesOnPaper ? knownGround(this.src(s)) ?? null : null) } }) }
+  }
   markIssues(issues: Issue[], now: Issue | null): void {
     const { state } = this.view
     if (!this.peeking && (issues.length || hasMarks(state))) this.view.dispatch(markIssues(state.tr, issues, now))
@@ -825,10 +865,15 @@ export class Editor implements LiveContext {
     this.view.dispatch(tr)
     this.view.dispatch(closeHistory(this.view.state.tr))
   }
+  private renumber(tr: Transaction, ignored: (x: Issue) => boolean): { count: number; ignored: string[] } {
+    const list = this.numberIssues().filter((x) => x.edits.length && !ignored(x))
+    for (const e of list.flatMap((x) => x.edits).sort((a, b) => b.from - a.from)) tr.insertText(e.text, e.from, e.to)
+    return { count: list.length, ignored: [] }
+  }
   /** Puts right all of a kind that proofreading finds, in one step for undoing. `undo` says no once the text has changed again. */
   putRight(rule: Rule, choice: ReadonlyMap<string, string>, ignored: (x: Issue) => boolean): { count: number; ignored: string[]; undo: () => boolean } {
     const tr = closeHistory(this.view.state.tr)
-    const done = putRight(tr, rule, this.inlineOptions(), choice, ignored)
+    const done = rule === 'number' ? this.renumber(tr, ignored) : putRight(tr, rule, this.inlineOptions(), choice, ignored)
     if (done.count) {
       this.keepPlace(() => this.view.dispatch(tr))
       this.view.dispatch(closeHistory(this.view.state.tr))

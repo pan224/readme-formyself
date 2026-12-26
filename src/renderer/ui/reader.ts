@@ -162,7 +162,7 @@ export class Reader {
   }
 
   /** Before something leads away from here. */
-  private remember(): void {
+  remember(): void {
     this.spots.push(this.host.here())
     this.returns.hidden = false
   }

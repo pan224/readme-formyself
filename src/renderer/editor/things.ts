@@ -19,6 +19,8 @@ export interface Thing {
   pos: number
   /** Start of its line in the Markdown; known in source mode only. */
   offset?: number
+  /** The number has been counted here and is not written in the text. */
+  counted?: boolean
   /** The address of a picture. */
   src?: string
   /** A timing diagram. */
@@ -118,7 +120,7 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       formulas(pos + at)
       if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text
       const own = OWN_NUMBER.exec(x.text)
-      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
+      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
     }
     before = block
   })

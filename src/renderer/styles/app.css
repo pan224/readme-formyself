@@ -450,6 +450,9 @@ body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { paddin
 .peek-title { padding-bottom: 6px; border-bottom: 1px solid rgba(128, 128, 128, .22); font-size: 12px; overflow-wrap: anywhere; }
 .peek-page { max-height: 240px; margin-top: 10px; overflow: hidden; }
 .peek-page.more { mask-image: linear-gradient(#000 70%, transparent); }
+.peek-one { width: fit-content; min-width: 220px; max-width: min(560px, calc(100vw - 16px)); }
+.peek-one .peek-page { max-height: 330px; }
+::highlight(spoken) { text-decoration: underline dotted; }
 .peek-hint { margin-top: 8px; color: var(--control-text-color); font-size: 11px; }
 #update-card { position: fixed; right: 10px; bottom: 34px; z-index: 39; width: min(340px, calc(100vw - 20px)); padding: 12px 14px 14px; box-sizing: border-box; }
 #update-card header { display: flex; align-items: center; justify-content: space-between; }
