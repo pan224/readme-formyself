@@ -1,8 +1,9 @@
 /** What a text still leaves open when it is about to go to its readers: notes of the author, tasks that are not done, links, pictures and formulas that would be broken there. What lies on the disk is told from outside. */
 import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
-import { headingFor, readable } from '../../shared/outline'
+import { readable } from '../../shared/outline'
 import { leadsToDoc } from './doc-links'
+import { leadTo, type Named } from './figure-links'
 import { equationId, texOf, withRefs, type Equations } from './equations'
 import type { Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
@@ -100,6 +101,8 @@ export const keyOf = (as: Address['as'], address: string): string => `${as === '
 
 export interface About {
   headings: readonly Heading[]
+  /** Figures and tables that links can lead to. */
+  named?: readonly Named[]
   equations: Equations
   /** What is known of files, by `keyOf`. */
   files: ReadonlyMap<string, Lost>
@@ -108,7 +111,7 @@ export interface About {
 }
 
 /** What is still open, in the order of the text. */
-export function looseEnds(doc: PMNode, opts: InlineOptions, { headings, equations, files, numbers }: About): Issue[] {
+export function looseEnds(doc: PMNode, opts: InlineOptions, { headings, named = [], equations, files, numbers }: About): Issue[] {
   const out: Issue[] = numbers.map((x) => ({ ...x, before: x.before.slice(-6), end: 'number' }))
   const blocks = new Map(equations.list.map((x) => [x.pos, x]))
   const names = new Set([...equations.labels.keys()].map((l) => equationId(l).toLowerCase()))
@@ -126,7 +129,7 @@ export function looseEnds(doc: PMNode, opts: InlineOptions, { headings, equation
     if (x.label) return equations.labels.has(about) ? null : tr(`没有公式用 \\label{${about}} 起这个名字`, `No formula has \\label{${about}}`)
     if (about.startsWith('#')) {
       const id = readable(about.slice(1))
-      return !id || headingFor(headings, about.slice(1)) || names.has(id.toLowerCase()) || written(id) ? null : tr(`没有叫“${id}”的标题`, `There is no heading “${id}”`)
+      return !id || leadTo(about.slice(1), headings, named) || names.has(id.toLowerCase()) || written(id) ? null : tr(`没有叫“${id}”的标题或图注`, `There is no heading or caption “${id}”`)
     }
     const lost = files.get(keyOf(end === 'picture' ? 'picture' : 'file', about))
     if (!lost) return null

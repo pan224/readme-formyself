@@ -12,7 +12,10 @@ import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
 import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
-import { headingFor } from '../../shared/outline'
+import { leadTo, nameFigures, type Named } from './figure-links'
+import { DIAGRAMS } from './diagrams'
+import { collectNumbered } from './mentions'
+import { collectThings } from './things'
 
 export interface HtmlOptions {
   inline: InlineOptions
@@ -64,6 +67,7 @@ interface InlineContext {
   footnotes: string[]
   /** Where links within the document may lead. */
   headings?: Heading[]
+  named?: Named[]
   /** For the picture that is all of the paragraph. */
   caption?: string | null
   /** Sets HTML made here aside while the author's HTML around it is cleaned. */
@@ -114,8 +118,8 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
         const label = inner(x)
         insideLink = false
         // Written for another program, or by the words of the heading: a browser needs its exact name.
-        const to = x.href!.startsWith('#') && ctx.headings ? headingFor(ctx.headings, x.href!.slice(1)) : undefined
-        return `<a href="${to ? '#' + to.id : escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
+        const to = x.href!.startsWith('#') && ctx.headings ? leadTo(x.href!.slice(1), ctx.headings, ctx.named ?? []) : null
+        return `<a href="${to ? '#' + ('heading' in to ? to.heading.id : to.figure.name) : escapeHtml(safeHref(x.href!))}"${x.title ? ` title="${flat(x.title)}"` : ''}>${label}</a>`
       }
       case 'image':
         return picture(`<img src="${escapeHtml(o.src(x.href!))}" alt="${flat(inlineText(text, x.children, x.openEnd, x.closeStart))}"${x.title ? ` title="${flat(x.title)}"` : ''} />`, x.href!)
@@ -241,7 +245,20 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   })
   const kept: string[] = []
   const keep = (html: string) => (split ? `<span data-keep="${kept.push(html) - 1}"></span>` : html)
-  const ctx: InlineContext = { footnotes: [], headings, keep }
+  // Figures and tables that links lead to get an id as headings do; a table on the line with its title, where one begins to read.
+  const named: Named[] = []
+  const places = new Map<PMNode, string[]>()
+  if (o.standalone) {
+    const things = collectThings(doc, o.inline, { captions: true, diagrams: DIAGRAMS, equations })
+    named.push(...nameFigures(things, collectNumbered(doc, o.inline, things, equations, true), headings))
+    for (const { pos, kind, written, counted, name } of named) {
+      const $at = doc.resolve(pos)
+      const above = kind === 'table' && !counted && $at.nodeBefore?.type === n.paragraph && $at.nodeBefore.textContent.replace(/[\s*_]/g, '').startsWith(written.replace(/\s/g, '')) ? $at.nodeBefore : null
+      const node = above ?? $at.nodeAfter!
+      places.set(node, [...(places.get(node) ?? []), name])
+    }
+  }
+  const ctx: InlineContext = { footnotes: [], headings, named, keep }
   let figure = 0
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null
@@ -253,7 +270,7 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   const children = (node: PMNode, tight = false): string => {
     const bare = tight && !node.children.some((c, i) => i && c.type === n.paragraph && node.child(i - 1).type === n.paragraph)
     let out = ''
-    for (const c of node.children) out += bare && c.type === n.paragraph ? inline(c) : block(c)
+    for (const c of node.children) out += bare && c.type === n.paragraph ? marked(c, inline(c)) : block(c)
     return out
   }
   const item = (node: PMNode, tight: boolean): string => {
@@ -263,7 +280,20 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
     return `<li${o.convert ? '' : ' class="task-list-item"'}>${body.replace(/^(\s*<p>)?/, (p) => `${p}${box} `)}</li>\n`
   }
   const items = (list: PMNode): string => list.children.map((c) => item(c, list.attrs.tight)).join('')
-  const block = (node: PMNode): string => {
+  const block = (node: PMNode): string => marked(node, made(node))
+  /** With the name by which links find it. */
+  const marked = (node: PMNode, html: string): string => {
+    const id = places.get(node)?.shift()
+    if (id === undefined || !html) return html
+    const put = (s: string) => s.replace(/^\s*<[a-z][\w-]*/i, (tag) => `${tag} id="${escapeHtml(id)}"`)
+    const aside = /^<span data-keep="(\d+)"/.exec(html)
+    if (aside) { kept[Number(aside[1])] = put(kept[Number(aside[1])]); return html }
+    // It has a name of its own. Pandoc forgets that of a paragraph.
+    if (node.type === n.heading) return html.replace('>', `><span id="${escapeHtml(id)}"></span>`)
+    if (o.convert && !/^<(?:figure|table)\b/.test(html)) return `<div id="${escapeHtml(id)}">${html}</div>\n`
+    return /^\s*<(?:p|figure|table|div|pre)\b/.test(html) ? put(html) : `<span id="${escapeHtml(id)}">${html}</span>`
+  }
+  const made = (node: PMNode): string => {
     const text = node.textContent
     switch (node.type) {
       case n.paragraph: {

@@ -292,8 +292,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'link':
           if (x.closeStart === x.openEnd) { inline(x.from, x.to, { class: 'md-meta' }); break }
           markers()
-          // For a document `link-peek.ts` shows more.
-          body('a', { class: 'md-link', 'data-href': x.href!, title: leadsToDoc(x.href!) ? x.title ?? '' : (x.title || x.href!) + '\n' + t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
+          // For a document or a place in this one `link-peek.ts` shows more.
+          body('a', { class: 'md-link', 'data-href': x.href!, title: x.href![0] === '#' || leadsToDoc(x.href!) ? x.title ?? '' : (x.title || x.href!) + '\n' + t('Ctrl + 单击打开链接', 'Ctrl+Click to open') })
           visit(x.children, true)
           break
         case 'image': {

@@ -110,7 +110,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       sub(tr('任务状态', 'Task Status'), [cmd('taskToggle', tr('切换任务状态', 'Toggle Task Status')), cmd('taskDone', tr('标记为已完成', 'Mark as Complete')), cmd('taskUndone', tr('标记为未完成', 'Mark as Incomplete'))]),
       sub(tr('列表缩进', 'List Indentation'), [cmd('indent', tr('增加缩进', 'Indent')), cmd('outdent', tr('减少缩进', 'Outdent'))]), sep,
       cmd('insertBefore', tr('在上方插入段落', 'Insert Paragraph Before')), cmd('insertAfter', tr('在下方插入段落', 'Insert Paragraph After')), sep,
-      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), cmd('remark', tr('批注', 'Note to Myself')), cmd('formulaRef', tr('引用公式…', 'Refer to a Formula…')), sep,
+      cmd('linkRef', tr('链接引用', 'Link Reference')), cmd('footnote', tr('脚注', 'Footnotes')), cmd('remark', tr('批注', 'Note to Myself')), cmd('formulaRef', tr('引用图、表、公式…', 'Refer to a Figure, Table or Formula…')), cmd('linkNumbers', tr('把手写的图号换成链接', 'Make Links of Numbers Written by Hand')), sep,
       cmd('hr', tr('水平分割线', 'Horizontal Line')), cmd('toc', tr('内容目录', 'Table of Contents')), cmd('frontMatter', 'YAML Front Matter')
     ]),
     sub(tr('格式(&O)', 'F&ormat'), [

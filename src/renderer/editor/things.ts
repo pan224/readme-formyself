@@ -21,6 +21,8 @@ export interface Thing {
   offset?: number
   /** The number has been counted here and is not written in the text. */
   counted?: boolean
+  /** A picture with words below it, whether they are shown or not. */
+  captioned?: boolean
   /** The address of a picture. */
   src?: string
   /** A timing diagram. */
@@ -43,7 +45,7 @@ export function byChapter(things: readonly Thing[], kind: ThingKind, headings: r
 }
 export interface ThingOptions { captions: boolean; diagrams: ReadonlySet<string>; equations: Equations }
 
-type Found = Omit<Thing, 'pos' | 'number'> & { at: number; numbered?: boolean; /** Its language. */ diagram?: string }
+type Found = Omit<Thing, 'pos' | 'number' | 'captioned'> & { at: number; numbered?: boolean; /** Its language. */ diagram?: string }
 
 const squeeze = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const fileName = (src: string): string => {
@@ -120,7 +122,7 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       formulas(pos + at)
       if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text
       const own = OWN_NUMBER.exec(x.text)
-      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
+      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), ...(numbered !== undefined && { captioned: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
     }
     before = block
   })

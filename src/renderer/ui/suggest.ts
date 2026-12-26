@@ -1,8 +1,9 @@
-/** Lists that come up while typing: emoji after `:name`, documents after `[[`. */
+/** Lists that come up while typing: emoji after `:name`, documents, figures and formulas after `[[`. */
 import { closeHistory } from 'prosemirror-history'
 import { Plugin } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { Equations } from '../editor/equations'
+import type { Reference } from '../editor/figure-links'
 import { emojiMap } from '../editor/inline'
 import { basename, dirname, stem } from '../editor/paths'
 import { hasInline } from '../editor/schema'
@@ -16,6 +17,10 @@ interface Choice {
   detail?: string
   /** What is written into the text. */
   text: string
+  /** How many characters before it go as well. */
+  back?: number
+  /** What else changes in the document. */
+  also?: { from: number; to: number; text: string }
 }
 interface Kind {
   /** Looks at the text before the caret: how much of its end is to be replaced, and what is asked for. */
@@ -39,7 +44,9 @@ function suggest(kind: Kind): Plugin {
     const { $from, from } = view.state.selection
     const rest = kind.rest?.($from.parent.textContent.slice($from.parentOffset)) ?? 0
     // Undone, what was typed is there again.
-    view.dispatch(closeHistory(view.state.tr.insertText(c.text, start, from + rest)).scrollIntoView())
+    const tr = closeHistory(view.state.tr.insertText(c.text, start - (c.back ?? 0), from + rest))
+    if (c.also) tr.insertText(c.also.text, tr.mapping.map(c.also.from), tr.mapping.map(c.also.to))
+    view.dispatch(tr.scrollIntoView())
     hide()
   }
   const draw = (view: EditorView) => {
@@ -131,6 +138,37 @@ export interface DocsHost {
   folder(path: string): string
   /** The caret is in code or a formula, where `[[` means something else. */
   inCode(view: EditorView): boolean
+  /** The figures, tables and formulas of this document. */
+  references(): Reference[]
+  /** What has been asked for by a command, as long as its list is open. */
+  only: 'docs' | 'references' | null
+}
+
+/** A word for one of them, typed to have only these. */
+const KIND = /^(?:附?图|表|公?式|fig|tab|eq)/i
+/** At the beginning of a list there is room for those that stand nearest. */
+const NEAR = 4
+/** The figures and formulas that fit what was typed, in the order of the document. */
+export function rankReferences(all: readonly Reference[], query: string): Reference[] {
+  const plain = (s: string) => s.toLowerCase().replace(/[\s()（）]/g, '')
+  const q = plain(query)
+  return q ? all.filter((x) => plain(x.label + x.detail).includes(q) || x.kind === 'formula' && plain('公' + x.label + x.text).includes(q)) : [...all]
+}
+/** Puts them among the documents: without anything typed the nearest ones first, and with a word like 图 in it or before it (`meant`) all of them. */
+export function among<T>(docs: T[], places: { kind: string; pos: number; made: T }[], query: string, caret: number, meant = false): T[] {
+  const made = (list: typeof places) => list.map((x) => x.made)
+  if (meant || KIND.test(query)) return [...made(places), ...docs]
+  if (query) return [...docs.slice(0, 5), ...made(places), ...docs.slice(5)]
+  const near = new Set([...places].sort((a, b) => Math.abs(a.pos - caret) - Math.abs(b.pos - caret)).slice(0, NEAR))
+  return [...made(places.filter((x) => near.has(x))), ...docs, ...made(places.filter((x) => !near.has(x)))]
+}
+/** What stands there already asks for one. */
+const ASKS = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将据])(?:附?[图表]|公?式)\s?$/u
+/** What is written for one, after what stands there already: 见图[[ needs no second 图. */
+export function writeReference(x: Reference, before: string): { text: string; back?: number } {
+  if (x.kind === 'formula') return { text: /(?:式|程|\bEq\.|equation)\s?$/i.test(before) ? x.text.slice(x.sign.length).trimStart() : x.text }
+  const said = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将])(附?[图表])\s?$/u.exec(before)
+  return said && said[1] === x.sign ? { text: x.text, back: before.length - before.lastIndexOf(said[1]) } : { text: x.text }
 }
 
 const BY_NAME = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -145,26 +183,38 @@ export function rank(files: string[], query: string, current: string | null): st
     .filter((x) => x.s !== null).sort((a, b) => b.s! - a.s! || near(b.p) - near(a.p)).map((x) => x.p)
 }
 
-/** Writes an ordinary Markdown link, which every program understands. */
+/** Writes an ordinary Markdown link, which every program understands, or a reference to a formula. */
 export function docSuggest(host: DocsHost): Plugin {
   let files: string[] | null = null
   let asked = false
+  let [text, caret] = ['', 0]
+  let places: Reference[] | null = null
   return suggest({
     find(before, view) {
       const m = /(?<!\\)\[\[([^[\]]{0,60})$/.exec(before)
-      if (!m || host.inCode(view)) { files = null; asked = false; return null }
+      if (!m || host.inCode(view)) { files = places = null; asked = false; host.only = null; return null }
+      ;[text, caret] = [before.slice(0, m.index), view.state.selection.from]
+      // What is typed here changes nothing about them but where they are.
+      places = host.only === 'docs' ? [] : host.references()
       return { length: m[0].length, query: m[1].trim() }
     },
     choices(query, again) {
       if (!asked) { asked = true; void host.files().then((x) => { if (asked) { files = x; again() } }) }
-      if (!files) return []
+      const own = rankReferences(places ?? [], query).map((x) => ({
+        kind: x.kind, pos: x.pos, made: { label: x.label, detail: x.detail + (x.kind === 'formula' && x.label === x.sign ? tr('（会编上号）', ' (gets a number)') : ''), ...writeReference(x, text), also: x.also } as Choice
+      }))
+      if (host.only === 'references') return own.map((x) => x.made)
+      // A slow disk need not be waited for if they come first anyway.
+      const meant = ASKS.test(text)
+      if (!files) return query && !meant && !KIND.test(query) ? [] : among<Choice>([], own, query, caret, meant).slice(0, query || meant ? undefined : NEAR)
       const found = rank(files, query, host.current())
       const out: Choice[] = found.slice(0, 50).map((path) => ({ label: stem(path), detail: host.folder(path), text: host.link(path) }))
+      const fresh: Choice[] = []
       const path = host.current()
       if (query && path && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(query) && !found.some((p) => stem(p).toLowerCase() === query.toLowerCase() || basename(p).toLowerCase() === query.toLowerCase())) {
-        out.push({ label: query, detail: tr('新文档，点开链接时创建', 'New document, created when the link is opened'), text: host.link(`${dirname(path)}\\${query}.md`) })
+        fresh.push({ label: query, detail: tr('新文档，点开链接时创建', 'New document, created when the link is opened'), text: host.link(`${dirname(path)}\\${query}.md`) })
       }
-      return out
+      return [...among(out, own, query, caret, meant), ...fresh]
     },
     // The brackets that were added by themselves.
     rest: (after) => /^\]{0,2}/.exec(after)![0].length

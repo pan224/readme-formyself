@@ -32,6 +32,11 @@ export interface Mention {
 export interface Numbered {
   kind: NumberedKind
   number: string
+  /** With its word, as 图 3-2, and what it is called besides. */
+  written: string
+  text: string
+  /** Which line of a formula. */
+  row?: number
   pos: number
   /** Counted here, so the number changes with what is put in before it. Otherwise the author has written it. */
   counted: boolean
@@ -63,7 +68,11 @@ const SENTENCE = /^\s?(?:的|是|中|里|所|给出|说明|展示|显示|表示|
 const kindOf = (word: string): NumberedKind => (/^(?:图|fig)/i.test(word) ? 'figure' : /^(?:表|table)/i.test(word) ? 'table' : 'formula')
 const plainNumber = (extra: string, digits: string) => (extra ? '附' : '') + digits
 
-interface Found { mentions: Mention[]; /** Numbers at the beginning of a line, as captions have them. */ captions: { kind: NumberedKind; number: string; at: number }[] }
+interface Caption { kind: NumberedKind; number: string; written: string; text: string; at: number }
+const captionOf = (m: RegExpExecArray, at: number): Caption => ({
+  kind: kindOf(m[2]), number: plainNumber(m[1], m[3]), written: `${m[1]}${m[2]} ${m[3]}`, text: m[4].replace(/^[\s:：.、—-]+/, '').replaceAll('\ufffc', '').trim(), at
+})
+interface Found { mentions: Mention[]; /** Numbers at the beginning of a line, as captions have them. */ captions: Caption[] }
 
 function linksOf(nodes: InlineNode[], out: InlineNode[] = []): InlineNode[] {
   for (const x of nodes) { if (x.type === 'link') out.push(x); else linksOf(x.children, out) }
@@ -76,7 +85,7 @@ const inBlock = perBlock((block, opts): Found => {
   const look = (node: PMNode, at: number, parent: PMNode | null) => {
     if (node.type === n.html_block) {
       // A caption written in HTML. Nothing in it is looked for, but its number is there.
-      for (const line of node.textContent.replace(/<[^>]*>/g, '\n').split('\n')) { const m = OWN.exec(line); if (m) out.captions.push({ kind: kindOf(m[2]), number: plainNumber(m[1], m[3]), at }) }
+      for (const line of node.textContent.replace(/<[^>]*>/g, '\n').split('\n')) { const m = OWN.exec(line); if (m) out.captions.push(captionOf(m, at)) }
       return
     }
     if (!node.isTextblock || node.type.spec.code || !MAYBE.test(node.textContent)) return
@@ -92,7 +101,7 @@ const inBlock = perBlock((block, opts): Found => {
       const title = node.type === n.heading ? line.replace(/^\s*\d+(?:\.\d+)*[.、]?\s+/, '') : line
       const m = OWN.exec(title)
       if (m && line.trim().length <= 80 && !SENTENCE.test(m[4]) && parent?.type !== n.list_item) {
-        out.captions.push({ kind: kindOf(m[2]), number: plainNumber(m[1], m[3]), at })
+        out.captions.push(captionOf(m, at))
         taken.add(start + line.length - title.length + title.search(/[^\s\ufffc]/))
       }
       start += line.length + 1
@@ -142,32 +151,34 @@ export function mentionAt(doc: PMNode, opts: InlineOptions, pos: number): Mentio
   return m ? shifted(m, at.before(1)) : null
 }
 
-/** Everything that has a number, in the order of the document. The formulas have one for each line. */
-export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readonly Thing[], equations: Equations): Numbered[] {
+/** Everything that has a number, in the order of the document. The formulas have one for each line. `every`: also a figure whose number, written by hand, another one has already; a link means it by its name. */
+export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readonly Thing[], equations: Equations, every = false): Numbered[] {
   const out: Numbered[] = []
   for (const x of things) {
     if (x.kind !== 'figure' && x.kind !== 'table') continue
     const m = OWN.exec(x.number)
-    if (m) out.push({ kind: x.kind, number: plainNumber(m[1], m[3]), pos: x.pos, counted: !!x.counted })
+    if (m) out.push({ kind: x.kind, number: plainNumber(m[1], m[3]), written: x.number, text: x.text, pos: x.pos, counted: !!x.counted })
   }
   for (const eq of equations.list) {
     let next = eq.start
-    for (const r of eq.plan.rows) {
+    for (const [row, r] of eq.plan.rows.entries()) {
       const counted = r.own === undefined && !r.silent && (r.counts || r.labels.length > 0 || equations.all && eq.plan.plain)
       const number = counted ? String(next++) : r.own?.replace(/^\((.*)\)$/s, '$1')
-      if (number) out.push({ kind: 'formula', number, pos: eq.pos, counted })
+      if (number) out.push({ kind: 'formula', number, written: `(${number})`, text: '', row, pos: eq.pos, counted })
     }
   }
   const known = new Set(out.map((x) => `${x.kind} ${x.number}`))
   doc.forEach((block, offset, index) => {
-    for (const { kind, number, at } of inBlock(block, opts).captions) {
-      if (known.has(`${kind} ${number}`)) continue
+    for (const { kind, number, written, text, at } of inBlock(block, opts).captions) {
+      const again = known.has(`${kind} ${number}`)
+      if (again && !every) continue
       known.add(`${kind} ${number}`)
       // It belongs to what stands beside it: a picture above it, a table below it.
       const pos = offset + at
       const near = things.filter((x) => (x.kind === kind || kind === 'table' && x.kind === 'figure' && x.pos > pos) && Math.abs(doc.resolve(x.pos).index(0) - index) <= 1)
       const distance = (x: Thing) => Math.abs(x.pos - pos) + (x.pos > pos === (kind === 'table') ? 0 : 1e6)
-      out.push({ kind, number, pos: near.sort((a, b) => distance(a) - distance(b))[0]?.pos ?? pos, counted: false })
+      const beside = near.sort((a, b) => distance(a) - distance(b))[0]?.pos
+      if (!again || beside !== undefined && !out.some((x) => x.pos === beside)) out.push({ kind, number, written, text, pos: beside ?? pos, counted: false })
     }
   })
   return out.sort((a, b) => a.pos - b.pos)
@@ -179,7 +190,8 @@ const NAMES = (kind: NumberedKind): string => ({ figure: tr('图', 'figure'), ta
 /** A mention whose number was right until something was put in or taken out before what it means. */
 export interface Stale { from: number; to: number; text: string; kind: NumberedKind; /** The number that it has now, or null if it is gone. */ now: string | null; /** See `Mention`. */ loose: boolean }
 
-const issue = (m: Mention, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ ...(m.loose && { unsure: true }), rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
+type Place = Pick<Mention, 'from' | 'to' | 'text' | 'before' | 'after' | 'loose'>
+export const numberIssue = (m: Place, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ ...(m.loose && { unsure: true }), rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
 
 /** What is not right about them. */
 export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readonly Numbered[], stale: readonly Stale[] = []): Issue[] {
@@ -187,11 +199,11 @@ export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readon
     const old = stale.find((x) => x.from === m.from && x.to === m.to)
     const what = NAMES(m.kind)
     if (old) {
-      if (old.now === null) return [issue(m, { edits: [], now: m.text, why: tr(`这里说的那${m.kind === 'figure' ? '张图' : m.kind === 'table' ? '张表' : '个公式'}已经不在了`, `The ${what} it speaks of is gone`) })]
+      if (old.now === null) return [numberIssue(m, { edits: [], now: m.text, why: tr(`这里说的那${m.kind === 'figure' ? '张图' : m.kind === 'table' ? '张表' : '个公式'}已经不在了`, `The ${what} it speaks of is gone`) })]
       const [a, b] = [m.digits[0] - m.from, m.digits[1] - m.from]
       // Where the number is written with signs of Markdown around it, its place in the text is another one.
       const at = m.text.search(/\d/)
-      return [issue(m, { edits: [{ from: m.digits[0], to: m.digits[1], text: old.now }], now: m.text.slice(0, at) + old.now + m.text.slice(at + b - a), why: tr(`这里说的${what}现在是 ${old.now} 号`, `The ${what} it speaks of has number ${old.now} now`) })]
+      return [numberIssue(m, { edits: [{ from: m.digits[0], to: m.digits[1], text: old.now }], now: m.text.slice(0, at) + old.now + m.text.slice(at + b - a), why: tr(`这里说的${what}现在是 ${old.now} 号`, `The ${what} it speaks of has number ${old.now} now`) })]
     }
     if (m.foreign || m.unsure || m.loose || findNumbered(numbered, m)) return []
     const own = numbered.filter((x) => x.kind === m.kind).map((x) => x.number)
@@ -202,7 +214,7 @@ export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readon
     const most = Math.max(...alike.map(Number))
     // So far beyond the last one it is hardly a figure that was there once.
     if (Number(m.number) > 2 * most + 2) return []
-    return [issue(m, {
+    return [numberIssue(m, {
       edits: [], now: m.text,
       why: Number(m.number) > most ? tr(`本文的${what}只编到 ${most}`, `The ${what}s here end with ${most}`) : tr(`本文没有${what} ${m.number}`, `There is no ${what} ${m.number} here`)
     })]

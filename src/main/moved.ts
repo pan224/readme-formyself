@@ -43,7 +43,10 @@ function write(old: string, around: Around, path: string, dir: string, noExtensi
 const info = (path: string) => stat(path).catch(() => null)
 async function alike(a: string, b: string): Promise<boolean> {
   const [x, y] = await Promise.all([info(a), info(b)])
-  return !!x?.isFile() && !!y?.isFile() && x.size === y.size && (await readFile(a)).equals(await readFile(b))
+  if (!x?.isFile() || !y?.isFile() || x.size !== y.size) return false
+  // A save that renames pictures may take one away at this moment.
+  const [p, q] = await Promise.all([a, b].map((f) => readFile(f).catch(() => null)))
+  return !!p && !!q && p.equals(q)
 }
 /** Whether a file is there, asked once each: hundreds of documents may lead to the same one. */
 function asker(): (path: string) => Promise<boolean> {

@@ -1,4 +1,4 @@
-/** What a place in the text leads to, as long as the mouse rests on it: the beginning of another document, or a figure that is spoken of by its number. */
+/** What a place in the text leads to, as long as the mouse rests on it: the beginning of another document, or a figure that a link leads to or that is spoken of by its number. */
 import { tr } from '../../shared/i18n'
 import type { LinkPreview } from '../../shared/types'
 import { leadsToDoc } from '../editor/doc-links'
@@ -59,14 +59,19 @@ class Peek {
   }
 }
 const reading = () => document.body.classList.contains('reader')
+const GO = () => (reading() ? tr('单击跳到那里', 'Click to go there') : tr('Ctrl + 单击跳到那里', 'Ctrl+Click to go there'))
+const titleOf = ({ name, note }: { name: string; note: string }, text: string): Part[] => [name && h('b', null, name), text && (name ? '\u2002' : '') + text, note && h('div', { className: 'link-lost' }, note)].filter((p) => p !== '')
 
+interface Shown { name: string; note: string; html(): Promise<{ text: string; html: string }> }
 export interface PeekHost {
   current(): string | null
   theme(): string
   /** What stands there, as a page. */
   render(preview: LinkPreview): Promise<string>
   /** The figure that is spoken of at a point of the window. */
-  figureAt(x: number, y: number): { range: Range; name: string; note: string; html(): Promise<{ text: string; html: string }>; go(): void } | null
+  figureAt(x: number, y: number): Shown & { range: Range; go(): void } | null
+  /** What a link within this document leads to; a heading has only its name. */
+  within(address: string, words: string): Shown
 }
 
 export function linkPeek(content: HTMLElement, host: PeekHost): void {
@@ -91,8 +96,18 @@ export function linkPeek(content: HTMLElement, host: PeekHost): void {
     // One with bold words in it consists of several elements.
     if (address && address === href) return
     if (href !== null) { href = null; peek.hide() }
-    if (!address || e.buttons || !leadsToDoc(address)) return
+    // The number of a formula shows it by itself, see `footnoteTips`.
+    const here = address?.[0] === '#' && address.length > 1 && !link!.matches('.md-ref')
+    if (!address || e.buttons || !here && !leadsToDoc(address)) return
     href = address
+    if (here) {
+      const to = host.within(address.slice(1), link!.textContent)
+      peek.soon(async () => {
+        const { text, html } = await to.html()
+        return { title: titleOf(to, text), html, one: true, hint: to.name && GO(), at: () => (link!.isConnected ? link!.getClientRects()[0] : undefined) }
+      })
+      return
+    }
     peek.soon(async () => {
       const path = host.current()
       const preview = path && await window.cinnabar.linkPreview(path, address)
@@ -102,7 +117,7 @@ export function linkPeek(content: HTMLElement, host: PeekHost): void {
       return {
         title: [h('b', null, basename(preview.path).replace(/\.[^.]+$/, '')), ...part && !partLost ? [' › ' + part] : [], ...lost ? [h('div', { className: 'link-lost' }, lost)] : []],
         html: preview.text && await host.render(preview), hint: reading() ? tr('单击打开', 'Click to open') : tr('Ctrl + 单击打开', 'Ctrl+Click to open'),
-        at: () => (link.isConnected ? link.getClientRects()[0] : undefined)
+        at: () => (link!.isConnected ? link!.getClientRects()[0] : undefined)
       }
     })
   })
@@ -121,8 +136,7 @@ export function linkPeek(content: HTMLElement, host: PeekHost): void {
     peek.soon(async () => {
       const { text, html } = await found.html()
       return {
-        title: [h('b', null, found.name), text && '\u2002' + text, found.note && h('div', { className: 'link-lost' }, found.note)].filter((p) => p !== ''),
-        html, one: true, hint: reading() ? tr('单击跳到那里', 'Click to go there') : tr('Ctrl + 单击跳到那里', 'Ctrl+Click to go there'), at: () => found.range.getClientRects()[0]
+        title: titleOf(found, text), html, one: true, hint: GO(), at: () => found.range.getClientRects()[0]
       }
     })
   }

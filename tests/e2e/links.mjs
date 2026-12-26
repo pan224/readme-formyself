@@ -332,13 +332,14 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await t.shot('links-peek')
     assert.equal((await peek('没有')).title, '长那篇里没有“#没有”，这是它的开头')
     assert.deepEqual(await peek('缺'), { title: '缺了找不到这个文件', says: null, math: false, bold: undefined })
-    // Only for documents; what comes from elsewhere keeps the words of the browser.
-    for (const words of ['网', '这']) {
-      await t.page.locator('#content h1').hover()
-      await t.page.locator('#content [data-href]', { hasText: words }).first().hover()
-      await t.page.waitForTimeout(600)
-      assert.equal(await t.page.locator('.link-peek').isHidden(), true)
-    }
+    // A heading of this document says only which it is.
+    assert.deepEqual(await peek('这'), { title: '看', says: null, math: false, bold: undefined })
+    // What comes from elsewhere keeps the words of the browser.
+    await t.page.locator('#content h1').hover()
+    await until(t, () => document.querySelector('.link-peek').hidden)
+    await t.page.locator('#content [data-href]', { hasText: '网' }).first().hover()
+    await t.page.waitForTimeout(600)
+    assert.equal(await t.page.locator('.link-peek').isHidden(), true)
     assert.match(await t.page.locator('#content [data-href]', { hasText: '网' }).first().getAttribute('title'), /Ctrl/)
     // Writing puts it away.
     await peek('公式')

@@ -298,15 +298,17 @@ function withCopies(doc: PMNode, origin: Origin): Origin {
   const present = new Set(doc.children)
   const blocks = [...origin.blocks]
   let next = 0
+  let back = false
   for (const child of doc.children) {
     const i = at.get(child)
     if (i !== undefined) { next = i + 1; continue }
     const o = blocks[next]
     if (!o || o.node.type !== child.type || present.has(o.node)) continue
     if (o.node.eq(child)) blocks[next] = { ...o, node: child }
+    else if (o.was?.node.eq(child)) { blocks[next] = { ...o.was, node: child, sep: o.sep }; back = true }
     next++
   }
-  return { ...origin, blocks }
+  return { ...origin, blocks, text: back ? blocks.map((b) => b.sep + b.src).join('') + origin.tail : origin.text }
 }
 
 /**

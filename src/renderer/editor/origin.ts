@@ -6,7 +6,7 @@ import type { Node as PMNode } from 'prosemirror-model'
  */
 export interface Origin {
   /** `sep` is the text between the previous block and this one (or the start of the file). */
-  blocks: { node: PMNode; src: string; sep: string }[]
+  blocks: { node: PMNode; src: string; sep: string; /** Before links in it have followed what they lead to, for an undo. */ was?: { node: PMNode; src: string } }[]
   /** Text after the last block, normally a newline. */
   tail: string
   /** The whole text, returned as it is while no block has changed. */

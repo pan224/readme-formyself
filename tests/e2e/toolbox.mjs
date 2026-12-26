@@ -478,24 +478,31 @@ await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart
     await press(t, 'imageOnPaper')
     assert.equal(await t.text(), '![图样](chart.svg)\n\n末尾\n')
   },
-  'links to documents and formulas ask for which': async (t) => {
+  'links to documents, and to figures and formulas, ask for which': async (t) => {
     const list = () => t.page.waitForSelector('.md-suggest:not([hidden])').then((x) => x.innerText())
     await t.load('见  一节。\n\n$$\nx=1 \\label{eq:one}\n$$\n')
     await t.caret('见 ', 2)
     await press(t, 'docLink')
-    assert.match(await list(), /第二篇/)
+    const docs = await list()
+    assert.ok(docs.includes('第二篇') && !docs.includes('x=1'), docs)
     await t.press('Enter')
     assert.match(await t.text(), /^见 \[第二篇\]\([^)]*第二篇\.md\) 一节。$/m)
     await t.caret('节。', 2)
     await press(t, 'formulaRef')
-    assert.match(await list(), /eq:one/)
+    const places = await list()
+    assert.ok(places.includes('式 (1)') && places.includes('x=1') && !places.includes('第二篇'), places)
     await t.press('Enter')
-    assert.match(await t.text(), /一节。\\eqref\{eq:one\}$/m)
-    // Without a formula that has a name it says how to give one.
+    assert.match(await t.text(), /一节。式 \\eqref\{eq:one\}$/m)
+    // Two brackets typed by hand offer both again.
+    await t.type('，[[')
+    const both = await list()
+    assert.ok(both.includes('式 (1)') && both.includes('第二篇'), both)
+    await t.press('Escape')
+    // With nothing to refer to it says what can be.
     await t.load('没有公式\n')
     await t.caret('没有')
     await press(t, 'formulaRef')
-    assert.match(await t.page.textContent('.md-toast'), /label/)
+    assert.match(await t.page.textContent('.md-toast'), /还没有可以引用的/)
     assert.equal(await t.text(), '没有公式\n')
   },
   'the colour mixed last comes in one step': async (t) => {

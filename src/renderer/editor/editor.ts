@@ -19,7 +19,7 @@ import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
 import { cmHighlighter } from './highlight'
 import { equationNumbers, equationsOf } from './equation-numbers'
-import { collectEquations, equationAt, equationId, texOf, withRefs } from './equations'
+import { collectEquations, equationAt, equationId, texOf, withRefs, type Equations } from './equations'
 import { imageRefs, type ImageRef } from './image-refs'
 import { collectHeadings, type Heading } from './headings'
 import { Margin } from './margin'
@@ -28,11 +28,13 @@ import { collectDocLinks, type DocLink } from './doc-links'
 import { atOnce, proofread, putRight, type Issue, type Rule } from './proof'
 import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
+import { collectReferences, leadTo, linkIssues, linkMentions, nameFigures, type Named, type Reference } from './figure-links'
+import { followed, followNow, linkKeeper, originFollowed, type LinkHost, type Places } from './link-keeper'
 import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
-import { headingFor } from '../../shared/outline'
+import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, markdownInputRules, refreshCaret, refreshLive } from './input'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
@@ -234,15 +236,16 @@ export class Editor implements LiveContext {
       },
       dispatchTransaction: (tr) => {
         const before = view.state
-        const state = before.apply(tr)
+        const { state, transactions } = before.applyTransaction(tr)
         const many = view === this.view && this.offscreen?.coming(state.doc, before.doc)
         buildLong(!!many, () => view.updateState(state))
         if (many) this.offscreen.built()
         // Something that was still under way when its document was left.
         if (view !== this.view) return
         const changed = !state.doc.eq(before.doc)
+        for (const t of transactions) { const list = followed(t); if (list) this.origin = originFollowed(this.origin, t.before, t.doc, list) }
         // In source mode they are places in the source.
-        if (changed && !this.source) this.movePlaces((at) => tr.mapping.map(at, -1))
+        if (changed && !this.source) this.movePlaces((at) => transactions.reduce((p, t) => t.mapping.map(p, -1), at))
         if (tr.scrolledIntoView) this.offscreen.arrived()
         if (changed) this.offscreen.edited(state.doc, before.doc)
         if (changed && !this.source) this.updateHeadings()
@@ -252,7 +255,8 @@ export class Editor implements LiveContext {
           host.onChange(changed)
         }
         const old = this.addresses?.track(before, tr, state)
-        if (old) this.setAddresses((r) => (old.ranges.some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r, old.at) : null), true)
+        const later = (at: number, side: number) => transactions.reduce((p, t) => (t === tr ? p : t.mapping.map(p, side)), at)
+        if (old) this.setAddresses((r) => (old.ranges.map(([a, b]) => [later(a, -1), later(b, 1)]).some(([from, to]) => from <= r.from && r.to <= to) ? this.addresses.current(r, old.at) : null), true)
       },
       handleKeyDown: (_view, e) => /^Page(?:Up|Down)$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && this.page(e.key === 'PageDown' ? 1 : -1, e.shiftKey),
       handleScrollToSelection: () => {
@@ -499,6 +503,7 @@ export class Editor implements LiveContext {
         figureNumbers(this),
         equationNumbers(() => settings().numberAllMath, renumber),
         mentionKeeper(this, (count, loose) => this.host.onNumbers(count, loose)),
+        linkKeeper(this, { places: (state) => this.placesIn(state), links: () => this.linkMode }),
         focusMarks(this),
         // What a command, a click or a drop would change. New addresses are no undo step.
         new Plugin({ filterTransaction: (tr) => !this.reader || !tr.docChanged || this.outside || tr.getMeta('addToHistory') === false }),
@@ -715,7 +720,14 @@ export class Editor implements LiveContext {
 
   /** Applies new text as one undoable edit, touching only the blocks that differ. With `stay` the reader stays where they are, although all between the first and the last change is new on the page. */
   replaceText(text: string, stay = false): void { this.fromOutside(() => this.replace(text, stay)) }
-  private fromOutside(change: () => void): void { this.outside = true; try { change() } finally { this.outside = false } }
+  private fromOutside(change: () => void): void {
+    const { linkMode } = this
+    this.outside = true
+    if (linkMode === 'user') this.linkMode = 'outside'
+    try { change() } finally { this.outside = false; this.linkMode = linkMode }
+  }
+  /** See `LinkHost`. */
+  private linkMode: ReturnType<LinkHost['links']> = 'user'
   private replace(text: string, stay: boolean): void {
     if (this.source) {
       const old = this.source.state.doc.toString()
@@ -831,11 +843,34 @@ export class Editor implements LiveContext {
   /** What is still open, by what is known of those files. */
   looseEnds(files: ReadonlyMap<string, Lost>): Issue[] {
     const { state } = this.view
-    return looseEnds(state.doc, this.inlineOptions(), { headings: this.headings, equations: equationsOf(state), files, numbers: this.numberIssues() })
+    return looseEnds(state.doc, this.inlineOptions(), { ...this.placesIn(state), equations: equationsOf(state), files, numbers: this.numberIssues() })
   }
   private numberIssues(): Issue[] {
     const { state } = this.view
-    return mentionIssues(state.doc, this.inlineOptions(), this.numbered(), staleMentions(state))
+    const { headings, named } = this.placesIn(state)
+    return [...mentionIssues(state.doc, this.inlineOptions(), this.numbered(), staleMentions(state)), ...linkIssues(state.doc, this.inlineOptions(), headings, named)]
+  }
+  /** What a link with `#` can lead to. */
+  private placesIn(state: EditorState): Places { return this.placesOf(state.doc, equationsOf(state), inlineOptions(state, this)) }
+  private placesOf(doc: PMNode, equations: Equations, opts = this.inlineOptions()): Places {
+    const { pictureCaptions } = this.host.settings()
+    const headings = collectHeadings(doc, opts)
+    const things = collectThings(doc, opts, { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations })
+    return { headings, named: nameFigures(things, collectNumbered(doc, opts, things, equations, true), headings) }
+  }
+  /** What the text can refer to. */
+  references(): Reference[] { const { state } = this.view; return collectReferences(this.placesIn(state).named, equationsOf(state)) }
+  /** Makes links of the numbers that were written by hand, in one step for undoing. `left`: those that may mean something else. */
+  linkNumbers(): { count: number; left: number; undo: () => boolean } {
+    const { state } = this.view
+    const { edits, count, left } = linkMentions(state.doc, this.inlineOptions(), this.placesIn(state).named, this.numbered(), equationsOf(state), staleMentions(state))
+    if (edits.length) this.keepPlace(() => this.change(edits))
+    return { count, left, undo: this.undoing() }
+  }
+  /** Takes the last step back, but says no once the text has changed again. */
+  private undoing(): () => boolean {
+    const { doc } = this.view.state
+    return () => this.view.state.doc === doc && !this.source && !this.peeking && undo(this.view.state, this.view.dispatch)
   }
   private numbered(): Numbered[] { const { state } = this.view; return collectNumbered(state.doc, this.inlineOptions(), this.things(), equationsOf(state)) }
   /** The figure, table or formula that the text speaks of at a point of the window. */
@@ -873,6 +908,8 @@ export class Editor implements LiveContext {
     const tr = closeHistory(this.view.state.tr)
     for (const e of [...edits].sort((a, b) => b.from - a.from)) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
     this.view.dispatch(tr)
+    // A few letters in a table are no reason to set all of it anew.
+    this.origin = originFollowed(this.origin, tr.before, tr.doc, edits)
     this.view.dispatch(closeHistory(this.view.state.tr))
   }
   private renumber(tr: Transaction, ignored: (x: Issue) => boolean): { count: number; ignored: string[] } {
@@ -888,8 +925,7 @@ export class Editor implements LiveContext {
       this.keepPlace(() => this.view.dispatch(tr))
       this.view.dispatch(closeHistory(this.view.state.tr))
     }
-    const { doc } = this.view.state
-    return { ...done, undo: () => this.view.state.doc === doc && !this.source && !this.peeking && undo(this.view.state, this.view.dispatch) }
+    return { ...done, undo: this.undoing() }
   }
   /** Brings a place in the text into view, unless it is there. The caret stays where it is, since it would show the signs around it. */
   showPlace(pos: number): void {
@@ -983,18 +1019,25 @@ export class Editor implements LiveContext {
     return this.headings.findLastIndex((h) => h.pos < pos)
   }
 
+  /** What the part of an address after `#` leads to: a heading, a figure or table by its caption, or a formula by its label. */
+  leadsTo(id: string): { heading: Heading } | { figure: Named } | { formula: string; pos: number } | null {
+    const page = this.document
+    const equations = this.source ? collectEquations(page, this.host.settings().numberAllMath) : equationsOf(this.view.state)
+    const to = leadTo(id, this.headings, this.placesOf(page, equations).named)
+    if (to) return to
+    const want = readable(id).toLowerCase()
+    const formula = [...equations.labels].find(([label]) => equationId(label).toLowerCase() === want)
+    return formula ? { formula: formula[1].shown, pos: formula[1].pos } : null
+  }
   jumpTo(id: string): boolean {
     if (this.sourceTimer) this.readSource()
-    const { headings } = this
-    const h = headingFor(headings, id)
-    if (h) { this.jumpToHeading(headings.indexOf(h)); return true }
-    if (this.source) return false
-    let want = id
-    try { want = decodeURIComponent(id) } catch { /* a plain percent sign */ }
-    want = want.toLowerCase()
-    const to = [...equationsOf(this.view.state).labels].find(([label]) => equationId(label).toLowerCase() === want)
-    if (to) this.showBlock(to[1].pos)
-    return !!to
+    const to = this.leadsTo(id)
+    if (!to) return false
+    if ('heading' in to) { this.jumpToHeading(this.headings.indexOf(to.heading)); return true }
+    const pos = 'figure' in to ? to.figure.pos : to.pos
+    if (this.source) this.toLine(this.things().find((x) => x.pos === pos)?.offset ?? 0)
+    else this.showBlock(pos)
+    return true
   }
   /** The formula with a label, drawn. */
   formula(label: string): string {
@@ -1383,12 +1426,15 @@ export class Editor implements LiveContext {
     const head = cm.state.selection.main.head
     const wasDirty = text !== this.savedText
     this.closeSource(cm)
-    this.replaceText(text)
+    // The new text gets its origin only when it is there.
+    this.linkMode = 'wait'
+    try { this.replaceText(text) } finally { this.linkMode = 'user' }
     this.updateHeadings()
     if (!wasDirty) this.savedDoc = this.view.state.doc
     // The text differs from the file although it reads as the same document, so no document counts as saved.
     else if (this.view.state.doc.eq(this.savedDoc)) this.savedDoc = parseMarkdown('\u0000').doc
     this.jumpToOffset(head)
+    this.view.dispatch(followNow(this.view.state))
   }
 }
 

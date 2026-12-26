@@ -44,7 +44,8 @@ import { LARGER, Reader } from './ui/reader'
 import { eventKey, keyTable } from './ui/shortcuts'
 import { Sidebar } from './ui/sidebar'
 import { docStats } from './ui/stats'
-import { docSuggest, emojiSuggest, formulaSuggest } from './ui/suggest'
+import type { Numbered } from './editor/mentions'
+import { docSuggest, emojiSuggest, formulaSuggest, type DocsHost } from './ui/suggest'
 import { TabBar } from './ui/tabs'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
@@ -137,6 +138,7 @@ export class App {
   private fromSource = false
   private saving: Promise<boolean> | null = null
   private closing = false
+  private linkList: DocsHost
   /** Texts that need not be saved, as the user said when all windows were asked. */
   private givenUp = new Map<Tab, string>()
   private status = { words: h('button', { className: 'status-item status-words', onclick: () => this.wordCount() }), source: h('button', { className: 'status-item status-source', onclick: () => this.run('sourceMode') }, icon('source')), reader: h('button', { className: 'status-item', onclick: () => this.run('readingMode') }, icon('reader')), theme: h('button', { className: 'status-item', onclick: () => this.run('themePanel') }, icon('theme')), toolbox: h('button', { className: 'status-item', onclick: () => this.run('toggleToolbox') }, icon('toolbox')) }
@@ -160,6 +162,15 @@ export class App {
     })
 
     const inCode = ({ state }: EditorView) => { const at = cmd.inlineContext(state, this.editor); return !!at && nodesAt(at.tree, at.from, at.from).some((x) => ['code', 'math', 'comment'].includes(x.type)) }
+    this.linkList = {
+      files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
+      current: () => this.file.path,
+      link: (path) => this.linkTo(path),
+      references: () => this.editor.references(),
+      only: null,
+      folder: (path) => { const root = this.docsRoot(); const dir = dirname(path); return root && isInside(dir, root) ? dir.slice(root.length).replace(/^[\\/]/, '') : '' },
+      inCode
+    }
     this.editor = new Editor($('content'), $('source'), {
       settings: () => this.settings,
       docPath: () => this.file.path,
@@ -174,13 +185,7 @@ export class App {
       dropText: (e, pos) => this.dropSidebarPath(e, pos),
       tableMenu: () => void this.tableMenu(),
       onNumbers: (count, loose) => this.tellNumbers(count, loose),
-      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest({
-        files: async () => { const root = this.docsRoot(); return root ? window.cinnabar.fileNames(root) : [] },
-        current: () => this.file.path,
-        link: (path) => this.linkTo(path),
-        folder: (path) => { const root = this.docsRoot(); const dir = dirname(path); return root && isInside(dir, root) ? dir.slice(root.length).replace(/^[\\/]/, '') : '' },
-        inCode
-      })]
+      plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest(this.linkList)]
     })
     this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
     this.find = new FindBar($('main'), this.editor, () => (this.editor.source ? [] : this.images.ownPlaces()))
@@ -480,11 +485,20 @@ export class App {
         const found = this.editor.mentionAt(x, y)
         if (!found) return null
         const { to, mention, range } = found
-        const name = `${{ figure: tr('图', 'Figure'), table: tr('表', 'Table'), formula: tr('公式', 'Formula') }[to.kind]} ${to.kind === 'formula' ? `(${to.number})` : to.number}`
         return {
-          range, name, note: to.number === mention.number ? '' : tr(`文中写的还是 ${mention.text}，校对里可以一次改过来`, `The text still says ${mention.text}; proofreading can change them all at once`),
+          range, name: calledIn(to), note: to.number === mention.number ? '' : tr(`文中写的还是 ${mention.text}，校对里可以一次改过来`, `The text still says ${mention.text}; proofreading can change them all at once`),
           html: () => this.editor.figureHtml(to), go: () => { if (this.reader.on) this.reader.remember(); this.editor.showBlock(to.pos) }
         }
+      },
+      within: (address, words) => {
+        const to = this.editor.leadsTo(address)
+        const said = /[图表]\s?(\d[\d.-]*)/.exec(words)?.[1]
+        const none = async () => ({ text: '', html: '' })
+        if (!to) return { name: '', note: tr(`没有叫“${readable(address)}”的标题或图注`, `There is no heading or caption “${readable(address)}”`), html: none }
+        if ('heading' in to) return { name: to.heading.text, note: '', html: none }
+        if ('formula' in to) return { name: `${tr('公式', 'Formula')} ${to.formula}`, note: '', html: none }
+        const { figure } = to
+        return { name: figure.number ? calledIn(figure) : '', note: said && figure.number && said !== figure.number.replace(/^附/, '') ? tr(`文中写的是 ${said}，校对里可以改过来`, `The text says ${said}; proofreading can change it`) : '', html: () => this.editor.figureHtml(figure) }
       }
     })
     relayScrolling($('content'))
@@ -545,9 +559,18 @@ export class App {
         this.editor.putRight('number', new Map(), () => false)
         this.proof.refresh()
         if (loose) toast(tr(`改好了 ${count} 处，还有 ${loose} 处拿不准`, `${count} changed; ${loose} may mean something else`), look)
+        else toast(tr('改好了。换成链接，以后会自己跟着变', 'Changed. As links they would follow by themselves'), { label: tr('换成链接', 'Make links'), run: () => this.linkNumbers() }, 8000)
       }
     }, 12_000)
     else if (loose) this.numbersNote = toast(tr(`后面的编号变了，文中有 ${loose} 处可能要跟着改`, `The numbers behind it have changed; ${loose} ${loose > 1 ? 'places' : 'place'} in the text may have to follow`), look, 12_000)
+  }
+  /** Numbers written by hand become links, which say what they mean. */
+  private linkNumbers(): void {
+    const { count, left, undo } = this.editor.linkNumbers()
+    this.proof.refresh()
+    const rest = left ? tr(`；还有 ${left} 处拿不准，没有动`, `; ${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : ''
+    if (!count) { toast(left ? tr(`有 ${left} 处拿不准说的是不是本文的图，没有动`, `${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : tr('没有手写的图号可以换。认得准的才换，已经是链接的不用换。', 'There are no numbers written by hand that could become links.')); return }
+    toast(tr(`${count} 处换成了链接，编号以后自己跟着变${rest}`, `${count} ${count > 1 ? 'numbers are links now and follow' : 'number is a link now and follows'} by themselves${rest}`), { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; use Ctrl+Z')); this.proof.refresh() } }, 8000)
   }
   private historySoon = debounce(() => void this.listVersions(), 500, 2000)
   private tellState(): void {
@@ -1214,10 +1237,15 @@ export class App {
   }
 
   /** Asks which document to link to, as `[[` does when it is typed. */
+  /** Opens the list of what can be linked to, at the caret. */
+  private ask(only: 'docs' | 'references'): boolean {
+    this.linkList.only = only
+    return this.editor.run(insertAsk(this.editor, '[['))
+  }
   private async linkDocument(): Promise<void> {
     const root = this.docsRoot()
     const files = root ? await window.cinnabar.fileNames(root) : []
-    if (files.some((p) => !samePath(p, this.file.path))) this.editor.run(insertAsk(this.editor, '[['))
+    if (files.some((p) => !samePath(p, this.file.path))) this.ask('docs')
     else toast(root ? tr('这个文件夹里没有别的文档。', 'There is no other document in this folder.') : tr('先保存文档，才能链接到旁边的文档。', 'Save the document first, so that it can link to those beside it.'))
   }
   /** The folder whose documents belong together with the one in view. */
@@ -1473,9 +1501,10 @@ export class App {
       cm.focus()
     },
     formulaRef: this.visual(() => {
-      if (equationsOf(this.editor.view.state).labels.size) return this.editor.run(insertAsk(this.editor, '\\eqref{', '}'))
-      toast(tr('先在公式里写上 \\label{eq:名字}，正文里才能引用它。', 'Write \\label{eq:name} into a formula first, so that the text can refer to it.'), undefined, 6000)
+      if (this.editor.references().length) return this.ask('references')
+      toast(tr('还没有可以引用的：单独成段、写了说明的图片，“表 1 …”这样有标题的表格，和公式块。', 'There is nothing to refer to yet: pictures with a caption in a paragraph of their own, tables with a title like “Table 1 …”, and math blocks.'), undefined, 6000)
     }),
+    linkNumbers: this.visual(() => this.linkNumbers()),
     docLink: this.visual(() => this.hold(this.linkDocument())),
     underline: this.html('u', 'ins'),
     // With the Markdown extension turned off, fall back to HTML that every renderer understands.
@@ -1791,6 +1820,9 @@ const ENDS_READER = new Set(['new', 'import', 'history', 'revealInSidebar', 'tog
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */
 const PASS_THROUGH = new Set(['selectAll', 'tableRowBelow', 'tableColLeft', 'tableColRight', 'tableDeleteRow', 'moveUp', 'moveDown', 'jumpTop', 'jumpBottom', 'selectWord', 'deleteWord', 'selectLine'])
+
+/** 图 2, 公式 (2) */
+const calledIn = (x: Numbered): string => `${{ figure: tr('图', 'Figure'), table: tr('表', 'Table'), formula: tr('公式', 'Formula') }[x.kind]} ${x.kind === 'formula' ? `(${x.number})` : x.number}`
 
 /** Whether the page the text stands on is dark. A theme may colour the body, the page or neither. */
 function paperIsDark(): boolean {
