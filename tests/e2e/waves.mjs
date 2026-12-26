@@ -307,6 +307,52 @@ await suite('waves', {}, {
     for (let i = 0; i < 40 && readdirSync(temp).some((x) => /^cinnabar-[-\da-f]{36}\.vcd$/.test(x)); i++) await t.page.waitForTimeout(50)
     assert.deepEqual(readdirSync(temp).filter((x) => /^cinnabar-[-\da-f]{36}\.vcd$/.test(x)), [])
   },
+  'a line at the mouse says what holds at a moment, and measures from where it was left': async (t) => {
+    await t.load('甲\n\n' + fence(TIMED) + '\n乙\n\n' + fence(WAVE))
+    await drawn(t, 2)
+    const text = await t.text()
+    /** Where a time is on the screen, in the row of a signal. */
+    const spot = (i, name, share) => t.page.evaluate(([i, name, share]) => {
+      const svg = document.querySelectorAll('#write svg.md-wave')[i]
+      svg.scrollIntoView({ block: 'center' })
+      const row = [...svg.querySelectorAll('text')].find((x) => x.textContent === name).getBoundingClientRect()
+      const grid = [...svg.querySelectorAll('.w-grid, g[style], path')].find((x) => x.matches('.w-grid'))?.getBoundingClientRect()
+      return { x: grid ? grid.left + grid.width * share : row.right + 60, y: (row.top + row.bottom) / 2, left: row.left + 2 }
+    }, [i, name, share])
+    const said = (i) => t.page.evaluate((i) => [...document.querySelectorAll('#write svg.md-wave')[i].querySelectorAll('.w-cursor text')].map((x) => x.textContent), i)
+    const go = async (x, y) => { await t.page.mouse.move(x + 9, y); await t.page.mouse.move(x, y); await t.page.waitForTimeout(40); await t.page.mouse.move(x, y + 1) }
+    // 25 ns in all. The edge of DIN is at 16.2 ns and the line goes there from nearby.
+    let s = await spot(0, 'DIN', 16.05 / 25)
+    await go(s.x, s.y)
+    await wait(t, () => document.querySelector('.w-cursor text'))
+    assert.deepEqual(await said(0), ['1', 'D1 → X', 'Q1 / Q2', '0', '16.2 ns'])
+    // A click leaves it there and does not open the source.
+    await t.page.mouse.down(); await t.page.mouse.up()
+    assert.equal(await t.page.locator('.md-fences.md-editing').count(), 0)
+    s = await spot(0, 'CLK', 20.1 / 25)
+    await go(s.x, s.y)
+    const now = await said(0)
+    assert.ok(now.includes('16.2 ns') && now.includes('20 ns\u2002Δ 3.8 ns'), JSON.stringify(now))
+    // It stays when the mouse is somewhere else, until Esc.
+    await t.page.mouse.move(5, 300)
+    assert.equal((await said(0)).at(-1), '16.2 ns')
+    await t.press('Escape')
+    assert.equal(await t.page.locator('.w-cursor').count(), 0)
+    assert.equal(await t.text(), text)
+    assert.ok(!(await t.page.evaluate(() => window.__app.exportHtml('html'))).includes('w-cursor'))
+    // A click on a name opens the source, and two among the signals do.
+    await t.page.mouse.click(s.left, s.y)
+    await t.page.locator('.md-fences.md-editing').waitFor()
+    await t.caret('甲')
+    await t.page.locator('.md-fences.md-editing').waitFor({ state: 'detached' })
+    s = await spot(1, 'clk', 0)
+    await t.page.mouse.move(s.x, s.y); await t.page.waitForTimeout(40)
+    await t.page.mouse.dblclick(s.x, s.y)
+    await t.page.locator('.md-fences.md-editing').waitFor()
+    await t.page.mouse.move(5, 300)
+    assert.equal(await t.page.locator('.w-cursor').count(), 0)
+    assert.equal(await t.text(), text)
+  },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))
     await drawn(t, 1)

@@ -2,6 +2,7 @@
 import tspan from 'tspan'
 import { tr } from '../../shared/i18n'
 import { clean } from '../../shared/time'
+import { countOf, type Plan } from './wave-read'
 import { arrow, aside, type Attrs, type Brick, type Drawing, dress, fitted, plain, round, scaleOf, type Tag, isTag, tone, widthOf, write } from './wave-parts'
 import { lanesOf, type Wave } from './wave-source'
 import { type Change, type Point, type Span, type TimedLane, type Timeline, timeline } from './wave-time'
@@ -117,7 +118,7 @@ const SHAPES: Record<string, (dx: number, dy: number) => string> = {
   '-|': (x, y) => `l${x} 0 0 ${y}`, '|-': (x, y) => `l0 ${y} ${x} 0`, '-|-': (x, y) => `l${x / 2} 0 0 ${y} ${x / 2} 0`
 }
 
-export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
+export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; plan: Plan } {
   const t = timeline(w)
   const config = w.config ?? {}
   kept = { parts, step: 0, label: 0, named: new Set([...t.nodes.keys()].filter((c) => c === c.toLowerCase())) }
@@ -307,7 +308,10 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): Tag {
 
   left = Math.floor(left - 2)
   const full = Math.ceil(right + 2 - left)
-  return ['svg', { xmlns: 'http://www.w3.org/2000/svg', class: 'md-wave w-timed', width: full, height: round(y), viewBox: `${left} 0 ${full} ${round(y)}` }, ...back, ...out, ...front]
+  return {
+    svg: ['svg', { xmlns: 'http://www.w3.org/2000/svg', class: 'md-wave w-timed', width: full, height: round(y), viewBox: `${left} 0 ${full} ${round(y)}` }, ...back, ...out, ...front],
+    plan: { lanes: t.lanes, from: t.from, to: t.to, x: 0, cell, rows: rows.map((r) => r + MIDDLE), count: countOf(w.head?.tick ?? w.foot?.tick, t.from, t.cycle, t.unit) }
+  }
 }
 
 /** What stands at a span: its name, and what is not in the table below. */

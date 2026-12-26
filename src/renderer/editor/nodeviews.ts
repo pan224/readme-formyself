@@ -68,6 +68,10 @@ export function relayScrolling(container: HTMLElement): void {
   })
 }
 
+/** What the diagram in a preview was made of, which may be older than what is written there now. */
+const drawnFrom = new WeakMap<Element, string>()
+export const codeOfDrawing = (svg: Element): string | undefined => drawnFrom.get(svg.closest('.md-preview')!)
+
 export class SourceBlockView implements NodeView {
   dom: HTMLElement
   private host = document.createElement('div')
@@ -380,7 +384,7 @@ export class SourceBlockView implements NodeView {
           const svg = text.trim() ? await renderDiagram(langOf(this.node.attrs.lang), text, this.ctx.dark()) : ''
           if (id !== this.renderId) return
           el.classList.remove('md-diagram-error', 'md-diagram-old')
-          if (svg) el.innerHTML = svg
+          if (svg) { el.innerHTML = svg; drawnFrom.set(el, text) }
           else el.textContent = tr('<空图表>', '<Empty Diagram>')
         } catch (e) {
           if (id !== this.renderId) return

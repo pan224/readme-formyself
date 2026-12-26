@@ -16,7 +16,7 @@ import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { equationsOf } from './editor/equation-numbers'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
 import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
-import { refreshTocs, relayScrolling } from './editor/nodeviews'
+import { codeOfDrawing, refreshTocs, relayScrolling } from './editor/nodeviews'
 import { parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { escapeHtml } from './editor/entities'
 import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
@@ -48,6 +48,7 @@ import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { chooseSkills } from './ui/skills'
 import { importVcd } from './ui/vcd'
+import { watchWaves, type WaveCursor } from './ui/wave-cursor'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean; /** Brings its images into the folder of the document. */ gather?: boolean }
@@ -128,6 +129,7 @@ export class App {
   private update: UpdateView
   private focusMode = false
   private reader: Reader
+  private waves: WaveCursor
   /** Reading began in source mode. */
   private fromSource = false
   private saving: Promise<boolean> | null = null
@@ -250,6 +252,7 @@ export class App {
       focusEditor: () => this.editor.focus(),
       fold: () => this.run('foldToolbox')
     })
+    this.waves = watchWaves($('content'), codeOfDrawing, () => !this.reader.on, toast)
     this.reader = new Reader($('main'), $('content'), {
       editor: this.editor,
       key: init.keys.readingMode ? ` (${init.keys.readingMode} / Esc)` : '',
@@ -483,6 +486,7 @@ export class App {
       if (this.version) { e.preventDefault(); void this.showVersion(null); return }
       if (inList) { this.run('history'); return }
     }
+    if (e.key === 'Escape' && !id && !inField && !document.querySelector('.menu-panel') && this.waves.clear()) { e.preventDefault(); e.stopPropagation(); return }
     if (this.reader.on && !inField && !document.querySelector('.menu-panel') && this.reader.key(e)) { e.preventDefault(); e.stopPropagation(); return }
     if (!id || (inField && !GLOBAL.has(id))) return
     // The dialog belongs to the document below it.
@@ -714,6 +718,7 @@ export class App {
 
   /** Shows nothing but the text, which is the document itself: what is unsaved is read as well. */
   private async startReading(): Promise<void> {
+    this.waves.clear()
     if (this.reader.on) return
     // The present document, not an earlier version of it.
     await this.showNow(this.tab)

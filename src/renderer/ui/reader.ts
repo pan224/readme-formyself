@@ -7,6 +7,7 @@ import { tr } from '../../shared/i18n'
 import { leadsToDoc } from '../editor/doc-links'
 import type { Editor, Place } from '../editor/editor'
 import type { Heading } from '../editor/headings'
+import { codeOfDrawing } from '../editor/nodeviews'
 import { $, h, icon } from './dom'
 import { FigureView } from './figure'
 import { wordsOf } from './stats'
@@ -186,14 +187,14 @@ export class Reader {
     }
     if (target.closest('.md-toc a')) { this.remember(); return }
     const figure = target.closest('.md-image img, .md-htmlblock img') ?? target.closest('.md-fences .md-preview')?.querySelector(':scope > svg, :scope > * > svg')
-    if (figure && !figure.closest('.md-img-error')) void this.figure.open(figure)
+    if (figure && !figure.closest('.md-img-error')) void this.figure.open(figure, codeOfDrawing(figure))
   }
 
   /** Whether a key means something here. */
   key(e: KeyboardEvent): boolean {
     const { editor } = this.host
     const { ctrlKey, altKey, shiftKey, key } = e
-    if (this.figure.isOpen && (key === 'Escape' || !ctrlKey && !altKey && [' ', 'Enter', 'PageDown', 'PageUp'].includes(key))) { this.figure.close(); return true }
+    if (this.figure.isOpen && (key === 'Escape' || !ctrlKey && !altKey && [' ', 'Enter', 'PageDown', 'PageUp'].includes(key))) { if (key === 'Escape') this.figure.back(); else this.figure.close(); return true }
     if (ctrlKey && !altKey && !shiftKey && key.toLowerCase() === 'a') { getSelection()!.selectAllChildren(editor.view.dom); return true }
     if (altKey && !ctrlKey && key === 'ArrowLeft' || !altKey && !ctrlKey && key === 'Backspace') { this.back(); return true }
     if (ctrlKey || altKey || e.metaKey) return false
