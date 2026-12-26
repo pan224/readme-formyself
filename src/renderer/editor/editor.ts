@@ -861,12 +861,26 @@ export class Editor implements LiveContext {
   /** What the text can refer to. */
   references(): Reference[] { const { state } = this.view; return collectReferences(this.placesIn(state).named, equationsOf(state)) }
   /** Makes links of the numbers that were written by hand, in one step for undoing. `left`: those that may mean something else. */
-  linkNumbers(): { count: number; left: number; undo: () => boolean } {
+  linkNumbers(): { count: number; left: number; formulas: number; undo: () => boolean } {
     const { state } = this.view
-    const { edits, count, left } = linkMentions(state.doc, this.inlineOptions(), this.placesIn(state).named, this.numbered(), staleMentions(state))
+    const link = (named: readonly Named[]) => linkMentions(state.doc, this.inlineOptions(), named, this.numbered(), staleMentions(state))
+    const { named } = this.placesIn(state)
+    let { edits, count, left } = link(named)
+    let formulas = 0
+    // A link to a formula reads well everywhere, but with a `\label` in it the formula itself would not.
+    if (edits.some((x) => x.text.includes('](#eq-'))) {
+      const spelt = spellOut(state.doc, this.inlineOptions(), this.headings, equationsOf(state))
+      if (spelt.edits.length) {
+        ({ edits, count, left } = link([...named.filter((x) => x.kind !== 'formula'), ...spelt.named]))
+        edits = [...edits, ...spelt.edits].sort((a, b) => a.from - b.from)
+        formulas = spelt.formulas
+      }
+    }
     if (edits.length) this.keepPlace(() => this.change(edits))
-    return { count, left, undo: this.undoing() }
+    return { count, left, formulas, undo: this.undoing() }
   }
+  /** Whether numbers of formulas are written as LaTeX does it. */
+  hasLabels(): boolean { const { state } = this.view; return !!spellOut(state.doc, this.inlineOptions(), this.headings, equationsOf(state)).edits.length }
   /** Writes the numbers of formulas so that other programs read them as well, instead of `\label` and `\eqref`. */
   spellNumbers(): { formulas: number; links: number; undo: () => boolean } {
     const { state } = this.view

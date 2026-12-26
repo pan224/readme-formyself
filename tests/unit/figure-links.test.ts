@@ -151,6 +151,19 @@ describe('Links follow', () => {
   }
   const TEXT = '![甲甲](a.svg)\n\n![乙乙](b.svg)\n\n见[图 2](#乙乙)和[图 1](#甲甲)。\n\n* 列表里的 [图 2](#乙乙)\n* 二\n'
 
+  it('without a delay at every letter, even if there are thousands', () => {
+    const N = 2000
+    const long = (n: number) => open(Array.from({ length: n }, (_x, i) => `$$\nx_{${i}} \\tag{${i + 1}}\n$$\n\n由[式 (${i + 1})](#eq-${i + 1}) 和[式 (${n - i})](#eq-${n - i}) 得第 ${i} 个。\n\n表 ${i + 1} 组${i}\n\n| a |\n|---|\n| ${i} |`).join('\n\n') + '\n')
+    const [short, e] = [long(N / 4), long(N)]
+    const letter = (x: typeof e) => { const at = x.find('得第 300 个'); const s = performance.now(); x.dispatch(x.state.tr.insertText('字', at)); return performance.now() - s }
+    const best = [Infinity, Infinity]
+    for (let k = 0; k < 25; k++) [short, e].forEach((x, i) => { best[i] = Math.min(best[i], letter(x)) })
+    // Four times the length costs four times as much, or a little more. When every link was compared with every formula it was
+    // sixteen times. How many milliseconds it takes depends on what else the computer does.
+    expect(best[1] / best[0], best.join()).toBeLessThan(9)
+    e.insert('$$\ny \\tag{1}\n$$', '由')
+    expect(e.text()).toContain(`由[式 (${N + 1})](#eq-${N + 1}) 和[式 (1)](#eq-1) 得第 ${N - 1} 个`)
+  }, 30_000)
   it('when a figure is put in or taken out before them, as part of the same step', () => {
     const e = open(TEXT)
     e.insert('![新新](n.svg)', '![甲甲]')
@@ -266,7 +279,7 @@ describe('Links follow', () => {
     e.dispatch(e.state.tr.setMeta(numberingKey, true).insertText(also.text, also.from))
     expect(e.text()).toBe(NUMBERS.replace('e=f \\tag{2}', 'e=f \\tag{3}').replace('c=d', 'c=d \\tag{2}').replaceAll('(2)](#eq-2)', '(3)](#eq-3)'))
     e.remove('a=b')
-    expect(e.text()).toContain('$$\nc=d \\tag{1}\n$$\n\n$$\ne=f \\tag{2}\n$$\n\n由[式 (1)](#eq-1) 和[式 (2)](#eq-2)')
+    expect(e.text()).toContain('$$\nc=d \\tag{1}\n$$\n\n$$\ne=f \\tag{2}\n$$\n\n由[式 (?)](#eq-?) 和[式 (2)](#eq-2)')
     while (e.undo()) { /* all the way */ }
     expect(e.text()).toBe(NUMBERS)
   })
@@ -307,6 +320,44 @@ describe('Links follow', () => {
     expect(e.text()).toContain('和[式 (2)](#eq-2)。')
   })
 
+  it('to a formula that is gone say so, and do not lead to the next one', () => {
+    const LEFT = '由[式 (?)](#eq-?) 和[式 (1)](#eq-1)、[(1)](#eq-1) 得。'
+    const e = open(NUMBERS)
+    e.remove('a=b')
+    expect(e.text()).toContain(LEFT)
+    // Still so after more has been written, and in what is read from the file.
+    e.change('* 甲'.slice(2), '甲乙')
+    e.insert('$$\nz \\tag{1}\n$$', 'c=d')
+    expect(e.text()).toContain('由[式 (?)](#eq-?) 和[式 (2)](#eq-2)')
+    const again = places(read(e.text()))
+    expect(figureAt('eq-?', again.headings, again.named)).toBeNull()
+    while (e.undo()) { /* all the way */ }
+    expect(e.text()).toBe(NUMBERS)
+    e.redo()
+    expect(e.text()).toContain(LEFT)
+    // Another one written over it takes its place, as before.
+    const f = open(NUMBERS)
+    const $at = f.state.doc.resolve(f.find('a=b'))
+    f.dispatch(f.state.tr.replaceWith($at.before(1), $at.after(1), read('$$\nq \\tag{1}\n$$').children))
+    expect(f.text()).toContain('由[式 (1)](#eq-1) 和[式 (2)](#eq-2)')
+  })
+  it('to a line that is gone say so once the caret has left the formula', () => {
+    const text = '$$\n\\begin{align}\na&=b \\tag{1}\\\\\nc&=d \\tag{2}\\\\\ne&=f \\tag{3}\n\\end{align}\n$$\n\n见[式 (2)](#eq-2) 和[式 (3)](#eq-3)。\n'
+    const leave = (e: ReturnType<typeof open>) => e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, e.find('见'))))
+    const line = 'c&=d \\tag{2}\\\\\n'
+    const e = open(text)
+    e.change(line, '')
+    expect(e.text()).not.toContain('?')
+    leave(e)
+    expect(e.text()).toContain('见[式 (?)](#eq-?) 和[式 (2)](#eq-2)。')
+    // Written again before that, it is the same one.
+    const f = open(text)
+    f.change(line, '')
+    f.change('e&=f', 'c&=d \\tag{2}\\\\\ne&=f')
+    leave(f)
+    expect(f.text()).toContain('见[式 (2)](#eq-2) 和[式 (3)](#eq-3)。')
+  })
+
   const RUNS = Number(process.env.FUZZ_RUNS ?? 60)
   it('and formulas, whatever is done', () => {
     let seed = Number(process.env.FUZZ_SEED ?? 1)
@@ -317,23 +368,31 @@ describe('Links follow', () => {
       const log: string[] = []
       /** What each link means, by the formula. */
       const meant = () => { const { headings, named } = places(e.state.doc); return collectFigureLinks(e.state.doc, opts).map((x) => { const to = figureAt(x.id, headings, named); return { number: x.number, to: to?.number, at: to && e.state.doc.nodeAt(to.pos)!.textContent.split(' ')[0] } }) }
+      const bare = (x: PMNode) => x.textContent.split(' ')[0]
+      const there = () => { const all = new Set<string>(); e.state.doc.forEach((x) => { if (x.type.name === 'math_block') all.add(bare(x)) }); return all }
+      const gone: PMNode[] = []
       const start = meant().map((x) => x.at)
       for (let k = 0; k < 8; k++) {
         const all: number[] = []
         e.state.doc.forEach((x, pos) => { if (x.type.name === 'math_block') all.push(pos) })
         const at = all[rnd(all.length)]
-        const what = rnd(4)
+        const what = rnd(6)
         log.push(`${what}@${at}`)
         if (what === 0) e.dispatch(e.state.tr.insert(at, read(`$$\nn_{${k}}${rnd(2) ? ` \\tag{${1 + rnd(3)}}` : ''}\n$$`).content))
         else if (what === 1) {
           const { named, equations } = places(e.state.doc)
           const free = collectReferences(named, equations).filter((x) => x.also)
           if (free.length) { const { also } = free[rnd(free.length)]; e.dispatch(e.state.tr.setMeta(numberingKey, true).insertText(also!.text, also!.from)) }
-        } else if (what === 2) { const node = e.state.doc.nodeAt(at)!; const tr = e.state.tr.delete(at, at + node.nodeSize); e.dispatch(tr.insert(tr.mapping.map(all[rnd(all.length)], -1), node)) } else { e.undo(); if (rnd(2)) e.redo() }
+        } else if (what === 2) { const node = e.state.doc.nodeAt(at)!; const tr = e.state.tr.delete(at, at + node.nodeSize); e.dispatch(tr.insert(tr.mapping.map(all[rnd(all.length)], -1), node)) }
+        // Some are taken out, and some of these put in again.
+        else if (what === 3) { if (all.length > 1) { const node = e.state.doc.nodeAt(at)!; gone.push(node); e.dispatch(e.state.tr.delete(at, at + node.nodeSize)) } }
+        else if (what === 4) { const node = gone.pop(); if (node && !there().has(bare(node))) e.dispatch(e.state.tr.insert(at, node)) }
+        else { e.undo(); if (rnd(2)) e.redo() }
         const now = meant()
         const say = `run ${run}: ${log.join(' ')}\n${e.text()}`
-        expect(now.map((x) => x.at), say).toEqual(start)
-        expect(now.map((x) => x.number), say).toEqual(now.map((x) => x.to))
+        const known = there()
+        expect(now.map((x) => x.at ?? null), say).toEqual(start.map((x) => (known.has(x!) ? x : null)))
+        expect(now.map((x) => x.number), say).toEqual(now.map((x) => x.to ?? '?'))
         expect(places(e.state.doc).numbered.map((x) => x.number), say).toEqual(places(e.state.doc).numbered.map((_x, i) => String(i + 1)))
       }
       while (e.undo()) { /* all of it */ }

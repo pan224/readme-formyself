@@ -192,6 +192,26 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.cmd('spellNumbers')
     await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('不用换'))
   },
+  'a formula that a number written by hand becomes a link to gets a portable number as well': async (t) => {
+    const text = '由式 (2) 和式 \\eqref{eq:a} 得，见图 1。\n\n$$\nE = mc^2 \\label{eq:a}\n$$\n\n$$\na = b \\label{b}\n$$\n\n![通路](a.svg)\n\n* 星\n'
+    const now = '由[式 (2)](#eq-2) 和[式 (1)](#eq-1) 得，见[图 1](#通路)。\n\n$$\nE = mc^2 \\tag{1}\n$$\n\n$$\na = b \\tag{2}\n$$\n\n![通路](a.svg)\n\n* 星\n'
+    await t.load(text)
+    await t.cmd('linkNumbers')
+    await wait(t, () => /2 处换成了链接.*2 个公式的编号改写成了 \\tag/.test(document.querySelector('.md-toast')?.textContent))
+    assert.equal(await t.text(), now)
+    await t.page.click('.md-toast button')
+    assert.equal(await t.text(), text)
+    // Without a number of a formula nobody has asked for that.
+    await t.load(text.replace('式 (2) 和', ''))
+    await t.cmd('linkNumbers')
+    assert.ok((await t.text()).includes('见[图 1](#通路)') && (await t.text()).includes('\\label{b}'))
+    // What an older version had made of it.
+    await t.load('由[式 (1)](#eq-eq-a) 得。\n\n$$\nE = mc^2 \\label{eq:a}\n$$\n')
+    await t.cmd('linkNumbers')
+    await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('LaTeX'))
+    await t.page.click('.md-toast button')
+    await wait(t, () => window.__app.editor.getText() === '由[式 (1)](#eq-1) 得。\n\n$$\nE = mc^2 \\tag{1}\n$$\n')
+  },
   'a wrong number in a link is found by proofreading': async (t) => {
     await t.load(MD.replace('见[图 2]', '见[图 7]'))
     await t.press('F7')

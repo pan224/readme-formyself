@@ -21,6 +21,8 @@ interface Kept extends Stale {
   spot: number | null
   /** How it read, by which it is known again when it comes back. */
   words: string
+  /** Its number is still right, but for the moment another one has the same, as while somebody writes a `\tag`. Nobody hears of it. */
+  quiet?: boolean
 }
 interface Keeping {
   list: Kept[]
@@ -32,7 +34,8 @@ interface Keeping {
 const PAST = 20
 
 const key = new PluginKey<Keeping>('mention-keeper')
-export const staleMentions = (state: EditorState): readonly Kept[] => key.getState(state)?.list ?? []
+export const staleMentions = (state: EditorState): readonly Kept[] => loud(key.getState(state)?.list ?? [])
+const loud = (list: Kept[]) => (list.some((x) => x.quiet) ? list.filter((x) => !x.quiet) : list)
 
 function countedIn(state: EditorState): Counted[] {
   return [
@@ -57,7 +60,17 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
     const place = (pos: number | null) => { const at = pos === null ? null : mapping.mapResult(pos, 1); return at && !at.deletedAfter ? at.pos : null }
     // A number that somebody is writing says nothing yet.
     if (!followed(tr) && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
-      return prev.list.flatMap((x) => { const at = follow(x); return at ? [{ ...x, ...at, pos: place(x.pos), spot: place(x.spot) }] : [] })
+      const list = prev.list.flatMap((x): Kept[] => { const at = follow(x); return at ? [{ ...x, ...at, pos: place(x.pos), spot: place(x.spot) }] : [] })
+      // Unless it is that of another one, too: from here on nobody could tell which of them a sentence means.
+      const twice = now.filter((x, i) => x.number !== before[i].number && now.some((y) => y !== x && y.kind === x.kind && y.number === x.number))
+      if (!twice.length) return list
+      return [...list, ...collectMentions(old.doc, inlineOptions(old, ctx)).flatMap((m): Kept[] => {
+        if (m.foreign || !twice.some((x) => x.kind === m.kind && x.number === m.number) || prev.list.some((x) => x.from === m.from && x.to === m.to)) return []
+        const means = before.findIndex((x) => x.kind === m.kind && x.number === m.number)
+        const text = textAt(old.doc, m.from, m.to)
+        const at = follow({ from: m.from, to: m.to, text })
+        return at && now[means]?.number === m.number ? [{ ...at, text, kind: m.kind, loose: m.loose, now: m.number, pos: now[means].pos, row: now[means].row, spot: null, words: '', quiet: true }] : []
+      })]
     }
 
     // Which of today's is which of those before: by its place, or, when it was moved or comes back, by what it reads.
@@ -82,10 +95,11 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
       const was = known ? before.find((x) => x.kind === known.kind && x.pos === known.pos && x.row === known.row) : before.find((x) => x.kind === m.kind && x.number === m.number)
       if (!was && !known) return []
       const heir = was ? heirs.get(was) : lost.get(nameOf(known!))
-      if (heir?.number === m.number) return []
+      const quiet = heir?.number === m.number
+      if (quiet && !now.some((x) => x !== heir && x.kind === m.kind && x.number === m.number)) return []
       return [{
         ...at, text, kind: m.kind, loose: m.loose, now: heir?.number ?? null, pos: heir?.pos ?? null, row: (was ?? known!).row,
-        spot: heir ? null : place(was ? was.pos : known!.spot), words: heir ? '' : was ? wordsAt(old.doc, was.pos) : known!.words
+        spot: heir ? null : place(was ? was.pos : known!.spot), words: heir ? '' : was ? wordsAt(old.doc, was.pos) : known!.words, quiet
       }]
     })
   }
@@ -106,10 +120,10 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
         const counting = numbers(old) !== numbers(state)
         if (!list.length && !prev.list.length && !counting) return prev
         const { mapping } = tr
-        const more = list.some((x) => x.now !== null && !prev.list.some((y) => y.now === x.now && y.text === x.text && mapping.map(y.from, 1) === x.from))
+        const more = list.some((x) => !x.quiet && x.now !== null && !prev.list.some((y) => y.now === x.now && y.text === x.text && mapping.map(y.from, 1) === x.from))
         const byHand = !steps && tr.getMeta('addToHistory') !== false
         return {
-          list, news: prev.news + (more && byHand || !list.length && prev.list.length ? 1 : 0),
+          list, news: prev.news + (more && byHand || !loud(list).length && loud(prev.list).length ? 1 : 0),
           past: counting || list.length < prev.list.length ? [...prev.past, { doc: old.doc, list: prev.list }].slice(-PAST) : prev.past
         }
       }
@@ -117,7 +131,7 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
     view: () => ({
       update: (view, before) => {
         const [a, b] = [key.getState(before), key.getState(view.state)]
-        if (a && b && a !== b && a.news !== b.news) tell(...[false, true].map((loose) => b.list.filter((x) => x.now !== null && x.loose === loose).length) as [number, number])
+        if (a && b && a !== b && a.news !== b.news) tell(...[false, true].map((loose) => loud(b.list).filter((x) => x.now !== null && x.loose === loose).length) as [number, number])
       }
     })
   })

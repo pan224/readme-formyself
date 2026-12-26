@@ -1,4 +1,5 @@
 /** Sidebar: file tree, article list, outline and folder search. */
+import { MOST_LINKS } from '../../shared/addresses'
 import type { FileEntry, FileSummary, LinkHit, LinkTarget, PopupItem, SearchHit, Settings } from '../../shared/types'
 import { basename, dirname, isInside } from '../editor/paths'
 import type { DocLink } from '../editor/doc-links'
@@ -547,7 +548,7 @@ export class Sidebar {
     this.linked = new Map(all.map((x) => [x.path, x]))
     const { path } = this.card
     keepingRow(this.links, () => this.links.replaceChildren(
-      h('summary', { title: tr('提到本文的文档，和本文提到的文档', 'Documents that link here, and those this one links to') }, tr('相关文档', 'Linked documents'), h('small', null, String(all.length))),
+      h('summary', { title: tr('提到本文的文档，和本文提到的文档', 'Documents that link here, and those this one links to') }, tr('相关文档', 'Linked documents'), h('small', null, all.length + (this.linksIn.length > MOST_LINKS ? '+' : ''))),
       ...all.map((x) => {
         const lost = x.to.filter((y) => y.lost).length
         return h('div', { className: 'link-doc', data: { path: x.path } }, h('span', { className: 'file-name' }, x.name),

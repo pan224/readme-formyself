@@ -265,5 +265,5 @@ function nearest(id: string, all: string[]): string {
   const pairs = (s: string) => new Set([...s].map((c, i, l) => c + (l[i + 1] ?? '')))
   const own = pairs(id.toLowerCase())
   const best = all.map((x) => { const p = pairs(x); return { x, same: [...own].filter((q) => p.has(q)).length / Math.max(own.size, p.size, 1) } }).sort((a, b) => b.same - a.same)[0]
-  return best && best.same > 0.25 ? `，是不是 #${best.x}` : ''
+  return id === 'eq-?' ? '。这里引用的公式被删掉了，要么改指别的公式，要么去掉这句话' : best && best.same > 0.25 ? `，是不是 #${best.x}` : ''
 }

@@ -2,7 +2,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mapAddresses, type Around } from '../shared/addresses'
+import { mapAddresses, MOST_LINKS, type Around } from '../shared/addresses'
 import { chaptersOf, headingFor, outlineOf, outsideFences, readable, words } from '../shared/outline'
 import type { DocOutline, LinkHit, LinkPreview, LinkTarget } from '../shared/types'
 import { decode, isMarkdown, look as isThere, walk } from './files'
@@ -101,7 +101,7 @@ export async function linksTo(path: string, root: string, stop: AbortSignal): Pr
   const hits: LinkHit[] = []
   await through(root, stop, (path, { links }) => {
     if (path.toLowerCase() !== to) for (const { to: there, ...x } of links) if (there === to) hits.push({ path, ...x })
-    return hits.length <= 500
+    return hits.length <= MOST_LINKS
   })
   return stop.aborted ? [] : hits
 }

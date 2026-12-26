@@ -37,17 +37,29 @@ export function nameFigures(things: readonly Thing[], numbered: readonly Numbere
 }
 
 const even = (s: string): string => slug(s).replace(/-+/g, '-')
+/** What a list says about each word, found once for the list: there may be thousands of links to compare with it. The first counts. */
+function firstBy<T extends object>(word: (x: T) => string): (list: readonly T[], want: string) => T | undefined {
+  const known = new WeakMap<readonly T[], Map<string, T>>()
+  return (list, want) => {
+    let map = known.get(list)
+    if (!map) { known.set(list, map = new Map()); for (const x of list) { const w = word(x); if (!map.has(w)) map.set(w, x) } }
+    return map.get(want)
+  }
+}
+const headingById = firstBy<{ id: string }>((x) => x.id)
+const figureByName = firstBy<Named>((x) => x.name.toLowerCase())
+const figureLike = firstBy<Named>((x) => even(x.name))
 /** Where the part of an address after `#` leads. Exact names go first, then what is spelt a little differently. */
 export function leadTo<H extends { id: string; text: string }>(address: string, headings: readonly H[], named: readonly Named[]): { heading: H } | { figure: Named } | null {
   const want = readable(address).toLowerCase()
-  const exact = headings.find((x) => x.id === want)
+  const exact = headingById(headings, want) as H | undefined
   if (exact) return { heading: exact }
-  const figure = named.find((x) => x.name.toLowerCase() === want)
+  const figure = figureByName(named, want)
   if (figure) return { figure }
   const heading = headingFor(headings, address)
   if (heading) return { heading }
   const like = even(want)
-  const close = like ? named.find((x) => even(x.name) === like) : undefined
+  const close = like ? figureLike(named, like) : undefined
   return close ? { figure: close } : null
 }
 export const figureAt = (address: string, headings: readonly { id: string; text: string }[], named: readonly Named[]): Named | null => {
@@ -69,16 +81,24 @@ export interface FigureLink {
   before: string; after: string
 }
 const WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\d+(?:[-.]\d+)*)/iu
-const FORMULA = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?(\d+(?:[-.]\d+)*)\s?[)）]/iu
+const FORMULA = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?(\d+(?:[-.]\d+)*|\?)\s?[)）]/iu
+/** What stands for the number of a formula that is gone. Without it the link would lead to the one that has the number now. */
+export const GONE = '?'
 /** The number in the words of a link, `id` being where it leads. */
 function numberIn(words: string, id: string): { kind: NumberedKind; number: string; from: number; to: number } | null {
   const formula = /^eq-/i.test(id)
-  const f = FORMULA.exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*)$/.exec(words) : null)
+  const f = FORMULA.exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*|\?)$/.exec(words) : null)
   const w = f && formula ? null : WORDS.exec(words)
   if (w) { const to = w.index + w[0].length; return { kind: w[2] ? 'figure' : 'table', number: (w[1] ? '附' : '') + w[4], from: to - w[4].length, to } }
   if (!f) return null
-  const from = f.index + f[0].search(/\d/)
+  const from = f.index + f[0].search(/[\d?]/)
   return { kind: 'formula', number: f[1], from, to: from + f[1].length }
+}
+/** Which of these places, that go upwards, is the first at `from` or behind it. */
+function firstFrom(places: ArrayLike<number>, from: number): number {
+  let [low, high] = [0, places.length]
+  while (low < high) { const mid = (low + high) >> 1; if (places[mid] < from) low = mid + 1; else high = mid }
+  return low
 }
 const inBlock = perBlock((block, opts) => {
   const out: FigureLink[] = []
@@ -97,8 +117,8 @@ const inBlock = perBlock((block, opts) => {
           const w = numberIn(label, m[1])
           const words = start + x.openEnd
           prose ??= proseOf(raw, nodes)
-          const [a, b] = [prose.at.findIndex((p) => p >= x.openEnd), prose.at.findLastIndex((p) => p < x.closeStart)]
-          const [before, after] = a < 0 || b < a ? ['', ''] : context(prose, a, b + 1)
+          const [a, b] = [firstFrom(prose.at, x.openEnd), firstFrom(prose.at, x.closeStart)]
+          const [before, after] = b <= a ? ['', ''] : context(prose, a, b)
           const at = x.closeStart + m[0].length - m[1].length
           out.push({
             from: start + x.from, to: start + x.to, id: m[1], at: [start + at, start + at + m[1].length], text: label, before, after,
@@ -231,9 +251,10 @@ export function linkMentions(doc: PMNode, opts: InlineOptions, named: readonly N
 const REFS = /\\(eq)?ref\s*\{([^{}]*)\}/g
 /**
  * Writes the numbers that `\label` or LaTeX counts as `\tag{…}`, and `\eqref{…}` as links, so that other programs show the
- * same. Within formulas nothing can be a link, so there the number is all that is left.
+ * same. Within formulas nothing can be a link, so there the number is all that is left. `named`: the formulas by the names
+ * they have then.
  */
-export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { id: string }[], equations: Equations): { edits: Edit[]; formulas: number; links: number } {
+export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { id: string }[], equations: Equations): { edits: Edit[]; formulas: number; links: number; named: Named[] } {
   const edits: Edit[] = []
   let [formulas, links] = [0, 0]
   const lines = linesOf(equations)
@@ -291,5 +312,5 @@ export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { 
     if (last && last.from === e.from) out[out.length - 1] = { from: e.from, to: e.to, text: last.text + e.text }
     else out.push(e)
   }
-  return { edits: out, formulas, links }
+  return { edits: out, formulas, links, named: after }
 }

@@ -1,4 +1,6 @@
 /** Figures, tables and formulas that the text speaks of by numbers written by hand: a look at them, the way there, and numbers that follow. */
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
 const svg = (w, h, c) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#fff"/><circle cx="${w / 2}" cy="${h / 2}" r="${h / 3}" fill="${c}"/></svg>`
@@ -165,6 +167,16 @@ await suite('mentions', { files, open: 'a.md' }, {
     await put()
     await wait(t, () => /有 1 处可能要跟着改/.test(document.querySelector('.md-toast')?.textContent))
     assert.ok((await text()).includes('流程图 3。'))
+  },
+  'its button is gone with the document that it is about': async (t) => {
+    await t.load(MD)
+    await t.page.evaluate(() => { const { view } = window.__app.editor; const { doc, schema } = view.state; view.dispatch(view.state.tr.insert(doc.child(0).nodeSize, schema.nodes.paragraph.create(null, schema.text('![新图](a.svg)')))) })
+    await wait(t, () => /写的还是旧号/.test(document.querySelector('.md-toast')?.textContent))
+    writeFileSync(join(t.work, 'other.md'), '另一篇，见图 1。\n')
+    await t.page.evaluate((p) => window.__app.openPath(p, { newTab: true }), join(t.work, 'other.md'))
+    await wait(t, () => window.__app.tabs.length === 2 && !document.querySelector('.md-toast'))
+    await t.cmd('close')
+    await wait(t, () => window.__app.tabs.length === 1)
   },
   'the list changes them all by one button, and can be undone': async (t) => {
     await t.load(MD)

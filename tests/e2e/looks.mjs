@@ -140,5 +140,12 @@ await suite('looks', { files: { 'diagrams.md': diagrams, 'math.md': '行内 $a_1
     assert.match(cell.text, /2048/)
     assert.ok(Math.max(...cell.tops) - Math.min(...cell.tops) < cell.line / 2, JSON.stringify(cell))
     await t.shot('table-version')
+  },
+  'lists of forty levels are no wider than the page': async (t) => {
+    await t.load('# 深\n\n' + Array.from({ length: 40 }, (_x, i) => '  '.repeat(i) + `- 第 ${i + 1} 层`).join('\n') + '\n')
+    const [wide, room, steps] = await t.page.evaluate(() => { const c = document.getElementById('content'); const x = [...document.querySelectorAll('#write li > p')].map((p) => p.getBoundingClientRect().left); return [c.scrollWidth, c.clientWidth, x.slice(1).map((l, i) => Math.round(l - x[i]))] })
+    assert.equal(wide, room)
+    assert.ok(steps.slice(0, 7).every((x) => x === 30) && steps.every((x) => x > 0), String(steps))
+    await t.shot('deep-list')
   }
 })

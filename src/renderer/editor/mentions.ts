@@ -165,14 +165,20 @@ export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readon
     if (number) out.push({ kind: 'formula', number, written: shown, text: '', row: index, label, pos, counted })
   }
   const known = new Set(out.map((x) => `${x.kind} ${x.number}`))
+  const shown = things.filter((x) => x.kind === 'figure' || x.kind === 'table').sort((a, b) => a.pos - b.pos)
+  let first = 0
   doc.forEach((block, offset, index) => {
+    // From the block before to the one behind. To ask for the block of every figure would count through the document each time.
+    const [low, high] = [offset - (doc.maybeChild(index - 1)?.nodeSize ?? 0), offset + block.nodeSize + (doc.maybeChild(index + 1)?.nodeSize ?? 0)]
+    while (first < shown.length && shown[first].pos < low) first++
     for (const { kind, number, written, text, at } of inBlock(block, opts).captions) {
       const again = known.has(`${kind} ${number}`)
       if (again && !every) continue
       known.add(`${kind} ${number}`)
       // It belongs to what stands beside it: a picture above it, a table below it.
       const pos = offset + at
-      const near = things.filter((x) => (x.kind === kind || kind === 'table' && x.kind === 'figure' && x.pos > pos) && Math.abs(doc.resolve(x.pos).index(0) - index) <= 1)
+      const near: Thing[] = []
+      for (let i = first; i < shown.length && shown[i].pos < high; i++) if (shown[i].kind === kind || kind === 'table' && shown[i].kind === 'figure' && shown[i].pos > pos) near.push(shown[i])
       const distance = (x: Thing) => Math.abs(x.pos - pos) + (x.pos > pos === (kind === 'table') ? 0 : 1e6)
       const beside = near.sort((a, b) => distance(a) - distance(b))[0]?.pos
       if (!again || beside !== undefined && !out.some((x) => x.pos === beside)) out.push({ kind, number, written, text, pos: beside ?? pos, counted: false })

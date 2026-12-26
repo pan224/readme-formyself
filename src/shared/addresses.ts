@@ -2,6 +2,9 @@
 import { mapSrcset } from './sources'
 import { vcdIn } from './vcd-name'
 
+/** So many places that lead to a document are listed. */
+export const MOST_LINKS = 5000
+
 /** The same text, as long as before, with blanks in place of code and formulas: those show how a link is written, or look like one, and are none. */
 export function withoutCode(text: string): string {
   const blank = (s: string) => s.replace(/[^\r\n]/g, ' ')

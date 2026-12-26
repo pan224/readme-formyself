@@ -1,5 +1,5 @@
 import { history, redo, undo } from 'prosemirror-history'
-import { EditorState, type Transaction } from 'prosemirror-state'
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
 import { describe, expect, it, vi } from 'vitest'
 import { drawnBy } from '../../src/renderer/editor/diagrams'
 import { equationNumbers, equationsOf } from '../../src/renderer/editor/equation-numbers'
@@ -198,6 +198,35 @@ describe('When something is put in before them', () => {
     expect(e.text()).toBe('由式 (3) 得到。')
   })
 
+  it('is known while the number is written by which a new formula has the same one', () => {
+    const START = '$$\na \\tag{1}\n$$\n\n$$\nb \\tag{2}\n$$\n\n由式 (2) 和式 (1) 得。\n'
+    for (const steps of [1, 40]) {
+      const e = open(START)
+      const caret = (pos: number) => e.apply(e.state.tr.setSelection(TextSelection.create(e.state.doc, pos)))
+      const before = e.state.doc
+      const place = e.at('b ')
+      e.apply(e.state.tr.insert(place, read('$$\n\n$$').children))
+      caret(place + 1)
+      const letters = 'x \\tag{2}'
+      for (const c of steps === 1 ? [letters] : letters) {
+        // The editor closes the bracket at once, so the number is one from its first letter.
+        if (c === '{') { e.apply(e.state.tr.insertText('{}')); caret(e.state.selection.head - 1) }
+        else if (c === '}') caret(e.state.selection.head + 1)
+        else e.apply(e.state.tr.insertText(c))
+      }
+      expect(e.stale()).toEqual([])
+      caret(e.at('由式') + 1)
+      expect(e.state.doc.textContent).toBe('a \\tag{1}x \\tag{2}b \\tag{3}由式 (2) 和式 (1) 得。')
+      expect(e.stale()).toEqual(['式 (2)→3'])
+      while (e.undo()) { /* all the way */ }
+      expect(e.state.doc.eq(before)).toBe(true)
+      expect(e.stale()).toEqual([])
+      while (e.redo()) { /* and back */ }
+      expect(e.stale()).toEqual(['式 (2)→3'])
+      e.fix()
+      expect(e.text()).toBe('由式 (3) 和式 (1) 得。')
+    }
+  })
   it('at whatever is done, each one is known to mean what it meant', () => {
     let seed = Number(process.env.FUZZ_SEED ?? 1)
     const random = (k: number) => { seed = (seed * 48271 + 11) % 2147483647; return seed % k }

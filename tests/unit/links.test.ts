@@ -72,6 +72,10 @@ describe('the documents that link to one', () => {
     utimesSync(join(root, 'b.md'), 1e9, 1e9)
     expect(await names()).toEqual(['sub\\c.md:0'])
   })
+  it('are all found, however many there are', async () => {
+    for (let i = 0; i < 700; i++) writeFileSync(join(root, `${i}.md`), '见[总目录](总.md)。\n')
+    expect((await linksTo(join(root, '总.md'), root, new AbortController().signal)).length).toBe(700)
+  })
 })
 
 describe('where the links of a document lead', () => {

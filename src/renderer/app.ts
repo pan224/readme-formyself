@@ -547,30 +547,32 @@ export class App {
     if (this.reader?.on) { if (doc && !this.editor.view.state.doc.textContent) this.leaveReader(); else this.reader.changed() }
   }
 
-  private numbersNote: HTMLElement | null = null
+  /** A message whose button changes the document in view, and must not be there any more when that is another one. */
+  private aboutThis: HTMLElement | null = null
   /** A figure was put in or taken out, and the text speaks of those behind it by their old numbers. Nothing is changed unless somebody says so. */
   private tellNumbers(count: number, loose: number): void {
-    this.numbersNote?.remove()
-    this.numbersNote = null
+    this.aboutThis?.remove()
     // Those of which it is not sure that they mean a figure, one by one.
     const look = { label: tr('看看', 'Look'), run: () => { if (this.run('proofread')) this.proof.choose('number') } }
-    if (count) this.numbersNote = toast(tr(`后面的编号变了，文中有 ${count} 处写的还是旧号`, `The numbers behind it have changed; ${count} ${count > 1 ? 'places' : 'place'} in the text still ${count > 1 ? 'have' : 'has'} the old one`), {
+    if (count) this.aboutThis = toast(tr(`后面的编号变了，文中有 ${count} 处写的还是旧号`, `The numbers behind it have changed; ${count} ${count > 1 ? 'places' : 'place'} in the text still ${count > 1 ? 'have' : 'has'} the old one`), {
       label: tr('改过来', 'Update'), run: () => {
         this.editor.putRight('number', new Map(), () => false)
         this.proof.refresh()
-        if (loose) toast(tr(`改好了 ${count} 处，还有 ${loose} 处拿不准`, `${count} changed; ${loose} may mean something else`), look)
-        else toast(tr('改好了。换成链接，以后会自己跟着变', 'Changed. As links they would follow by themselves'), { label: tr('换成链接', 'Make links'), run: () => this.linkNumbers() }, 8000)
+        if (loose) this.aboutThis = toast(tr(`改好了 ${count} 处，还有 ${loose} 处拿不准`, `${count} changed; ${loose} may mean something else`), look)
+        else this.aboutThis = toast(tr('改好了。换成链接，以后会自己跟着变', 'Changed. As links they would follow by themselves'), { label: tr('换成链接', 'Make links'), run: () => this.linkNumbers() }, 8000)
       }
     }, 12_000)
-    else if (loose) this.numbersNote = toast(tr(`后面的编号变了，文中有 ${loose} 处可能要跟着改`, `The numbers behind it have changed; ${loose} ${loose > 1 ? 'places' : 'place'} in the text may have to follow`), look, 12_000)
+    else if (loose) this.aboutThis = toast(tr(`后面的编号变了，文中有 ${loose} 处可能要跟着改`, `The numbers behind it have changed; ${loose} ${loose > 1 ? 'places' : 'place'} in the text may have to follow`), look, 12_000)
   }
   /** Numbers written by hand become links, which say what they mean. */
   private linkNumbers(): void {
-    const { count, left, undo } = this.editor.linkNumbers()
+    const { count, left, formulas, undo } = this.editor.linkNumbers()
     this.proof.refresh()
     const rest = left ? tr(`；还有 ${left} 处拿不准，没有动`, `; ${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : ''
+    if (!count && this.editor.hasLabels()) { this.aboutThis = toast(tr('没有手写的图号可以换。公式的编号还是 LaTeX 的写法，别的编辑器不一定显示得出来', 'There are no numbers written by hand that could become links. The formulas have labels of LaTeX, which other editors may not show') + rest, { label: tr('换成通用写法', 'Write as \\tag'), run: () => this.spellNumbers() }, 8000); return }
     if (!count) { toast(left ? tr(`有 ${left} 处拿不准说的是不是本文的图，没有动`, `${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : tr('没有手写的图号可以换。认得准的才换，已经是链接的不用换。', 'There are no numbers written by hand that could become links.')); return }
-    toast(tr(`${count} 处换成了链接，编号以后自己跟着变${rest}`, `${count} ${count > 1 ? 'numbers are links now and follow' : 'number is a link now and follows'} by themselves${rest}`), { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; use Ctrl+Z')); this.proof.refresh() } }, 8000)
+    const also = formulas ? tr(`；${formulas} 个公式的编号改写成了 \\tag，别的编辑器也能显示`, `; ${formulas} ${formulas > 1 ? 'formulas have their numbers' : 'formula has its number'} as \\tag, which other editors show as well`) : ''
+    toast(tr(`${count} 处换成了链接，编号以后自己跟着变${also}${rest}`, `${count} ${count > 1 ? 'numbers are links now and follow' : 'number is a link now and follows'} by themselves${also}${rest}`), { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; use Ctrl+Z')); this.proof.refresh() } }, 8000)
   }
   /** `\label` and `\eqref` become what other programs show as well. */
   private spellNumbers(): void {
@@ -743,6 +745,7 @@ export class App {
 
   private async enter(tab: Tab): Promise<void> {
     this.tab = tab
+    this.aboutThis?.remove()
     this.wanted++
     this.setVersion(null)
     tab.used = ++this.clock
