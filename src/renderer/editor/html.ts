@@ -12,7 +12,7 @@ import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
 import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
-import { leadTo, nameFigures, type Named } from './figure-links'
+import { collectFigureLinks, figureAt, leadTo, nameFigures, type Named } from './figure-links'
 import { DIAGRAMS } from './diagrams'
 import { collectNumbered } from './mentions'
 import { collectThings } from './things'
@@ -217,14 +217,17 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   const equations = options.equations ?? collectEquations(doc, false)
   const o: HtmlOptions = { ...options, equations }
   const equationOf = finder(equations)
+  /** Names of formulas that links lead to, by their place. LaTeX has labels of its own, and gets no more than it needs. */
+  const names = new Map<number, string[]>()
   const formula = (tex: string): string => {
     const at = equationOf(tex)
-    const ids = o.standalone ? at?.plan.rows.flatMap((r) => r.labels).filter((l) => equations.labels.get(l)?.node === at.node).map(equationId) ?? [] : []
+    const own = at ? names.get(at.pos) ?? [] : []
+    const ids = o.standalone && at ? [...new Set([...o.latex ? [] : at.plan.rows.flatMap((r) => r.labels).filter((l) => equations.labels.get(l)?.node === at.node).map(equationId), ...own])] : []
     if (o.convert) {
       // Word has no numbers for formulas, so they are written beside them. LaTeX counts by itself, but only in an environment for that.
       const counts = !!at?.plan.plain && texOf(equations, at, tex) !== tex
       const body = !o.latex ? withRefs(texOf(equations, at, tex, (x) => ` \\qquad \\text{(${x})}`), equations.labels) : counts ? `\\begin{equation}\n${tex}\n\\end{equation}` : tex
-      return (o.latex ? [] : ids).reduce((html, id) => `<div id="${id}">${html}</div>`, `<p>${mathHtml(body, true, o)}</p>`) + '\n'
+      return ids.reduce((html, id) => `<div id="${id}">${html}</div>`, `<p>${mathHtml(body, true, o)}</p>`) + '\n'
     }
     const [first, ...more] = ids
     return `<div class="md-math-block"${first ? ` id="${first}"` : ''}>${more.map((id) => `<span id="${id}"></span>`).join('')}${renderMath(withRefs(texOf(equations, at, tex), equations.labels), true)}</div>\n`
@@ -251,7 +254,9 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   if (o.standalone) {
     const things = collectThings(doc, o.inline, { captions: true, diagrams: DIAGRAMS, equations })
     named.push(...nameFigures(things, collectNumbered(doc, o.inline, things, equations, true), headings))
+    const linked = o.latex ? new Set(collectFigureLinks(doc, o.inline).map((x) => figureAt(x.id, headings, named)?.name)) : null
     for (const { pos, kind, written, counted, name } of named) {
+      if (kind === 'formula') { if (!linked || linked.has(name)) names.set(pos, [...names.get(pos) ?? [], name]); continue }
       const $at = doc.resolve(pos)
       const above = kind === 'table' && !counted && $at.nodeBefore?.type === n.paragraph && $at.nodeBefore.textContent.replace(/[\s*_]/g, '').startsWith(written.replace(/\s/g, '')) ? $at.nodeBefore : null
       const node = above ?? $at.nodeAfter!

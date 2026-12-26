@@ -13,3 +13,5 @@ export interface LiveState {
 }
 /** Its meta is 'all' when settings or paths have changed, 'block' to look at the block with the caret again. */
 export const liveKey = new PluginKey<LiveState>('live-preview')
+/** Marks a change by which a command gives a formula a number: the others make room for it (`link-keeper.ts`). */
+export const numberingKey = 'number-formula'

@@ -492,7 +492,7 @@ await suite('toolbox', { files: { '其他/第二篇.md': '# 第二篇\n', 'chart
     const places = await list()
     assert.ok(places.includes('式 (1)') && places.includes('x=1') && !places.includes('第二篇'), places)
     await t.press('Enter')
-    assert.match(await t.text(), /一节。式 \\eqref\{eq:one\}$/m)
+    assert.match(await t.text(), /一节。\[式 \(1\)\]\(#eq-eq-one\)$/m)
     // Two brackets typed by hand offer both again.
     await t.type('，[[')
     const both = await list()

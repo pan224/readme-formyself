@@ -6,6 +6,7 @@ import { equationNumbers, equationsOf } from '../../src/renderer/editor/equation
 import { collectEquations } from '../../src/renderer/editor/equations'
 import type { InlineOptions } from '../../src/renderer/editor/inline'
 import { figureNumbers, type LiveContext } from '../../src/renderer/editor/live'
+import { linkKeeper } from '../../src/renderer/editor/link-keeper'
 import { mentionKeeper, staleMentions } from '../../src/renderer/editor/mention-keeper'
 import { collectMentions, collectNumbered, findNumbered, mentionIssues } from '../../src/renderer/editor/mentions'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
@@ -80,7 +81,7 @@ describe('Figures spoken of by a number', () => {
 describe('When something is put in before them', () => {
   const ctx = { pictures: () => ({ captions: true, paper: false }), inline: () => opts, settings: () => ({}) } as unknown as LiveContext
   const open = (text: string) => {
-    let state = EditorState.create({ doc: read(text), plugins: [history({ newGroupDelay: 0 }), figureNumbers(ctx), equationNumbers(() => false, () => {}), mentionKeeper(ctx, () => {})] })
+    let state = EditorState.create({ doc: read(text), plugins: [history({ newGroupDelay: 0 }), figureNumbers(ctx), equationNumbers(() => false, () => {}), mentionKeeper(ctx, () => {}), linkKeeper(ctx, { places: () => ({ headings: [], named: [] }), links: () => 'user' })] })
     const apply = (tr: Transaction) => { state = state.apply(tr) }
     const at = (words: string) => { let pos = -1; state.doc.descendants((x, p) => { if (pos < 0 && x.isTextblock && x.textContent.includes(words)) pos = p; return pos < 0 }); return pos }
     return {
@@ -100,6 +101,16 @@ describe('When something is put in before them', () => {
   }
   const DOC = `${pictures(3)}\n\n见图 1、图 2 和**图 3**(b)。`
 
+  it('formulas with numbers of their own that count are followed as well', () => {
+    const e = open('$$\na \\tag{1}\n$$\n\n$$\nb \\tag{2}\n$$\n\n由式 (2) 和式 (1) 得。\n')
+    e.insert('$$\nx \\tag{1}\n$$', 'b ')
+    expect(e.state.doc.textContent).toBe('a \\tag{1}x \\tag{2}b \\tag{3}由式 (2) 和式 (1) 得。')
+    expect(e.stale()).toEqual(['式 (2)→3'])
+    e.fix()
+    expect(e.state.doc.textContent).toContain('由式 (3) 和式 (1) 得。')
+    undo(e.state, e.apply); undo(e.state, e.apply)
+    expect([e.state.doc.textContent, e.stale()]).toEqual(['a \\tag{1}b \\tag{2}由式 (2) 和式 (1) 得。', []])
+  })
   it('those behind it can follow', () => {
     const e = open(DOC)
     e.insert('![照片 新](new.png)', '照片 乙')

@@ -66,6 +66,8 @@ await suite('keyboard', { files, open: 'a.md', settings: { sidebarVisible: true,
     assert.ok((await now()).sel)
     // From within a piece of code as well.
     await t.caret('let x', 2)
+    // The code scrolls to its caret in the next frame, and no finger is faster than that.
+    await t.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     const inCode = await now()
     await t.press('PageDown')
     assert.ok(Math.abs((await now()).top - inCode.top - page) < 1.5)

@@ -8,7 +8,7 @@ import katex from 'katex'
 import 'katex/contrib/mhchem'
 import type { Node as PMNode } from 'prosemirror-model'
 import { DIAGRAMS } from '../renderer/editor/diagrams'
-import { collectEquations, equationId, texOf, withRefs } from '../renderer/editor/equations'
+import { collectEquations, equationId, tagsOf, texOf, withRefs } from '../renderer/editor/equations'
 import { collectHeadings } from '../renderer/editor/headings'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from '../renderer/editor/inline'
 import { leadTo, linkIssues, nameFigures } from '../renderer/editor/figure-links'
@@ -91,7 +91,7 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
     if (!href) { say('error', line, picture ? '图片没有地址' : '链接没有地址'); return }
     if (href.startsWith('#')) {
       const id = decoded(href.slice(1))
-      if (!leadTo(id, headings, named) && ![...equations.labels.keys()].some((l) => equationId(l) === id)) say('error', line, `没有叫“#${id}”的标题或图注${nearest(id, [...headings.map((x) => x.id), ...named.map((x) => x.name)])}`)
+      if (!leadTo(id, headings, named) && ![...equations.labels.keys()].some((l) => equationId(l) === id)) say('error', line, `没有叫“#${id}”的标题、图注或公式编号${nearest(id, [...headings.map((x) => x.id), ...named.map((x) => x.name)])}`)
       return
     }
     if (/^(?:[a-z][a-z\d+.-]+:|\/\/)/i.test(href)) { if (/^file:/i.test(href)) say('warn', line, `绝对路径换台电脑就失效，写相对路径：${href.slice(0, 80)}`); return }
@@ -233,6 +233,8 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
   }
 
   // The document as a whole.
+  const tags = new Set<string>()
+  for (const { from, number } of tagsOf(equations).list) { if (tags.has(number)) say('warn', lineAt(from), `公式编号 \\tag{${number}} 用了两次，链接只会指向第一个`); tags.add(number) }
   const labels = new Set<string>()
   for (const { pos: p, plan } of equations.list) for (const label of plan.rows.flatMap((r) => r.labels)) { if (labels.has(label)) say('error', lineAt(p + 1), `\\label{${label}} 用了两次，引用只会指向第一个`); labels.add(label) }
   for (const [label, p] of notes) if (!cited.has(label)) say('warn', lineAt(p), `脚注 [^${label}] 没有在正文里引用`)

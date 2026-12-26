@@ -87,14 +87,16 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await list(t)
     await t.press('Enter')
     assert.equal(await said(t, '看这里'), '看这里[图 2](#通路)，见[图 1](#整机)。')
-    // A formula gets the label that it needs, in the same step.
-    await t.type('，由[[式')
+    // A formula gets the number that it needs, in the same step, and in a way that other programs show as well.
+    await t.type('，由公式[[')
     await list(t)
+    await t.type('mc')
+    await wait(t, () => [...document.querySelectorAll('.md-suggest')].some((x) => !x.hidden && x.textContent.includes('mc^2')))
     await t.press('Enter')
-    assert.equal(await said(t, '看这里'), '看这里[图 2](#通路)，见[图 1](#整机)，由式 \\eqref{eq:1}。')
-    assert.ok((await t.text()).includes('E = mc^2 \\label{eq:1}\n'))
+    assert.equal(await said(t, '看这里'), '看这里[图 2](#通路)，见[图 1](#整机)，由[公式 (1)](#eq-1)。')
+    assert.ok((await t.text()).includes('E = mc^2 \\tag{1}\n'))
     await t.press('Control+z')
-    assert.ok(!(await t.text()).includes('label'))
+    assert.ok(!(await t.text()).includes('tag'))
   },
   'a figure put in before them: the links follow without a word, and the rest stays as it was written': async (t) => {
     await t.load(MD)
@@ -142,7 +144,7 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.shot('figure-links-menu')
     await t.page.locator('.menu-item', { hasText: '把手写的图号换成链接' }).click()
     await wait(t, () => document.querySelector('.md-toast'))
-    const now = text.replace('看图 2 和表 1，说的是式 (1)。', '看[图 2](#通路) 和[表 1](#占用)，说的是式 \\eqref{eq:1}。').replace('\\tag{1}', '\\tag{1} \\label{eq:1}').replace('LUT，见图 1 ', 'LUT，见[图 1](#整机) ')
+    const now = text.replace('看图 2 和表 1，说的是式 (1)。', '看[图 2](#通路) 和[表 1](#占用)，说的是[式 (1)](#eq-1)。').replace('LUT，见图 1 ', 'LUT，见[图 1](#整机) ')
     assert.equal(await t.text(), now)
     assert.match(await t.page.textContent('.md-toast'), /4 处换成了链接.*1 处拿不准/)
     await t.shot('figure-links-made')
@@ -151,6 +153,44 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.load('没有\n')
     await t.cmd('linkNumbers')
     assert.match(await t.page.textContent('.md-toast'), /没有手写的图号/)
+  },
+  'formulas keep counting, wherever one is put in, and the links follow': async (t) => {
+    const text = '见[式 (1)](#eq-1)、[式 (2)](#eq-2)。\n\n$$\na=b \\tag{1}\n$$\n\n中间\n\n$$\nc=d \\tag{2}\n$$\n\n末尾\n'
+    await t.load(text)
+    // Hovering shows the formula.
+    await link(t, '式 (2)').hover()
+    await wait(t, () => !document.querySelector('.link-peek').hidden && document.querySelector('.peek-page').shadowRoot.querySelector('.katex'))
+    assert.match(await t.page.textContent('.peek-title'), /公式 \(2\)/)
+    await t.shot('figure-links-formula')
+    await away(t)
+    // Written by hand between the two, with a number that is taken: the other one makes room once this is done.
+    await t.caret('中间', 2)
+    await t.press('Enter')
+    await t.page.keyboard.type('$$')
+    await t.press('Enter')
+    await t.page.keyboard.type('x=y \\tag{2')
+    await t.page.waitForTimeout(150)
+    assert.ok((await t.text()).includes('c=d \\tag{2}') && (await t.text()).includes('[式 (2)](#eq-2)'), await t.text())
+    await t.caret('末尾', 1)
+    await wait(t, () => window.__app.editor.getText().includes('c=d \\tag{3}'))
+    const now = text.replace('c=d \\tag{2}', 'c=d \\tag{3}').replace('[式 (2)](#eq-2)', '[式 (3)](#eq-3)').replace('中间\n', () => '中间\n\n$$\nx=y \\tag{2}\n$$\n')
+    assert.equal(await t.text(), now)
+    await wait(t, () => [...document.querySelectorAll('#write .md-math-block .katex-tag')].map((x) => x.textContent.replace(/[^\d()]/g, '')).join() === '(1),(2),(3)')
+    for (let i = 0; i < 20 && await t.text() !== text; i++) await t.press('Control+z')
+    assert.equal(await t.text(), text)
+  },
+  'labels of LaTeX become numbers that every program shows': async (t) => {
+    const text = '由式 \\eqref{eq:a} 得。\n\n$$\nE = mc^2 \\label{eq:a}\n$$\n\n* 星\n'
+    await t.load(text)
+    await t.page.locator('.menu-name', { hasText: '格式' }).click()
+    await t.page.locator('.menu-item', { hasText: '公式编号换成通用写法' }).click()
+    await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('1 个公式的编号写成了 \\tag，1 处引用换成了链接'))
+    assert.equal(await t.text(), '由[式 (1)](#eq-1) 得。\n\n$$\nE = mc^2 \\tag{1}\n$$\n\n* 星\n')
+    await t.page.click('.md-toast button')
+    assert.equal(await t.text(), text)
+    await t.load('$$\nx \\tag{1}\n$$\n')
+    await t.cmd('spellNumbers')
+    await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('不用换'))
   },
   'a wrong number in a link is found by proofreading': async (t) => {
     await t.load(MD.replace('见[图 2]', '见[图 7]'))
@@ -161,12 +201,12 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.press('F7')
   },
   'exported pages have the places that they lead to': async (t) => {
-    await t.load(MD)
+    await t.load(MD.replace('看这里', '看[式 (1)](#eq-1)这里').replace('mc^2', 'mc^2 \\tag{1}'))
     const out = join(t.work, 'out.html')
     await t.saveTo(out)
     await t.cmd('export', 'html')
     await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('已导出'))
     const page = readFileSync(out, 'utf8')
-    for (const x of ['<a href="#通路">图 2</a>', '<a href="#占用">表 1</a>', '<p id="通路">', '<p id="占用">表 1 占用</p>', '<h2 id="后面">']) assert.ok(page.includes(x), x)
+    for (const x of ['<a href="#通路">图 2</a>', '<a href="#占用">表 1</a>', '<p id="通路">', '<p id="占用">表 1 占用</p>', '<h2 id="后面">', '<a href="#eq-1">式 (1)</a>', '<div class="md-math-block" id="eq-1">']) assert.ok(page.includes(x), x)
   }
 })

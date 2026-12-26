@@ -492,7 +492,7 @@ export class App {
       },
       within: (address, words) => {
         const to = this.editor.leadsTo(address)
-        const said = /[图表]\s?(\d[\d.-]*)/.exec(words)?.[1]
+        const said = /(?:[图表]\s?|[(（]\s?)(\d[\d.-]*)/.exec(words)?.[1]
         const none = async () => ({ text: '', html: '' })
         if (!to) return { name: '', note: tr(`没有叫“${readable(address)}”的标题或图注`, `There is no heading or caption “${readable(address)}”`), html: none }
         if ('heading' in to) return { name: to.heading.text, note: '', html: none }
@@ -571,6 +571,13 @@ export class App {
     const rest = left ? tr(`；还有 ${left} 处拿不准，没有动`, `; ${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : ''
     if (!count) { toast(left ? tr(`有 ${left} 处拿不准说的是不是本文的图，没有动`, `${left} may mean something else and ${left > 1 ? 'were' : 'was'} left alone`) : tr('没有手写的图号可以换。认得准的才换，已经是链接的不用换。', 'There are no numbers written by hand that could become links.')); return }
     toast(tr(`${count} 处换成了链接，编号以后自己跟着变${rest}`, `${count} ${count > 1 ? 'numbers are links now and follow' : 'number is a link now and follows'} by themselves${rest}`), { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; use Ctrl+Z')); this.proof.refresh() } }, 8000)
+  }
+  /** `\label` and `\eqref` become what other programs show as well. */
+  private spellNumbers(): void {
+    const { formulas, links, undo } = this.editor.spellNumbers()
+    this.proof.refresh()
+    if (!formulas && !links) { toast(tr('公式编号已经是通用的写法，不用换。', 'The numbers of the formulas are written so that every program reads them already.')); return }
+    toast(tr(`${formulas} 个公式的编号写成了 \\tag${links ? `，${links} 处引用换成了链接` : ''}`, `${formulas} numbers written as \\tag${links ? `, ${links} references as links` : ''}`), { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; use Ctrl+Z')); this.proof.refresh() } }, 8000)
   }
   private historySoon = debounce(() => void this.listVersions(), 500, 2000)
   private tellState(): void {
@@ -1505,6 +1512,7 @@ export class App {
       toast(tr('还没有可以引用的：单独成段、写了说明的图片，“表 1 …”这样有标题的表格，和公式块。', 'There is nothing to refer to yet: pictures with a caption in a paragraph of their own, tables with a title like “Table 1 …”, and math blocks.'), undefined, 6000)
     }),
     linkNumbers: this.visual(() => this.linkNumbers()),
+    spellNumbers: this.visual(() => this.spellNumbers()),
     docLink: this.visual(() => this.hold(this.linkDocument())),
     underline: this.html('u', 'ins'),
     // With the Markdown extension turned off, fall back to HTML that every renderer understands.

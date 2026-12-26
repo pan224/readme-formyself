@@ -1,11 +1,13 @@
 /**
- * Figures and tables as places that a link can lead to: `[图 2](#探头浸入的深度)`. Their name is made of their caption, as
- * that of a heading is made of its words. Pure, without a browser; `link-keeper.ts` keeps such links in step.
+ * Figures, tables and formulas as places that a link can lead to: `[图 2](#探头浸入的深度)`, `[式 (2)](#eq-2)`. The name of
+ * a figure is made of its caption, as that of a heading is made of its words, and that of a formula of its number. Pure,
+ * without a browser; `link-keeper.ts` keeps such links in step. Other programs show the words of the link, while of
+ * `\\eqref{…}` they show the source, and KaTeX shows no formula at all that has a `\\label` in it.
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
 import { headingFor, readable, slug } from '../../shared/outline'
-import { equationAt, type Equations } from './equations'
+import { equationId, linesOf, numberFor, withoutBrackets, type Equations } from './equations'
 import type { Heading } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { collectMentions, numberIssue, type Numbered, type NumberedKind, type Stale } from './mentions'
@@ -15,17 +17,18 @@ import { context, proseOf } from './proof'
 import { n } from './schema'
 import type { Thing } from './things'
 
-/** A figure or table. Its number is empty while pictures are not numbered. */
+/** A figure, table or line of a formula. The number of a picture is empty while they are not numbered. */
 export interface Named extends Numbered { name: string }
 
 /** All that a link can lead to, in the order of the document. Two with the same words are told apart as headings are. */
 export function nameFigures(things: readonly Thing[], numbered: readonly Numbered[], headings: readonly { id: string }[]): Named[] {
-  const found = numbered.filter((x) => x.kind !== 'formula')
+  // `\tag{*}` has nothing to be called by.
+  const found = numbered.filter((x) => x.kind !== 'formula' || /[\p{L}\p{N}]/u.test(x.label ?? x.number))
   const known = new Set(found.map((x) => `${x.kind} ${x.pos}`))
   for (const x of things) if (x.captioned && x.kind === 'figure' && !known.has(`figure ${x.pos}`)) found.push({ kind: 'figure', number: '', written: '', text: x.text, pos: x.pos, counted: false })
   const taken = new Set(headings.map((x) => x.id))
   return found.sort((a, b) => a.pos - b.pos).map((x) => {
-    const base = slug(x.text) || slug(x.written) || x.kind
+    const base = x.kind === 'formula' ? equationId(x.label ?? x.number) : slug(x.text) || slug(x.written) || x.kind
     let name = base
     for (let i = 1; taken.has(name); i++) name = `${base}-${i}`
     taken.add(name)
@@ -39,7 +42,7 @@ export function leadTo<H extends { id: string; text: string }>(address: string, 
   const want = readable(address).toLowerCase()
   const exact = headings.find((x) => x.id === want)
   if (exact) return { heading: exact }
-  const figure = named.find((x) => x.name === want)
+  const figure = named.find((x) => x.name.toLowerCase() === want)
   if (figure) return { figure }
   const heading = headingFor(headings, address)
   if (heading) return { heading }
@@ -58,7 +61,7 @@ export interface FigureLink {
   /** What stands after `#`, as it is written. */
   id: string
   at: [number, number]
-  /** A number of a figure or table among its words. */
+  /** A number of a figure, table or formula among its words. */
   kind?: NumberedKind
   number?: string
   digits?: [number, number]
@@ -66,6 +69,17 @@ export interface FigureLink {
   before: string; after: string
 }
 const WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\d+(?:[-.]\d+)*)/iu
+const FORMULA = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?(\d+(?:[-.]\d+)*)\s?[)）]/iu
+/** The number in the words of a link, `id` being where it leads. */
+function numberIn(words: string, id: string): { kind: NumberedKind; number: string; from: number; to: number } | null {
+  const formula = /^eq-/i.test(id)
+  const f = FORMULA.exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*)$/.exec(words) : null)
+  const w = f && formula ? null : WORDS.exec(words)
+  if (w) { const to = w.index + w[0].length; return { kind: w[2] ? 'figure' : 'table', number: (w[1] ? '附' : '') + w[4], from: to - w[4].length, to } }
+  if (!f) return null
+  const from = f.index + f[0].search(/\d/)
+  return { kind: 'formula', number: f[1], from, to: from + f[1].length }
+}
 const inBlock = perBlock((block, opts) => {
   const out: FigureLink[] = []
   const look = (node: PMNode, base: number) => {
@@ -80,15 +94,15 @@ const inBlock = perBlock((block, opts) => {
           if (!m || !x.href?.startsWith('#')) continue
           const start = base + 1
           const label = raw.slice(x.openEnd, x.closeStart)
-          const w = WORDS.exec(label)
-          const end = w ? x.openEnd + w.index + w[0].length : 0
+          const w = numberIn(label, m[1])
+          const words = start + x.openEnd
           prose ??= proseOf(raw, nodes)
           const [a, b] = [prose.at.findIndex((p) => p >= x.openEnd), prose.at.findLastIndex((p) => p < x.closeStart)]
           const [before, after] = a < 0 || b < a ? ['', ''] : context(prose, a, b + 1)
           const at = x.closeStart + m[0].length - m[1].length
           out.push({
             from: start + x.from, to: start + x.to, id: m[1], at: [start + at, start + at + m[1].length], text: label, before, after,
-            ...(w && { kind: w[2] ? 'figure' as const : 'table' as const, number: (w[1] ? '附' : '') + w[4], digits: [start + end - w[4].length, start + end] as [number, number] })
+            ...(w && { kind: w.kind, number: w.number, digits: [words + w.from, words + w.to] as [number, number] })
           })
         } else visit(x.children)
       }
@@ -116,6 +130,7 @@ export function numberEdit(x: FigureLink, to: Named): Edit[] {
   return [{ from: x.digits![0], to: x.digits![1], text: to.number.replace(/^附/, '') }]
 }
 
+const called = (x: Named): string => (x.kind === 'formula' ? tr('式', 'Eq.') + ' ' : '') + x.written
 /** Links that say another number than what they lead to has. */
 export function linkIssues(doc: PMNode, opts: InlineOptions, headings: readonly Heading[], named: readonly Named[]): Issue[] {
   return collectFigureLinks(doc, opts).flatMap((x) => {
@@ -124,7 +139,7 @@ export function linkIssues(doc: PMNode, opts: InlineOptions, headings: readonly 
     const edits = numberEdit(x, to)
     const by = x.digits![0] - x.from - 1
     const now = edits.length ? x.text.slice(0, by) + edits[0].text + x.text.slice(by + x.digits![1] - x.digits![0]) : x.text
-    return [numberIssue({ ...x, loose: false }, { edits, now, why: tr(`这个链接指向的是${to.written}`, `This link leads to ${to.written}`) })]
+    return [numberIssue({ ...x, loose: false }, { edits, now, why: tr(`这个链接指向的是${called(to)}`, `This link leads to ${called(to)}`) })]
   })
 }
 
@@ -132,10 +147,10 @@ export function linkIssues(doc: PMNode, opts: InlineOptions, headings: readonly 
 export function freeLabel({ labels }: Equations, more: ReadonlySet<string> = new Set()): string {
   for (let i = 1; ; i++) if (!labels.has(`eq:${i}`) && !more.has(`eq:${i}`)) return `eq:${i}`
 }
-/** Where in the text of a formula a label for one of its lines goes. */
-const labelPlace = (tex: string, row: { from: number; end: number }): number => row.from + tex.slice(row.from, row.end).trimEnd().length
-/** ` \label{…}`, which must not become part of a remark. */
-const labelText = (tex: string, at: number, label: string): string => (/(?<!\\)%/.test(tex.slice(tex.lastIndexOf('\n', at - 1) + 1, at)) ? '\n' : ' ') + `\\label{${label}}`
+/** Where in the text of a formula a number or label for one of its lines goes. */
+const addPlace = (tex: string, row: { from: number; end: number }): number => row.from + tex.slice(row.from, row.end).trimEnd().length
+/** With what parts it from the rest: it must not become part of a remark. */
+const addText = (tex: string, at: number, text: string): string => (/(?<!\\)%/.test(tex.slice(tex.lastIndexOf('\n', at - 1) + 1, at)) ? '\n' : ' ') + text
 
 /** Something that can be referred to, and what is written for it. */
 export interface Reference {
@@ -147,47 +162,48 @@ export interface Reference {
   text: string
   sign: string
   pos: number
-  /** A formula needs a name before one can refer to it. */
+  /** A formula needs a number before one can refer to it. */
   also?: Edit
 }
 export function collectReferences(named: readonly Named[], equations: Equations): Reference[] {
-  const out: Reference[] = named.map((x) => ({
+  const out: Reference[] = named.filter((x) => x.kind !== 'formula').map((x) => ({
     kind: x.kind, label: x.written || x.text, detail: x.written ? x.text : '', pos: x.pos, sign: x.written.replace(/\s*\d.*$/s, ''), text: `[${(x.written || x.text).replace(/[[\]\\]/g, '\\$&')}](#${x.name})`
   }))
   const sign = tr('式', 'Eq.')
-  for (const { pos, node, plan, start } of equations.list) {
+  const lines = linesOf(equations)
+  // Where labels count, or lines that LaTeX counts, a number written by hand would be one too many.
+  const counting = lines.some((x) => x.counted)
+  for (const { pos, node, plan, row, index, shown, next } of lines) {
     const tex = node.textContent
-    if (!tex.trim()) continue
-    let next = start
-    for (const r of plan.rows) {
-      const counted = r.own === undefined && !r.silent && (r.counts || r.labels.length > 0 || equations.all && plan.plain)
-      const shown = r.own ?? (counted ? `(${next++})` : '')
-      // A line of `align*` has none on purpose.
-      if (!shown && (!plan.plain || r.silent)) continue
-      const known = r.labels.find((l) => equations.labels.get(l)?.pos === pos)
-      const label = known ?? freeLabel(equations)
-      const at = labelPlace(tex, r)
-      out.push({
-        kind: 'formula', label: shown ? `${sign} ${shown}` : sign, pos, sign, text: `${sign} \\eqref{${label}}`,
-        detail: tex.slice(r.from, r.end).replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60),
-        ...(known === undefined && { also: { from: pos + 1 + at, to: pos + 1 + at, text: labelText(tex, at, label) } })
-      })
-    }
+    // A line of `align*` has none on purpose.
+    if (!tex.trim() || !shown && (!plan.plain || row.silent)) continue
+    const detail = tex.slice(row.from, row.end).replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    const name = shown && named.find((x) => x.kind === 'formula' && x.pos === pos && x.row === index)?.name
+    if (name) out.push({ kind: 'formula', label: `${sign} ${shown}`, pos, sign, detail, text: `[${sign} ${shown}](#${name})` })
+    if (shown) continue
+    const label = freeLabel(equations)
+    const number = counting ? String(next) : numberFor(equations, pos)
+    const at = addPlace(tex, row)
+    out.push({
+      kind: 'formula', label: sign, pos, sign, detail, text: `[${sign} (${number})](#${equationId(counting ? label : number)})`,
+      also: { from: pos + 1 + at, to: pos + 1 + at, text: addText(tex, at, counting ? `\\label{${label}}` : `\\tag{${number}}`) }
+    })
   }
   return out.sort((a, b) => a.pos - b.pos)
 }
 
-/** The first or only number in brackets, as formulas are spoken of. */
-const BRACKETS = /[(（]\s?\d+(?:[-.]\d+)*\s?[)）]$/
+/** Whether the text would read as a link to `href` from `from` to `to`. */
+function readsAsLink(text: string, opts: InlineOptions, from: number, to: number, href: string): boolean {
+  const has = (list: InlineNode[]): boolean => list.some((x) => x.from === from && x.to === to && x.type === 'link' && x.href === href || has(x.children))
+  return has(parseInline(text, opts))
+}
 /**
  * Turns numbers written by hand into links, where it is certain what they mean. `left`: how many may mean something else.
  * Each is read again as it would be written, and left alone if that is no link.
  */
-export function linkMentions(doc: PMNode, opts: InlineOptions, named: readonly Named[], numbered: readonly Numbered[], equations: Equations, stale: readonly (Stale & { pos: number | null })[] = []): { edits: Edit[]; count: number; left: number } {
+export function linkMentions(doc: PMNode, opts: InlineOptions, named: readonly Named[], numbered: readonly Numbered[], stale: readonly (Stale & { pos: number | null })[] = []): { edits: Edit[]; count: number; left: number } {
   const edits: Edit[] = []
   let [count, left] = [0, 0]
-  /** Labels for formulas that had none, by their place. */
-  const made = new Map<number, string>()
   for (const m of collectMentions(doc, opts)) {
     const old = stale.find((x) => x.from === m.from && x.to === m.to)
     if (old ? old.now === null : m.foreign) continue
@@ -202,34 +218,78 @@ export function linkMentions(doc: PMNode, opts: InlineOptions, named: readonly N
     // Two may have the same number, one counted and one written by hand.
     if (m.loose || m.unsure || !old && named.some((x) => x.kind === m.kind && x.number === number && x.pos !== to.pos)) { left++; continue }
     const words = m.text.slice(0, m.digits[0] - m.from) + number.replace(/^附/, '') + m.text.slice(m.digits[1] - m.from)
-    let edit: Edit
-    let reads: (x: InlineNode) => boolean
-    if (m.kind === 'formula') {
-      const eq = equationAt(equations, to.pos)
-      const row = eq?.plan.rows[to.row ?? 0]
-      const cut = BRACKETS.exec(words)
-      if (!eq || !row || !cut) continue
-      let label = row.labels.find((l) => equations.labels.get(l)?.pos === to.pos) ?? made.get(to.pos * 100 + to.row!)
-      if (!label) {
-        label = freeLabel(equations, new Set(made.values()))
-        made.set(to.pos * 100 + to.row!, label)
-        const at = labelPlace(eq.node.textContent, row)
-        edits.push({ from: to.pos + 1 + at, to: to.pos + 1 + at, text: labelText(eq.node.textContent, at, label) })
-      }
-      edit = { from: m.from + m.text.search(BRACKETS), to: m.to, text: `\\eqref{${label}}` }
-      reads = (x) => x.type === 'ref' && x.value === label
-    } else {
-      const { name } = named.find((x) => x.kind === to.kind && x.pos === to.pos && x.number === to.number) ?? {}
-      if (!name) continue
-      edit = { from: m.from, to: m.to, text: `[${words}](#${name})` }
-      reads = (x) => x.type === 'link' && x.href === '#' + name
-    }
-    const start = $at.start()
-    const after = raw.slice(0, edit.from - start) + edit.text + raw.slice(edit.to - start)
-    const has = (list: InlineNode[]): boolean => list.some((x) => x.from === edit.from - start && x.to === x.from + edit.text.length && reads(x) || has(x.children))
-    if (!has(parseInline(after, opts))) continue
-    edits.push(edit)
+    const { name } = named.find((x) => x.kind === to.kind && x.pos === to.pos && x.number === to.number) ?? {}
+    if (!name) continue
+    const text = `[${words}](#${name})`
+    if (!readsAsLink(raw.slice(0, a) + text + raw.slice(b), opts, a, a + text.length, '#' + name)) continue
+    edits.push({ from: m.from, to: m.to, text })
     count++
   }
   return { edits: edits.sort((a, b) => a.from - b.from), count, left }
+}
+
+const REFS = /\\(eq)?ref\s*\{([^{}]*)\}/g
+/**
+ * Writes the numbers that `\label` or LaTeX counts as `\tag{…}`, and `\eqref{…}` as links, so that other programs show the
+ * same. Within formulas nothing can be a link, so there the number is all that is left.
+ */
+export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { id: string }[], equations: Equations): { edits: Edit[]; formulas: number; links: number } {
+  const edits: Edit[] = []
+  let [formulas, links] = [0, 0]
+  const lines = linesOf(equations)
+  const after = nameFigures([], lines.flatMap(({ pos, index, shown }): Numbered[] => (shown ? [{ kind: 'formula', number: withoutBrackets(shown), written: shown, text: '', row: index, pos, counted: false }] : [])), headings)
+  const target = (label: string) => {
+    const line = lines.find((x) => x.row.labels.includes(label) && x.pos === equations.labels.get(label)?.pos)
+    const to = line && after.find((x) => x.pos === line.pos && x.row === line.index)
+    return line && to && { shown: line.shown, bare: withoutBrackets(line.shown), name: to.name }
+  }
+  const inFormula = (tex: string, at: number) => {
+    for (const m of tex.matchAll(REFS)) { const to = target(m[2].trim()); if (to) edits.push({ from: at + m.index, to: at + m.index + m[0].length, text: `\\text{${m[1] ? to.shown : to.bare}}` }) }
+  }
+  for (const { pos, node, plan, row, index, counted, shown } of lines) {
+    const tex = node.textContent
+    const start = pos + 1
+    if (!index) {
+      for (const [a, b] of plan.cut) edits.push({ from: start + a - /[ \t]*$/.exec(tex.slice(0, a))![0].length, to: start + b, text: '' })
+      inFormula(tex, start)
+    }
+    if (counted) {
+      let at = addPlace(tex, row)
+      // Where only the label stood behind it there is nothing now.
+      for (let cut; (cut = plan.cut.find(([, b]) => b === at));) at = cut[0] - /\s*$/.exec(tex.slice(row.from, cut[0]))![0].length
+      edits.push({ from: start + at, to: start + at, text: addText(tex, at, `\\tag{${withoutBrackets(shown)}}`) })
+    }
+    if (counted || row.labels.length) formulas++
+  }
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock || node.type.spec.code) return !node.isTextblock
+    const raw = node.textContent
+    if (!/\\(?:eq)?ref/.test(raw)) return false
+    const look = (list: InlineNode[], inLink = false) => {
+      for (const x of list) {
+        if (x.type === 'math') inFormula(raw.slice(x.openEnd, x.closeStart), pos + 1 + x.openEnd)
+        else if (x.type === 'ref') {
+          const to = target(x.value!)
+          if (!to) continue
+          const word = x.display ? /(?:公?式|方程|(?<![A-Za-z])(?:Eq\.|Equation))[ ~]?$/i.exec(raw.slice(0, x.from))?.[0] ?? '' : ''
+          const from = x.from - word.length
+          const shown = x.display ? to.shown : to.bare
+          const text = `[${word}${shown}](#${to.name})`
+          const link = !inLink && readsAsLink(raw.slice(0, from) + text + raw.slice(x.to), opts, from, from + text.length, '#' + to.name)
+          if (link) links++
+          edits.push(link ? { from: pos + 1 + from, to: pos + 1 + x.to, text } : { from: pos + 1 + x.from, to: pos + 1 + x.to, text: shown })
+        } else look(x.children, inLink || x.type === 'link')
+      }
+    }
+    look(parseInline(raw, opts))
+    return false
+  })
+  const out: Edit[] = []
+  for (const e of edits.sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const last = out.at(-1)
+    // A number that stands where the label stood is one change with it.
+    if (last && last.from === e.from) out[out.length - 1] = { from: e.from, to: e.to, text: last.text + e.text }
+    else out.push(e)
+  }
+  return { edits: out, formulas, links }
 }

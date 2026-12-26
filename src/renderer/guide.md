@@ -54,10 +54,10 @@ function greet(name) {
 行内公式 $e^{i\pi} + 1 = 0$，公式块输入 `$$` 后按 Enter：
 
 $$
-\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \label{eq:gauss}
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \tag{1}
 $$
 
-公式里写 `\label{eq:gauss}` 就有了编号，正文里写 `\eqref{eq:gauss}` 引用它：\eqref{eq:gauss}。
+公式里的 `\tag{1}` 是编号，正文里用 `[[` 选中它来引用：[式 (1)](#eq-1)。前面再加公式，编号会自己往后排。
 
 ```mermaid
 graph LR

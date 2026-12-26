@@ -4,10 +4,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { DIAGRAMS } from '../../src/renderer/editor/diagrams'
 import { equationNumbers, equationsOf } from '../../src/renderer/editor/equation-numbers'
 import { collectEquations } from '../../src/renderer/editor/equations'
-import { collectFigureLinks, collectReferences, figureAt, leadTo, linkIssues, linkMentions, nameFigures } from '../../src/renderer/editor/figure-links'
+import { collectFigureLinks, collectReferences, figureAt, leadTo, linkIssues, linkMentions, nameFigures, spellOut } from '../../src/renderer/editor/figure-links'
 import { collectHeadings } from '../../src/renderer/editor/headings'
 import { followed, linkKeeper, originFollowed } from '../../src/renderer/editor/link-keeper'
 import { figureNumbers, type LiveContext } from '../../src/renderer/editor/live'
+import { numberingKey } from '../../src/renderer/editor/live-key'
 import { collectNumbered } from '../../src/renderer/editor/mentions'
 import type { Origin } from '../../src/renderer/editor/origin'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
@@ -63,24 +64,30 @@ describe('What can be referred to', () => {
     const doc = read('![通路[1]](a.svg)\n\n$$\na=b \\label{x}\n$$\n\n$$\nc=d\n$$\n\n$$\n\\begin{align}\ne&=f \\\\\ng&=h % 说明\n\\end{align}\n$$\n\n$$\n\\begin{align*}\ni\n\\end{align*}\n$$')
     const { named, equations } = places(doc)
     const list = collectReferences(named, equations)
+    // Labels count here already, so another one has to. It gets the number that it has by its place.
     expect(list.map((x) => [x.label, x.detail, x.text])).toEqual([
-      ['图 1', '通路[1]', '[图 1](#通路1)'], ['式 (1)', 'a=b', '式 \\eqref{x}'], ['式', 'c=d', '式 \\eqref{eq:1}'], ['式 (2)', 'e&=f', '式 \\eqref{eq:1}'], ['式 (3)', 'g&=h % 说明', '式 \\eqref{eq:1}']
+      ['图 1', '通路[1]', '[图 1](#通路1)'], ['式 (1)', 'a=b', '[式 (1)](#eq-x)'], ['式', 'c=d', '[式 (2)](#eq-eq-1)'], ['式 (2)', 'e&=f', '[式 (2)](#eq-2)'], ['式 (3)', 'g&=h % 说明', '[式 (3)](#eq-3)']
     ])
-    // The label goes where it belongs to that line, and a remark does not swallow it.
-    for (const x of list.filter((y) => y.also)) {
-      const { tr } = EditorState.create({ doc })
-      tr.insertText(x.also!.text, x.also!.from)
-      const to = collectEquations(tr.doc, false).labels.get('eq:1')!
-      expect(to.pos, x.detail).toBe(x.pos)
-      if (x.label !== '式') expect('式 ' + to.shown).toBe(x.label)
-    }
+    const { tr } = EditorState.create({ doc })
+    const { also } = list[2]
+    tr.insertText(also!.text, also!.from)
+    expect(places(tr.doc).named.map((x) => x.name + x.written)).toEqual(['通路1图 1', 'eq-x(1)', 'eq-eq-1(2)', 'eq-3(3)', 'eq-4(4)'])
+  })
+  it('gets a number that every program can read', () => {
+    const list = (md: string) => { const doc = read(md); const { named, equations } = places(doc); return collectReferences(named, equations).map((x) => `${x.text}${x.also ? ' +' + x.also.text : ''}`) }
+    const f = (...tags: string[]) => tags.map((t, i) => `$$\n${'abcdefg'[i]}${t && ` \\tag{${t}}`}\n$$\n`).join('\n')
+    expect(list(f('', ''))).toEqual(['[式 (1)](#eq-1) + \\tag{1}', '[式 (1)](#eq-1) + \\tag{1}'])
+    expect(list(f('1', '', '2'))).toEqual(['[式 (1)](#eq-1)', '[式 (2)](#eq-2) + \\tag{2}', '[式 (2)](#eq-2)'])
+    // Where chapters count by themselves nothing is moved: it takes the next that is free.
+    expect(list(f('2-1', '', '2-2', '*'))).toEqual(['[式 (2-1)](#eq-2-1)', '[式 (2-3)](#eq-2-3) + \\tag{2-3}', '[式 (2-2)](#eq-2-2)'])
+    expect(list('$$\na % 说明\n$$\n')).toEqual(['[式 (1)](#eq-1) +\n\\tag{1}'])
   })
 })
 
 const linked = (text: string) => {
   const doc = read(text)
-  const { named, numbered, equations } = places(doc)
-  const { edits, count, left } = linkMentions(doc, opts, named, numbered, equations)
+  const { named, numbered } = places(doc)
+  const { edits, count, left } = linkMentions(doc, opts, named, numbered)
   const { tr } = EditorState.create({ doc })
   for (const e of [...edits].reverse()) tr.insertText(e.text, e.from, e.to)
   return { text: serializeMarkdown(tr.doc, { blocks: [], tail: '\n', text: '' }).text, count, left }
@@ -92,10 +99,27 @@ describe('Numbers written by hand', () => {
     expect(linked(`${FIGURES}\`\`\`mermaid\ngraph LR\nA-->B\n\`\`\`\n\n图 1：流程\n\n见图 1 和图 2。\n`)).toMatchObject({ count: 1, left: 1 })
     expect(linked(`${FIGURES}## 图 2 的说明\n\n[图 2](#乙乙)、\`图 2\`\n`).count).toBe(0)
   })
-  it('of formulas become references, with a label if there was none', () => {
-    expect(linked('$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7}\n$$\n\n由式 (1) 和公式（7）得，式 (7) 也一样。\n')).toEqual({
-      count: 3, left: 0, text: '$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7} \\label{eq:1}\n$$\n\n由式 \\eqref{x} 和公式\\eqref{eq:1}得，式 \\eqref{eq:1} 也一样。\n'
+  it('of formulas as well', () => {
+    expect(linked('$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7}\n$$\n\n由式 (1) 和公式（7）得，Eq. (7) 也一样。\n')).toEqual({
+      count: 3, left: 0, text: '$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7}\n$$\n\n由[式 (1)](#eq-x) 和[公式（7）](#eq-7)得，[Eq. (7)](#eq-7) 也一样。\n'
     })
+  })
+  it('that only LaTeX counts are written out', () => {
+    const plain = (text: string) => {
+      const doc = read(text)
+      const { headings, equations } = places(doc)
+      const { edits, formulas, links } = spellOut(doc, opts, headings, equations)
+      const { tr } = EditorState.create({ doc })
+      for (const e of [...edits].reverse()) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
+      const after = places(tr.doc)
+      // The same numbers as before, and nothing to be done a second time.
+      expect(after.numbered.map((x) => x.number)).toEqual(places(doc).numbered.map((x) => x.number))
+      expect(spellOut(tr.doc, opts, after.headings, after.equations).edits).toEqual([])
+      expect(linkIssues(tr.doc, opts, after.headings, after.named)).toEqual([])
+      return `${formulas} ${links}\n` + serializeMarkdown(tr.doc, { blocks: [], tail: '\n', text: '' }).text
+    }
+    expect(plain('$$\na=b \\label{x}\n$$\n\n$$\n\\begin{align}\nc&=d \\label{y}\\\\\ne&=f % 说明\n\\end{align}\n$$\n\n$$\n\\label{z} g \\overset{\\eqref{x}}{=} h\n$$\n\n由式 \\eqref{y}、**公式\\eqref{z}** 和第 \\ref{x} 式，$i \\overset{\\eqref{y}}= j$，[见 \\eqref{x}](a.md)，\\eqref{没有}。\n')).toBe(
+      '4 3\n$$\na=b \\tag{1}\n$$\n\n$$\n\\begin{align}\nc&=d \\tag{2}\\\\\ne&=f % 说明\n\\tag{3}\n\\end{align}\n$$\n\n$$\n g \\overset{\\text{(1)}}{=} h \\tag{4}\n$$\n\n由[式 (2)](#eq-2)、**[公式(4)](#eq-4)** 和第 [1](#eq-1) 式，$i \\overset{\\text{(2)}}= j$，[见 (1)](a.md)，\\eqref{没有}。\n')
   })
 })
 
@@ -228,7 +252,94 @@ describe('Links follow', () => {
     expect(e.text()).toContain('按[图 3](#丙丙)。')
   })
 
+  const NUMBERS = '* 甲\n\n$$\na=b \\tag{1}\n$$\n\n$$\nc=d\n$$\n\n$$\ne=f \\tag{2}\n$$\n\n由[式 (1)](#eq-1) 和[式 (2)](#eq-2)、[(2)](#eq-2) 得。\n'
+  it('to a formula, whose number makes room for others', () => {
+    const e = open(NUMBERS)
+    e.insert('$$\nx \\tag{1}\n$$', 'a=b')
+    const now = '* 甲\n\n$$\nx \\tag{1}\n$$\n\n' + NUMBERS.slice(5).replace('e=f \\tag{2}', 'e=f \\tag{3}').replace('a=b \\tag{1}', 'a=b \\tag{2}').replaceAll('[式 (2)](#eq-2)', '[式 (3)](#eq-3)').replace('[(2)](#eq-2)', '[(3)](#eq-3)').replace('[式 (1)](#eq-1)', '[式 (2)](#eq-2)')
+    expect(e.text()).toBe(now)
+    e.undo()
+    expect(e.text()).toBe(NUMBERS)
+    // One that is referred to gets its number then.
+    const { named, equations } = places(e.state.doc)
+    const also = collectReferences(named, equations).find((x) => x.detail === 'c=d')!.also!
+    e.dispatch(e.state.tr.setMeta(numberingKey, true).insertText(also.text, also.from))
+    expect(e.text()).toBe(NUMBERS.replace('e=f \\tag{2}', 'e=f \\tag{3}').replace('c=d', 'c=d \\tag{2}').replaceAll('(2)](#eq-2)', '(3)](#eq-3)'))
+    e.remove('a=b')
+    expect(e.text()).toContain('$$\nc=d \\tag{1}\n$$\n\n$$\ne=f \\tag{2}\n$$\n\n由[式 (1)](#eq-1) 和[式 (2)](#eq-2)')
+    while (e.undo()) { /* all the way */ }
+    expect(e.text()).toBe(NUMBERS)
+  })
+  it('to a formula that goes elsewhere', () => {
+    const e = open(NUMBERS)
+    const $at = e.state.doc.resolve(e.find('a=b'))
+    const node = $at.parent
+    e.dispatch(e.state.tr.delete($at.before(1), $at.after(1)))
+    expect(e.text()).toContain('e=f \\tag{1}')
+    e.dispatch(e.state.tr.insert(e.state.doc.content.size, node))
+    expect(e.text()).toContain('由[式 (2)](#eq-2) 和[式 (1)](#eq-1)、[(1)](#eq-1) 得。\n\n$$\na=b \\tag{2}\n$$')
+  })
+  it('but a number that somebody writes is theirs', () => {
+    const e = open(NUMBERS)
+    // Another one has it: that one makes room, but only when the caret has left.
+    e.change('c=d', 'c=d \\tag{2}')
+    expect(e.text()).toBe(NUMBERS.replace('c=d', 'c=d \\tag{2}'))
+    e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, e.find('得。'))))
+    expect(e.text()).toContain('e=f \\tag{3}\n$$\n\n由[式 (1)](#eq-1) 和[式 (3)](#eq-3)、[(3)](#eq-3) 得。')
+    e.undo()
+    expect(e.text()).toBe(NUMBERS)
+    for (const own of ['7', '2a', '2-1', '*']) {
+      const f = open(NUMBERS)
+      f.change('e=f \\tag{2}', `e=f \\tag{${own}}`)
+      f.dispatch(f.state.tr.setSelection(TextSelection.create(f.state.doc, f.find('得。'))))
+      expect(f.text()).toContain(`e=f \\tag{${own}}`)
+      if (own === '*') continue
+      f.insert('$$\nx \\tag{1}\n$$', 'a=b')
+      expect(f.text(), own).toContain('a=b \\tag{1}')
+    }
+  })
+  it('to a line of several', () => {
+    const text = '$$\n\\begin{align}\na&=b \\\\\nc&=d\n\\end{align}\n$$\n\n见[式 (1)](#eq-1) 和[式 (2)](#eq-2)。\n'
+    const e = open(text)
+    e.change('c&=d', 'x&=y \\\\\nc&=d')
+    expect(e.text()).toContain('见[式 (1)](#eq-1) 和[式 (3)](#eq-3)。')
+    e.change('a&=b \\\\\n', '')
+    expect(e.text()).toContain('和[式 (2)](#eq-2)。')
+  })
+
   const RUNS = Number(process.env.FUZZ_RUNS ?? 60)
+  it('and formulas, whatever is done', () => {
+    let seed = Number(process.env.FUZZ_SEED ?? 1)
+    const rnd = (k: number) => { seed = seed * 48271 % 2147483647; return seed % k }
+    for (let run = 0; run < RUNS; run++) {
+      const text = [1, 2, 3, 4].map((i) => `$$\nx_${i} \\tag{${i}}\n$$\n\n由[式 (${i})](#eq-${i})，*强* 和[式 (${5 - i})](#eq-${5 - i})。\n`).join('\n') + '\n$$\ny\n$$\n'
+      const e = open(text)
+      const log: string[] = []
+      /** What each link means, by the formula. */
+      const meant = () => { const { headings, named } = places(e.state.doc); return collectFigureLinks(e.state.doc, opts).map((x) => { const to = figureAt(x.id, headings, named); return { number: x.number, to: to?.number, at: to && e.state.doc.nodeAt(to.pos)!.textContent.split(' ')[0] } }) }
+      const start = meant().map((x) => x.at)
+      for (let k = 0; k < 8; k++) {
+        const all: number[] = []
+        e.state.doc.forEach((x, pos) => { if (x.type.name === 'math_block') all.push(pos) })
+        const at = all[rnd(all.length)]
+        const what = rnd(4)
+        log.push(`${what}@${at}`)
+        if (what === 0) e.dispatch(e.state.tr.insert(at, read(`$$\nn_{${k}}${rnd(2) ? ` \\tag{${1 + rnd(3)}}` : ''}\n$$`).content))
+        else if (what === 1) {
+          const { named, equations } = places(e.state.doc)
+          const free = collectReferences(named, equations).filter((x) => x.also)
+          if (free.length) { const { also } = free[rnd(free.length)]; e.dispatch(e.state.tr.setMeta(numberingKey, true).insertText(also!.text, also!.from)) }
+        } else if (what === 2) { const node = e.state.doc.nodeAt(at)!; const tr = e.state.tr.delete(at, at + node.nodeSize); e.dispatch(tr.insert(tr.mapping.map(all[rnd(all.length)], -1), node)) } else { e.undo(); if (rnd(2)) e.redo() }
+        const now = meant()
+        const say = `run ${run}: ${log.join(' ')}\n${e.text()}`
+        expect(now.map((x) => x.at), say).toEqual(start)
+        expect(now.map((x) => x.number), say).toEqual(now.map((x) => x.to))
+        expect(places(e.state.doc).numbered.map((x) => x.number), say).toEqual(places(e.state.doc).numbered.map((_x, i) => String(i + 1)))
+      }
+      while (e.undo()) { /* all of it */ }
+      expect(e.text(), `run ${run}: ${log.join(' ')}`).toBe(text)
+    }
+  })
   it('whatever is done, and undoing all of it leads back', () => {
     let seed = Number(process.env.FUZZ_SEED ?? 1)
     const rnd = (k: number) => { seed = seed * 48271 % 2147483647; return seed % k }

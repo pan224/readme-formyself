@@ -28,6 +28,8 @@ describe('the checker for documents', () => {
     ['blanks inside the signs of a formula', '设 $ \\alpha $ 为角\n', 1, 'error', /不能有空格/],
     ['the signs of LaTeX', '设 \\(x\\) 为\n', 1, 'error', /不是公式/],
     ['a reference to no formula', '见 \\eqref{没有}\n', 1, 'error', /没有公式/],
+    ['a number used twice', '$$\na \\tag{1}\n$$\n\n$$\nb \\tag{1}\n$$\n', 6, 'warn', /用了两次/],
+    ['a link to no formula', '见[式 (2)](#eq-2)。\n\n$$\na \\tag{1}\n$$\n', 1, 'error', /没有叫“#eq-2”.*#eq-1/],
     ['a label used twice', '$$\na \\label{x}\n$$\n\n$$\nb \\label{x}\n$$\n', 6, 'error', /用了两次/],
     ['a mark without its note', '甲[^a]\n', 1, 'error', /没有脚注/],
     ['a note without its mark', '甲\n\n[^a]: 注\n', 3, 'warn', /没有在正文里引用/],

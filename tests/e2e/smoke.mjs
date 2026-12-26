@@ -34,7 +34,7 @@ await suite('smoke', {}, {
       pictures: [...document.querySelectorAll('#write .md-image img')].map((x) => x.naturalWidth > 0), dirty: window.__app.dirty,
       refs: [...document.querySelectorAll('#write .md-ref')].map((x) => x.textContent)
     }))
-    assert.deepEqual(is, { errors: [], pictures: [true, true], dirty: false, refs: ['(1)', '1'] })
+    assert.deepEqual(is, { errors: [], pictures: [true, true], dirty: false, refs: ['(甲)', '甲'] })
     // As wide as the text, or the letters in it would be too small to read.
     const gantt = await t.page.evaluate(() => { const s = document.querySelector('#write svg[aria-roledescription="gantt"]'); return s.getBoundingClientRect().width / s.viewBox.baseVal.width })
     assert.ok(gantt > .75, `the Gantt chart is shrunk to ${gantt}`)

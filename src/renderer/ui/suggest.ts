@@ -4,6 +4,8 @@ import { Plugin } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { Equations } from '../editor/equations'
 import type { Reference } from '../editor/figure-links'
+import { numberingKey } from '../editor/live-key'
+import { COMPOUND } from '../editor/mentions'
 import { emojiMap } from '../editor/inline'
 import { basename, dirname, stem } from '../editor/paths'
 import { hasInline } from '../editor/schema'
@@ -45,7 +47,7 @@ function suggest(kind: Kind): Plugin {
     const rest = kind.rest?.($from.parent.textContent.slice($from.parentOffset)) ?? 0
     // Undone, what was typed is there again.
     const tr = closeHistory(view.state.tr.insertText(c.text, start - (c.back ?? 0), from + rest))
-    if (c.also) tr.insertText(c.also.text, tr.mapping.map(c.also.from), tr.mapping.map(c.also.to))
+    if (c.also) tr.setMeta(numberingKey, true).insertText(c.also.text, tr.mapping.map(c.also.from), tr.mapping.map(c.also.to))
     view.dispatch(tr.scrollIntoView())
     hide()
   }
@@ -162,13 +164,16 @@ export function among<T>(docs: T[], places: { kind: string; pos: number; made: T
   const near = new Set([...places].sort((a, b) => Math.abs(a.pos - caret) - Math.abs(b.pos - caret)).slice(0, NEAR))
   return [...made(places.filter((x) => near.has(x))), ...docs, ...made(places.filter((x) => !near.has(x)))]
 }
-/** What stands there already asks for one. */
-const ASKS = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将据])(?:附?[图表]|公?式)\s?$/u
+/** The word that stands there already and asks for one. */
+function wordBefore(before: string): string {
+  const said = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将据])(附?[图表])\s?$|(公式|方程|式)\s?$|(?:^|[^A-Za-z])(Eq\.|Equation|Figure|Fig\.|Table)\s?$/iu.exec(before)
+  return said && !COMPOUND.test(before.trimEnd().slice(-6)) ? said[1] ?? said[2] ?? said[3] : ''
+}
+const kindOf = (word: string) => (/^附?图|^fig/i.test(word) ? 'figure' : /^附?表|^table/i.test(word) ? 'table' : 'formula')
 /** What is written for one, after what stands there already: 见图[[ needs no second 图. */
 export function writeReference(x: Reference, before: string): { text: string; back?: number } {
-  if (x.kind === 'formula') return { text: /(?:式|程|\bEq\.|equation)\s?$/i.test(before) ? x.text.slice(x.sign.length).trimStart() : x.text }
-  const said = /(?:^|[^\p{Script=Han}]|[见如由按与和及从在看把将])(附?[图表])\s?$/u.exec(before)
-  return said && said[1] === x.sign ? { text: x.text, back: before.length - before.lastIndexOf(said[1]) } : { text: x.text }
+  const word = wordBefore(before)
+  return word && kindOf(word) === x.kind && x.sign ? { text: '[' + word + x.text.slice(1 + x.sign.length), back: before.length - before.lastIndexOf(word) } : { text: x.text }
 }
 
 const BY_NAME = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -183,7 +188,7 @@ export function rank(files: string[], query: string, current: string | null): st
     .filter((x) => x.s !== null).sort((a, b) => b.s! - a.s! || near(b.p) - near(a.p)).map((x) => x.p)
 }
 
-/** Writes an ordinary Markdown link, which every program understands, or a reference to a formula. */
+/** Writes an ordinary Markdown link, which every program understands. */
 export function docSuggest(host: DocsHost): Plugin {
   let files: string[] | null = null
   let asked = false
@@ -205,7 +210,7 @@ export function docSuggest(host: DocsHost): Plugin {
       }))
       if (host.only === 'references') return own.map((x) => x.made)
       // A slow disk need not be waited for if they come first anyway.
-      const meant = ASKS.test(text)
+      const meant = !!wordBefore(text)
       if (!files) return query && !meant && !KIND.test(query) ? [] : among<Choice>([], own, query, caret, meant).slice(0, query || meant ? undefined : NEAR)
       const found = rank(files, query, host.current())
       const out: Choice[] = found.slice(0, 50).map((path) => ({ label: stem(path), detail: host.folder(path), text: host.link(path) }))

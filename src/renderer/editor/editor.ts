@@ -28,7 +28,7 @@ import { collectDocLinks, type DocLink } from './doc-links'
 import { atOnce, proofread, putRight, type Issue, type Rule } from './proof'
 import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
-import { collectReferences, leadTo, linkIssues, linkMentions, nameFigures, type Named, type Reference } from './figure-links'
+import { collectReferences, leadTo, linkIssues, linkMentions, nameFigures, spellOut, type Named, type Reference } from './figure-links'
 import { followed, followNow, linkKeeper, originFollowed, type LinkHost, type Places } from './link-keeper'
 import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
@@ -863,9 +863,16 @@ export class Editor implements LiveContext {
   /** Makes links of the numbers that were written by hand, in one step for undoing. `left`: those that may mean something else. */
   linkNumbers(): { count: number; left: number; undo: () => boolean } {
     const { state } = this.view
-    const { edits, count, left } = linkMentions(state.doc, this.inlineOptions(), this.placesIn(state).named, this.numbered(), equationsOf(state), staleMentions(state))
+    const { edits, count, left } = linkMentions(state.doc, this.inlineOptions(), this.placesIn(state).named, this.numbered(), staleMentions(state))
     if (edits.length) this.keepPlace(() => this.change(edits))
     return { count, left, undo: this.undoing() }
+  }
+  /** Writes the numbers of formulas so that other programs read them as well, instead of `\label` and `\eqref`. */
+  spellNumbers(): { formulas: number; links: number; undo: () => boolean } {
+    const { state } = this.view
+    const { edits, formulas, links } = spellOut(state.doc, this.inlineOptions(), this.headings, equationsOf(state))
+    if (edits.length) this.keepPlace(() => this.change(edits))
+    return { formulas, links, undo: this.undoing() }
   }
   /** Takes the last step back, but says no once the text has changed again. */
   private undoing(): () => boolean {

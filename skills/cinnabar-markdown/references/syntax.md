@@ -236,27 +236,29 @@ const greet = (name) => `你好，${name}！` // 注释
 
 ```md
 $$
-\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \label{eq:gauss}
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \tag{1}
 $$
 
-由式 \eqref{eq:gauss} 可知……
+由[式 (1)](#eq-1) 可知……
 ```
 
 $$
-\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \label{eq:gauss}
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \tag{1}
 $$
 
-写了 `\label{…}` 的公式自动编号，用 `\eqref{…}` 引用：由式 \eqref{eq:gauss} 可知，它和 $x$ 的符号无关。`\ref{…}` 只写数字，不带括号，例如第 \ref{eq:gauss} 式。
+编号写在 `\tag{…}` 里，正文用链接指过去：由[式 (1)](#eq-1) 可知，它和 $x$ 的符号无关。不用自己数：输入 `[[` 选公式，编号和链接一起写好。编号是从 1 起挨个数的，前面加一条、删一条、挪一条，后面的号和正文里的链接都会跟着改；自己定的编号，比如 `2-1`、`甲`，不会动。
 
-`align` 里每一行都有编号，不要编号的那行写 `\notag`，自己定编号就写 `\tag{…}`：
+`align` 里每一行都可以有编号，不要编号的那行写 `\notag`：
 
 $$
 \begin{align}
 (a+b)^2 &= (a+b)(a+b) \notag \\
-        &= a^2 + 2ab + b^2 \label{eq:square} \\
-(a-b)^2 &= a^2 - 2ab + b^2 \tag{甲}
+        &= a^2 + 2ab + b^2 \tag{2} \\
+(a-b)^2 &= a^2 - 2ab + b^2 \tag{甲} \label{eq:minus}
 \end{align}
 $$
+
+LaTeX 的写法也认：公式里写 `\label{…}` 就自动编号，正文用 `\eqref{…}` 引用，比如式 \eqref{eq:minus}；`\ref{…}` 不带括号，比如第 \ref{eq:minus} 式。只是换个编辑器打开，正文里会露出源码，VS Code 的预览还会整条公式都显示不出来。要给别人看的文档，用 **格式 → 公式编号换成通用写法** 换掉。
 
 矩阵、分段函数和化学式也可以写：
 

@@ -5,7 +5,7 @@
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
-import type { Equations } from './equations'
+import { linesOf, withoutBrackets, type Equations } from './equations'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 import { context, proseOf, type Issue, type Prose } from './proof'
@@ -35,15 +35,16 @@ export interface Numbered {
   /** With its word, as 图 3-2, and what it is called besides. */
   written: string
   text: string
-  /** Which line of a formula. */
+  /** Which line of a formula, and its label. */
   row?: number
+  label?: string
   pos: number
   /** Counted here, so the number changes with what is put in before it. Otherwise the author has written it. */
   counted: boolean
 }
 
 /** Words of which 图, 表 or 式 is only the end. */
-const COMPOUND = /(?:代表|列表|仪表|手表|电表|外表|发表|图表|地图|试图|(?<!注)意图|企图|力图|拼图|版图|贴图|绘图|[形格方模样款仪制版]式|(?:嵌入|分布|响应|交互|沉浸|渐进|启发|声明|命令|开放|封闭|集成|便携|手持|流水线)式)$/
+export const COMPOUND = /(?:代表|列表|仪表|手表|电表|外表|发表|图表|地图|试图|(?<!注)意图|企图|力图|拼图|版图|贴图|绘图|[形格方模样款仪制版]式|(?:嵌入|分布|响应|交互|沉浸|渐进|启发|声明|命令|开放|封闭|集成|便携|手持|流水线)式)$/
 /** Behind these 图 and 表 begin a word: 如图 3, 说明图 3, 通过表 2. */
 const LED = /(?:[如见与和及在由从对按将把看参考照查据于是的至到或以即同用给合比跟而则若后前自为示因了出较察析除换掉有像等上下成只也都就还再又过让使被向着得但且并故均详释述证阅读改新加补去说请中]|[说证表标注阐指]明|[对相]应|[上下前后里]面|[本正上下前]文|[本上下前]节|[本上下前]章|[代插放填写计记]入|[误差值数]取|[此这那]时|[理了求]解|[由因据如]此|[类近相]似|注意|绘制|直接|需要|另外|此外|这里|那里|左边|右边)$/
 /** Counted things, not numbers: 图 3 张, 表 2 个. */
@@ -159,13 +160,9 @@ export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readon
     const m = OWN.exec(x.number)
     if (m) out.push({ kind: x.kind, number: plainNumber(m[1], m[3]), written: x.number, text: x.text, pos: x.pos, counted: !!x.counted })
   }
-  for (const eq of equations.list) {
-    let next = eq.start
-    for (const [row, r] of eq.plan.rows.entries()) {
-      const counted = r.own === undefined && !r.silent && (r.counts || r.labels.length > 0 || equations.all && eq.plan.plain)
-      const number = counted ? String(next++) : r.own?.replace(/^\((.*)\)$/s, '$1')
-      if (number) out.push({ kind: 'formula', number, written: `(${number})`, text: '', row, pos: eq.pos, counted })
-    }
+  for (const { pos, index, shown, counted, label } of linesOf(equations)) {
+    const number = withoutBrackets(shown)
+    if (number) out.push({ kind: 'formula', number, written: shown, text: '', row: index, label, pos, counted })
   }
   const known = new Set(out.map((x) => `${x.kind} ${x.number}`))
   doc.forEach((block, offset, index) => {

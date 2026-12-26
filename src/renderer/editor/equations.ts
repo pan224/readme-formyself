@@ -3,13 +3,14 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { n } from './schema'
 
 /** A line of a formula that has a number, or could have one. */
-interface Row {
+export interface Row {
   from: number
   /** Where the number goes. */
   end: number
   labels: string[]
-  /** The author's own number, with its brackets. */
+  /** The number that is written there, with its brackets, and where it stands in `\tag{…}`. */
   own?: string
+  at?: [number, number]
   /** `\notag` */
   silent: boolean
   /** Numbered without being asked for: a line of `align` and the like. */
@@ -45,7 +46,11 @@ export function planOf(tex: string): Plan {
     const at = line ?? whole
     if (all === '{') depth++
     else if (all === '}') depth--
-    else if (name === 'label') { at.labels.push(arg.trim()); plan.cut.push([m.index, m.index + all.length]) } else if (name === 'tag') at.own = `(${arg.trim()})`
+    else if (name === 'label') { at.labels.push(arg.trim()); plan.cut.push([m.index, m.index + all.length]) } else if (name === 'tag') {
+      at.own = `(${arg.trim()})`
+      const start = m.index + all.length - 1 - arg.trimStart().length
+      at.at = [start, start + arg.trim().length]
+    }
     else if (name === 'tag*') at.own = arg.trim()
     else if (quiet) at.silent = true
     else if (name === 'begin') {
@@ -105,6 +110,40 @@ export interface Equations {
   key: string
 }
 export const NO_EQUATIONS: Equations = { all: false, list: [], labels: new Map(), key: '' }
+
+/** A line of a formula, with the number that is seen beside it or ''. */
+export interface Line { pos: number; node: PMNode; plan: Plan; row: Row; index: number; shown: string; counted: boolean; /** The number that it has or would have by counting. */ next: number; /** By which it is referred to. */ label?: string }
+export function linesOf({ list, all, labels }: Equations): Line[] {
+  return list.flatMap(({ pos, node, plan, start }) => {
+    let next = start
+    return plan.rows.map((row, index): Line => {
+      const counted = numbered(row, plan, all)
+      const own = next
+      if (counted) next++
+      return { pos, node, plan, row, index, counted, next: own, shown: row.own ?? (counted ? `(${own})` : ''), label: row.labels.find((l) => labels.get(l)?.pos === pos) }
+    })
+  })
+}
+export const withoutBrackets = (shown: string): string => /^\((.*)\)$/s.exec(shown)?.[1] ?? shown
+
+/** The numbers written with `\tag{…}`. If they count 1, 2, 3, … and nothing else does, they are kept that way (`link-keeper.ts`), so that the text reads the same in every program. */
+export interface Tags { list: { pos: number; number: string; from: number; to: number }[]; /** Nothing but plain numbers. */ plain: boolean; inOrder: boolean }
+export function tagsOf(equations: Equations): Tags {
+  const lines = linesOf(equations)
+  const list = lines.flatMap(({ pos, row }) => (row.at && /\d/.test(row.own!) ? [{ pos, number: withoutBrackets(row.own!), from: pos + 1 + row.at[0], to: pos + 1 + row.at[1] }] : []))
+  const plain = !lines.some((x) => x.counted) && list.every((x) => /^[1-9]\d*$/.test(x.number))
+  return { list, plain, inOrder: plain && list.every((x, i) => x.number === String(i + 1)) }
+}
+/** The number for a formula that has none: the next one, or, where chapters count by themselves, the one after that before it. */
+export function numberFor(equations: Equations, pos: number): string {
+  const { list, inOrder } = tagsOf(equations)
+  const before = list.filter((x) => x.pos < pos)
+  if (inOrder) return String(before.length + 1)
+  const taken = new Set(list.map((x) => x.number))
+  let number = before.at(-1)?.number ?? list[0]?.number ?? '0'
+  do number = number.replace(/\d+(?=\D*$)/, (x) => String(Number(x) + 1)); while (taken.has(number))
+  return number
+}
 
 const known = new WeakMap<PMNode, { at: number; node: PMNode; plan: Plan }[]>()
 /** The formulas in a top-level block. */

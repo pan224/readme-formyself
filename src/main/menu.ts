@@ -118,7 +118,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
       cmd('inlineMath', tr('内联公式', 'Inline Math')), cmd('strike', tr('删除线', 'Strike')), cmd('highlight', tr('高亮', 'Highlight')),
       cmd('superscript', tr('上标', 'Superscript')), cmd('subscript', tr('下标', 'Subscript')), cmd('comment', tr('注释', 'Comment')),
       sub(tr('文字颜色', 'Text Colour'), [cmd('textColor', tr('默认颜色', 'Default Colour'), null), sep, ...textColors().map((c) => cmd('textColor', c.label, c.value))]), sep,
-      cmd('link', tr('超链接', 'Hyperlink')), cmd('docLink', tr('链接到文档…', 'Link to a Document…')), cmd('linkNumbers', tr('把手写的图号换成链接', 'Make Links of Numbers Written by Hand')), sub(tr('链接操作', 'Link Actions'), [cmd('openLink', tr('打开链接', 'Open Link')), cmd('copyLink', tr('复制链接地址', 'Copy Link Address'))]),
+      cmd('link', tr('超链接', 'Hyperlink')), cmd('docLink', tr('链接到文档…', 'Link to a Document…')), cmd('linkNumbers', tr('把手写的图号换成链接', 'Make Links of Numbers Written by Hand')), cmd('spellNumbers', tr('公式编号换成通用写法', 'Write Formula Numbers for Other Programs')), sub(tr('链接操作', 'Link Actions'), [cmd('openLink', tr('打开链接', 'Open Link')), cmd('copyLink', tr('复制链接地址', 'Copy Link Address'))]),
       sub(tr('图像', 'Image'), [
         cmd('image', tr('插入图片', 'Insert Image')), cmd('localImage', tr('插入本地图片…', 'Insert Local Images…')), sep,
         sub(tr('插入本地图片时', 'When Insert Local Image'), [

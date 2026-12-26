@@ -6,8 +6,10 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { equationsOf } from './equation-numbers'
+import { linesOf, withoutBrackets } from './equations'
 import { figuresAt, inlineOptions, type LiveContext } from './live'
 import { liveKey } from './live-key'
+import { followed } from './link-keeper'
 import { collectMentions, type NumberedKind, type Stale } from './mentions'
 
 interface Counted { kind: NumberedKind; number: string; pos: number; row: number }
@@ -33,13 +35,10 @@ const key = new PluginKey<Keeping>('mention-keeper')
 export const staleMentions = (state: EditorState): readonly Kept[] => key.getState(state)?.list ?? []
 
 function countedIn(state: EditorState): Counted[] {
-  const equations = equationsOf(state)
   return [
     ...figuresAt(state).map((pos, i): Counted => ({ kind: 'figure', number: String(i + 1), pos, row: 0 })),
-    ...equations.list.flatMap(({ pos, plan, start }) => {
-      let next = start
-      return plan.rows.flatMap((r, row): Counted[] => (r.own === undefined && !r.silent && (r.counts || r.labels.length > 0 || equations.all && plan.plain) ? [{ kind: 'formula', number: String(next++), pos, row }] : []))
-    })
+    // Those written with `\tag` as well: `link-keeper.ts` keeps them in order.
+    ...linesOf(equationsOf(state)).flatMap(({ pos, index, shown }): Counted[] => (shown ? [{ kind: 'formula', number: withoutBrackets(shown), pos, row: index }] : []))
   ]
 }
 const wordsAt = (doc: PMNode, pos: number) => doc.nodeAt(pos)?.textContent ?? ''
@@ -56,7 +55,8 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
       return textAt(state.doc, from, to) === x.text ? { from, to } : null
     }
     const place = (pos: number | null) => { const at = pos === null ? null : mapping.mapResult(pos, 1); return at && !at.deletedAfter ? at.pos : null }
-    if (before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
+    // A number that somebody is writing says nothing yet.
+    if (!followed(tr) && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
       return prev.list.flatMap((x) => { const at = follow(x); return at ? [{ ...x, ...at, pos: place(x.pos), spot: place(x.spot) }] : [] })
     }
 
@@ -102,7 +102,8 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
         // An undo of what has been put right brings the old numbers back, and with them what they mean. A number that nothing had
         // may have fitted a figure for a while; after the undo it has to mean nothing again.
         const list = steps && prev.past.findLast((x) => x.doc.eq(state.doc))?.list || next(tr, prev, old, state)
-        const counting = figuresAt(old).length !== figuresAt(state).length || equationsOf(old).list.length !== equationsOf(state).list.length
+        const numbers = (s: EditorState) => countedIn(s).map((x) => x.kind + x.number).join()
+        const counting = numbers(old) !== numbers(state)
         if (!list.length && !prev.list.length && !counting) return prev
         const { mapping } = tr
         const more = list.some((x) => x.now !== null && !prev.list.some((y) => y.now === x.now && y.text === x.text && mapping.map(y.from, 1) === x.from))
