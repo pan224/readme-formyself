@@ -121,7 +121,7 @@ describe('the skill for other programs', () => {
   })
   it('has a name and a description that all of them accept', async () => {
     const files = await skillFiles()
-    expect(Object.keys(files)).toEqual(['SKILL.md', 'references/syntax.md', 'scripts/check.mjs'])
+    expect(Object.keys(files)).toEqual(['SKILL.md', 'references/layout.md', 'references/syntax.md', 'scripts/check.mjs'])
     const [, front] = /^---\n([^]*?)\n---\n/.exec(files['SKILL.md'])!
     const value = (k: string) => new RegExp(`^${k}: (.+)$`, 'm').exec(front)?.[1] ?? ''
     expect(value('name')).toBe(SKILL)

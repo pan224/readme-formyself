@@ -8,7 +8,9 @@ const text = '# 开头\n\n' + Array.from({ length: 160 }, (_, i) => `## 第 ${i 
 const options = { open: 'long.md', settings: { textWidth: 65, sidebarVisible: true, sidebarMode: 'files' } }
 
 /** The heading at the upper edge of the window, how far it is from it, and the block with the caret. */
-const seen = (t) => t.page.evaluate(() => {
+const seen = (t) => t.page.evaluate(async () => {
+  // As it is painted: between a change of size and the frame that makes up for it nobody sees the page.
+  await new Promise((r) => { requestAnimationFrame(() => setTimeout(r)) })
   const edge = document.getElementById('content').getBoundingClientRect().top
   const el = [...document.querySelector('#write').children].find((e) => e.getBoundingClientRect().bottom > edge + 1)
   return { at: el.textContent.trim(), off: Math.round(el.getBoundingClientRect().top - edge), caret: window.__app.editor.view.state.selection.$from.parent.textContent }

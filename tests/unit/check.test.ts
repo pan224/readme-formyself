@@ -62,11 +62,25 @@ describe('the checker for documents', () => {
     ['links of other programs', '[[别的]]\n', 1, 'warn', /不是链接语法/],
     ['lines broken by hand', '这一行写到这里就被人为地断开了，\n后面接着写。\n', 1, 'warn', /换行/],
     ['a sign that is off', '水是 H~2~O\n', 1, 'warn', /下标/],
-    ['a colour that is not seen', '<span style="color:yellow">甲</span>\n', 1, 'hint', /看不清/]
+    ['a colour that is not seen', '<span style="color:yellow">甲</span>\n', 1, 'hint', /看不清/],
+    ['a wall of text', `# 甲\n\n${'一二三四五六七八九。'.repeat(31)}\n`, 3, 'hint', /310 个字.*分成两三段/],
+    ['too much that is bold', '# 甲\n\n先看**甲**，再看**乙**，然后**丙**，最后**丁**。\n', 3, 'hint', /4 处加粗/],
+    ['a paragraph all in bold', `# 甲\n\n**${'一二三四五六七八九。'.repeat(7)}**\n`, 3, 'hint', /整段都加粗/],
+    ['sentences in a table', `# 甲\n\n| 甲 | 乙 | 丙 |\n| - | - | - |\n| 1 | 2 | ${'一二三四五六七八九，'.repeat(8)} |\n`, 3, 'hint', /80 个字的长句/],
+    ['a table with too much side by side', `# 甲\n\n|${' 一二三四五六七八九十 |'.repeat(7)}\n|${' - |'.repeat(7)}\n|${' 甲 |'.repeat(7)}\n`, 3, 'hint', /7 列/],
+    ['a title as long as a sentence', '# 甲\n\n乙\n\n## 这个标题把整节要讲的事情从头到尾都说了一遍所以在大纲里根本放不下\n', 5, 'hint', /标题有/],
+    ['a pictograph in a title', '# 甲\n\n乙\n\n## 🚀 开始\n', 5, 'hint', /表情/],
+    ['lines between chapters', '# 甲\n\n乙\n\n---\n\n## 丙\n\n丁\n\n---\n\n## 戊\n', 5, 'hint', /2 条分隔线/],
+    ['chapters without a word before them', '# 甲\n\n[toc]\n\n## 乙\n\n一\n\n## 丙\n\n二\n\n## 丁\n', 5, 'hint', /先写一两句/],
+    ['lists in lists in lists', '# 甲\n\n- 乙\n  - 丙\n    - 丁\n      - 戊\n', 6, 'hint', /第四层/]
   ])('finds %s', (_name, text, line, level, words) => {
     const found = check(text, disk, false).filter((f) => f.level !== 'hint' || level === 'hint')
     expect(found.map((f) => [f.line, f.level])).toEqual([[line, level]])
     expect(found[0].text).toMatch(words)
+  })
+  it('leaves the look of a page alone where it is right', () => {
+    const numbers = `| 次数 |${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => ` ${x} |`).join('')}\n|${' ---: |'.repeat(10)}\n| 误差 |${' 0.12 |'.repeat(9)}`
+    expect(said(`# 甲\n\n一句话。\n\n${numbers}\n\n- **乙**：一\n- **丙**：二\n- **丁**：三\n- **戊**：四\n\n***\n\n## 己（v2™）\n\n${'一二三四五六七八九。'.repeat(20)}\n`)).toEqual([])
   })
   it('proofreads Chinese, if it is to', () => {
     expect(said('速度的的确是 5km\n', true).length).toBeGreaterThan(0)
@@ -110,6 +124,7 @@ describe('the skill', () => {
     expect(read('skills/cinnabar-markdown/scripts/check.mjs') === await checker()).toBe(true)
   }, 20_000)
   it('keeps its own rules', () => {
-    expect(check(read('skills/cinnabar-markdown/SKILL.md'), { exists: (p) => p === 'references/syntax.md', read: () => null })).toEqual([])
+    expect(check(read('skills/cinnabar-markdown/SKILL.md'), { exists: (p) => ['references/syntax.md', 'references/layout.md'].includes(p), read: () => null })).toEqual([])
+    expect(check(read('skills/cinnabar-markdown/references/layout.md'), null)).toEqual([])
   })
 })

@@ -15,8 +15,8 @@ interface Note { version: string; files: Record<string, string> }
 
 /** By name in the skill. Read when they are needed: the checker is half a megabyte. */
 export async function skillFiles(): Promise<Record<string, string>> {
-  const [a, b, c] = await Promise.all([import('../../skills/cinnabar-markdown/SKILL.md?raw'), import('../../skills/cinnabar-markdown/references/syntax.md?raw'), import('../../skills/cinnabar-markdown/scripts/check.mjs?raw')])
-  return { 'SKILL.md': a.default, 'references/syntax.md': b.default, 'scripts/check.mjs': c.default }
+  const [a, l, b, c] = await Promise.all([import('../../skills/cinnabar-markdown/SKILL.md?raw'), import('../../skills/cinnabar-markdown/references/layout.md?raw'), import('../../skills/cinnabar-markdown/references/syntax.md?raw'), import('../../skills/cinnabar-markdown/scripts/check.mjs?raw')])
+  return { 'SKILL.md': a.default, 'references/layout.md': l.default, 'references/syntax.md': b.default, 'scripts/check.mjs': c.default }
 }
 
 interface Tool { id: string; name: string; sign: string; dir: string; reads: string[] }

@@ -115,7 +115,20 @@ svg[data-paper] {
   --mermaid-pie3: color-mix(in srgb, var(--alert-warning) 42%, var(--bg-color)); --mermaid-pieStroke3: var(--bg-color); --mermaid-pie4: color-mix(in srgb, var(--alert-important) 42%, var(--bg-color)); --mermaid-pieStroke4: var(--bg-color);
   --mermaid-pie5: color-mix(in srgb, var(--alert-caution) 42%, var(--bg-color)); --mermaid-pieStroke5: var(--bg-color); --mermaid-pie6: color-mix(in srgb, var(--primary-color) 42%, var(--bg-color)); --mermaid-pieStroke6: var(--bg-color);
   --mermaid-pieOuterStrokeColor: var(--bg-color);
+  --mermaid-quadrant1Fill: var(--code-bg-color); --mermaid-quadrant2Fill: var(--mermaid-clusterBkg); --mermaid-quadrant3Fill: var(--bg-color); --mermaid-quadrant4Fill: var(--mermaid-clusterBkg);
 }
+/* Bars and lines of an xychart have their colours written on each of them. Beside one another in the order of the pie. */
+svg[data-paper] .bar-plot-0 rect { fill: color-mix(in srgb, var(--alert-note) 42%, var(--bg-color)); }
+svg[data-paper] .bar-plot-1 rect { fill: color-mix(in srgb, var(--alert-warning) 42%, var(--bg-color)); }
+svg[data-paper] .bar-plot-2 rect { fill: color-mix(in srgb, var(--alert-tip) 42%, var(--bg-color)); }
+svg[data-paper] .bar-plot-3 rect { fill: color-mix(in srgb, var(--alert-important) 42%, var(--bg-color)); }
+svg[data-paper] .bar-plot-4 rect { fill: color-mix(in srgb, var(--alert-caution) 42%, var(--bg-color)); }
+svg[data-paper] [class^=bar-plot-] rect { stroke: none; }
+svg[data-paper] .line-plot-0 path { stroke: var(--alert-note); }
+svg[data-paper] .line-plot-1 path { stroke: var(--alert-warning); }
+svg[data-paper] .line-plot-2 path { stroke: var(--alert-tip); }
+svg[data-paper] .line-plot-3 path { stroke: var(--alert-important); }
+svg[data-paper] .line-plot-4 path { stroke: var(--alert-caution); }
 /* Written on each of them, a colour for every person. */
 svg[data-paper] rect.actor { fill: var(--code-bg-color); stroke: var(--mermaid-primaryBorderColor); }
 /* Timing diagrams, registers and logic (editor/wave.ts). The boxes with the signs 3 to 9 keep the hues that WaveDrom gives them. */

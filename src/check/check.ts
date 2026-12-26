@@ -23,6 +23,7 @@ import { collectThings } from '../renderer/editor/things'
 import { readWave, waveIssues } from '../renderer/editor/wave-source'
 import { isTimed, timingIssues } from '../renderer/editor/wave-time'
 import { headingFor, outlineOf } from '../shared/outline'
+import { looks } from './look'
 import { slipIn } from './mermaid'
 
 /** `error`: something is missing on the page or stands there as source. `warn`: probably not what was meant. `hint`: could be better. */
@@ -243,6 +244,7 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
   const tops = headings.filter((x) => x.level === 1)
   if (tops.length > 1) say('hint', lineAt(tops[1].pos + 1), '一级标题只用一个，作为文档的题目，章节从 ## 开始')
   headings.forEach((x, i) => { if (i && x.level > headings[i - 1].level + 1) say('hint', lineAt(x.pos + 1), `标题从 ${headings[i - 1].level} 级跳到了 ${x.level} 级`) })
+  for (const x of looks(doc, opts)) say('hint', lineAt(x.at), x.text)
   if (/^\s*\n---\n[\w-]+:/.test(text)) say('warn', 1, '文档信息的 --- 要在第一行，前面不能有空行')
 
   if (proof && HAN.test(text)) for (const x of proofread(doc, opts)) {
