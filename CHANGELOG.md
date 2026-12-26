@@ -2,7 +2,9 @@
 
 安装包在 [Releases](https://github.com/pan224/readme-formyself/releases)。
 
-## 未发布
+## 0.9.7（2026-12-26）
+
+一个小补丁：时序图里挨得很近的箭头不再斜穿别的信号，长图里的一小段可以单独放大来讲。
 
 **时序图**
 
