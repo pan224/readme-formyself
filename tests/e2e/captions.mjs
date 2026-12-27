@@ -26,7 +26,7 @@ ${flow('读')}
 const shown = (t) => t.page.evaluate(() => [...document.querySelectorAll('#write .md-image, #write p.md-figcaption')].map((x) => {
   if (x.localName === 'p') return x.textContent
   const s = getComputedStyle(x, '::after')
-  return `${x.dataset.word} ${s.getPropertyValue('--figure')}　${x.dataset.caption}`
+  return `${x.dataset.word} ${JSON.parse(s.getPropertyValue('--figure'))}　${x.dataset.caption}`
 }))
 const choose = (t, id) => t.app.evaluate(({ ipcMain }, x) => { ipcMain.removeHandler('popup-menu'); ipcMain.handle('popup-menu', (_e, items) => { globalThis.__items = items; return x }) }, id)
 const offered = (t) => t.app.evaluate(() => globalThis.__items.map((x) => x.id).filter((x) => x === 'caption'))
@@ -87,7 +87,7 @@ await suite('captions', {}, {
     await t.load(TEXT.replace('图 2　复位', '下面').replace('见[图 2](#复位)和图 3。', ''))
     await drawings(t, 2)
     await t.page.locator('#write p', { hasText: '下面' }).dblclick()
-    const at = () => t.page.evaluate(() => document.querySelectorAll('#write .md-image')[1].closest('p').style.getPropertyValue('--figure') + document.querySelectorAll('p.md-figcaption').length)
+    const at = () => t.page.evaluate(() => document.querySelectorAll('#write .md-image')[1].closest('p').style.getPropertyValue('--figure').replaceAll('"', '') + document.querySelectorAll('p.md-figcaption').length)
     for (const c of '图 7 复位') {
       await t.page.keyboard.type(c)
       assert.equal(await at(), '20')

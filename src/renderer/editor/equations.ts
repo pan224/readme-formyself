@@ -1,5 +1,6 @@
 /** Numbers of formulas: which lines of a formula get one, what it is, and where a `\label` leads. Pure, without a browser. */
 import type { Node as PMNode } from 'prosemirror-model'
+import { BY_CHAPTER, chaptersOf, counter, prefixAt, type Chapters } from './chapters'
 import { n } from './schema'
 
 /** A line of a formula that has a number, or could have one. */
@@ -98,34 +99,36 @@ export function onlyLine({ plan, row, shown }: Line): string {
   return `\\begin{aligned}${row === first ? tex.replace(/^\s*\{\d+\}/, '') : tex}\\end{aligned}` + (shown && `\\tag*{${shown}}`)
 }
 /** The numbers beside a formula, as (1), or (2)–(4) for several. */
-export function numbersOf({ plan, start }: Equation, all: boolean): string {
+export function numbersOf({ plan, start, prefix }: Equation, all: boolean): string {
   let next = start
-  const shown = plan.rows.map((r) => r.own ?? (numbered(r, plan, all) ? `(${next++})` : '')).filter(Boolean)
+  const shown = plan.rows.map((r) => r.own ?? (numbered(r, plan, all) ? `(${prefix}${next++})` : '')).filter(Boolean)
   return shown.length > 1 ? `${shown[0]}–${shown.at(-1)}` : shown[0] ?? ''
 }
 
 /** Where a label leads. `shown` has brackets, as `\eqref` writes it, `bare` has none. */
 export interface Target { shown: string; bare: string; pos: number; node: PMNode }
-export interface Equation { pos: number; node: PMNode; plan: Plan; start: number }
+export interface Equation { pos: number; node: PMNode; plan: Plan; start: number; /** Before each number, where chapters count: `3-`. */ prefix: string }
 export interface Equations {
   /** Every formula has a number, not only those that a label or their environment gives one. */
   all: boolean
   /** With the first number of each, in the order of the document. */
   list: Equation[]
   labels: Map<string, Target>
+  /** If the numbers are those of chapters. */
+  chapters?: Chapters | null
   /** All that is seen of them. */
   key: string
 }
 export const NO_EQUATIONS: Equations = { all: false, list: [], labels: new Map(), key: '' }
 
 /** A line of a formula, with the number that is seen beside it or ''. */
-export interface Line { pos: number; node: PMNode; plan: Plan; row: Row; index: number; shown: string; counted: boolean; /** The number that it has or would have by counting. */ next: number; /** By which it is referred to. */ label?: string }
+export interface Line { pos: number; node: PMNode; plan: Plan; row: Row; index: number; shown: string; counted: boolean; /** The number that it has or would have by counting. */ next: string; /** By which it is referred to. */ label?: string }
 export function linesOf({ list, all, labels }: Equations): Line[] {
-  return list.flatMap(({ pos, node, plan, start }) => {
+  return list.flatMap(({ pos, node, plan, start, prefix }) => {
     let next = start
     return plan.rows.map((row, index): Line => {
       const counted = numbered(row, plan, all)
-      const own = next
+      const own = `${prefix}${next}`
       if (counted) next++
       return { pos, node, plan, row, index, counted, next: own, shown: row.own ?? (counted ? `(${own})` : ''), label: row.labels.find((l) => labels.get(l)?.pos === pos) }
     })
@@ -134,18 +137,23 @@ export function linesOf({ list, all, labels }: Equations): Line[] {
 export const withoutBrackets = (shown: string): string => /^\((.*)\)$/s.exec(shown)?.[1] ?? shown
 
 /** The numbers written with `\tag{…}`. If they count 1, 2, 3, … and nothing else does, they are kept that way (`link-keeper.ts`), so that the text reads the same in every program. */
-export interface Tags { list: { pos: number; number: string; from: number; to: number }[]; /** Nothing but plain numbers. */ plain: boolean; inOrder: boolean }
-export function tagsOf(equations: Equations): Tags {
+export interface Tags { list: { pos: number; number: string; /** What it is by counting. */ due: string; from: number; to: number }[]; /** Nothing but numbers of the kind that is counted here. */ plain: boolean; inOrder: boolean }
+/** `mixed`: they have just been counted in the other way, by chapter or through the whole text. */
+export function tagsOf(equations: Equations, mixed = false): Tags {
+  const { chapters } = equations
+  const due = counter(chapters)
   const lines = linesOf(equations)
-  const list = lines.flatMap(({ pos, row }) => (row.at && /\d/.test(row.own!) ? [{ pos, number: withoutBrackets(row.own!), from: pos + 1 + row.at[0], to: pos + 1 + row.at[1] }] : []))
-  const plain = !lines.some((x) => x.counted) && list.every((x) => /^[1-9]\d*$/.test(x.number))
-  return { list, plain, inOrder: plain && list.every((x, i) => x.number === String(i + 1)) }
+  const list = lines.flatMap(({ pos, row }) => (row.at && /\d/.test(row.own!) ? [{ pos, number: withoutBrackets(row.own!), due: due(pos), from: pos + 1 + row.at[0], to: pos + 1 + row.at[1] }] : []))
+  const plain = !lines.some((x) => x.counted) && list.every((x) => /^[1-9]\d*$/.test(x.number) || (mixed || !!chapters) && BY_CHAPTER.test(x.number))
+  return { list, plain, inOrder: plain && list.every((x) => x.number === x.due) }
 }
-/** The number for a formula that has none: the next one, or, where chapters count by themselves, the one after that before it. */
+/** The number for a formula that has none: the next one, or, where the author counts in another way, the one after that before it. */
 export function numberFor(equations: Equations, pos: number): string {
   const { list, inOrder } = tagsOf(equations)
   const before = list.filter((x) => x.pos < pos)
-  if (inOrder) return String(before.length + 1)
+  const { chapters } = equations
+  const prefix = prefixAt(chapters, pos)
+  if (inOrder) return prefix + (before.filter((x) => prefixAt(chapters, x.pos) === prefix).length + 1)
   const taken = new Set(list.map((x) => x.number))
   let number = before.at(-1)?.number ?? list[0]?.number ?? '0'
   do number = number.replace(/\d+(?=\D*$)/, (x) => String(Number(x) + 1)); while (taken.has(number))
@@ -167,29 +175,33 @@ function within(block: PMNode): { at: number; node: PMNode; plan: Plan }[] {
 }
 
 export function collectEquations(doc: PMNode, all: boolean): Equations {
-  const out: Equations = { all, list: [], labels: new Map(), key: '' }
-  let next = 1
+  const chapters = chaptersOf(doc)
+  const out: Equations = { all, list: [], labels: new Map(), chapters, key: '' }
+  const counts = new Map<string, number>()
   doc.forEach((block, offset) => {
     if (block.isTextblock && block.type !== n.math_block) return
     for (const { at, node, plan } of within(block)) {
       const pos = offset + at
-      const start = next
+      const prefix = prefixAt(chapters, pos)
+      const start = counts.get(prefix) ?? 1
+      let next = start
       for (const r of plan.rows) {
-        const shown = r.own ?? (numbered(r, plan, all) ? `(${next++})` : null)
+        const shown = r.own ?? (numbered(r, plan, all) ? `(${prefix}${next++})` : null)
         if (shown === null) continue
         const bare = /^\((.*)\)$/s.exec(shown)?.[1] ?? shown
         for (const label of r.labels) if (!out.labels.has(label)) { out.labels.set(label, { shown, bare, pos, node }); out.key += `${label}=${shown};` }
       }
-      out.list.push({ pos, node, plan, start })
-      out.key += `${start},`
+      counts.set(prefix, next)
+      out.list.push({ pos, node, plan, start, prefix })
+      out.key += `${prefix}${start},`
     }
   })
   return out.list.length ? out : NO_EQUATIONS
 }
 
 /** A formula as KaTeX draws it, or with its numbers put another way. Also what is written now, before the document has it. */
-export const texOf = (eqs: Equations, at: Equation | undefined, tex: string, write?: (number: string) => string): string =>
-  withNumbers(at?.node.textContent === tex ? at.plan : planOf(tex), at?.start ?? null, eqs.all, write)
+export const texOf = (eqs: Equations, at: Equation | undefined, tex: string, write = (number: string) => `\n\\tag{${number}}`): string =>
+  withNumbers(at?.node.textContent === tex ? at.plan : planOf(tex), at?.start ?? null, eqs.all, (x) => write((at?.prefix ?? '') + x))
 /** The formula at a place in the document. */
 export function equationAt({ list }: Equations, pos: number | undefined): Equation | undefined {
   if (pos === undefined) return undefined

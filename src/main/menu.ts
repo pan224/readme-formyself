@@ -95,7 +95,7 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
         cmd('moveUp', tr('上移该行', 'Move Row Up')), cmd('moveDown', tr('下移该行', 'Move Row Down')),
         cmd('tableColLeft', tr('左移该列', 'Move Column Left')), cmd('tableColRight', tr('右移该列', 'Move Column Right')), sep,
         cmd('tableDeleteRow', tr('删除行', 'Delete Row')), cmd('tableDeleteCol', tr('删除列', 'Delete Column')), sep,
-        cmd('tableCopy', tr('复制表格', 'Copy Table')), cmd('tableDelete', tr('删除表格', 'Delete Table'))
+        cmd('tableTitle', tr('表题', 'Title')), cmd('tableCopy', tr('复制表格', 'Copy Table')), cmd('tableDelete', tr('删除表格', 'Delete Table'))
       ]),
       sub(tr('对齐', 'Alignment'), [cmd('align', tr('靠左', 'Left'), 'left'), cmd('align', tr('居中', 'Centre'), 'center'), cmd('align', tr('靠右', 'Right'), 'right')]), sep,
       cmd('mathBlock', tr('公式块', 'Math Block')), cmd('codeBlock', tr('代码块', 'Code Fences')),
@@ -132,6 +132,9 @@ export async function buildMenu(dispatch: Dispatch): Promise<void> {
         cmd('imageReveal', tr('打开图片位置', 'Open Image Location')), cmd('imageDelete', tr('删除图片文件', 'Delete Image File')), sep,
         cmd('imagesCopyAll', tr('复制所有图片到文件夹…', 'Copy All Images To…')), cmd('imagesUploadAll', tr('上传所有本地图片', 'Upload All Local Images')), sep,
         cmd('imagesGather', tr('把图片移到本文档的文件夹…', 'Move Images to the Folder of the Document…')), cmd('imagesClean', tr('清理没有用到的图片…', 'Clean Up Unused Images…'))
+      ]),
+      sub(tr('图表编号', 'Numbers of Figures'), [
+        radio('numbering', tr('全文连续（图 1、图 2）', 'Through the Whole Text (Figure 1, 2)'), !m?.numbering, null), radio('numbering', tr('按章（图 1-1）', 'By Chapter (Figure 1-1)'), m?.numbering === '-', '-'), radio('numbering', tr('按章（图 1.1）', 'By Chapter (Figure 1.1)'), m?.numbering === '.', '.')
       ]), sep,
       cmd('clearFormat', tr('清除样式', 'Clear Format'))
     ]),

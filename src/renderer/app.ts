@@ -391,11 +391,14 @@ export class App {
     return px && !getComputedStyle(dom).maxWidth.endsWith('%') ? `${Math.round(px * LARGER)}px` : ''
   }
 
+  /** How the figures of the document in view are counted, and what the menu has been told. */
+  private get numbering(): '-' | '.' | null { return (this.editor?.countedBy?.at(-2) ?? null) as '-' | '.' | null }
+  private countedBy: '-' | '.' | null = null
   private pushMenu(): void {
     const s = this.settings
     window.cinnabar.setMenuState({
       sourceMode: !!this.editor?.source, readingMode: this.reader.on, focusMode: this.focusMode, typewriterMode: !!this.editor?.typewriter,
-      sidebarVisible: s.sidebarVisible, toolboxShown: !!this.toolbox?.form, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding
+      sidebarVisible: s.sidebarVisible, toolboxShown: !!this.toolbox?.form, sidebarMode: s.sidebarMode, fileView: s.fileView, showStatusBar: s.showStatusBar, lineEnding: this.file.lineEnding, numbering: this.countedBy = this.numbering
     })
   }
 
@@ -578,12 +581,36 @@ export class App {
       if (this.settings.autoSave && this.file.path) this.autoSaveSoon()
       if (this.find?.isOpen) this.recountSoon()
       this.proofSoon()
+      this.numbersSoon()
     } else this.countSoon()
     this.placeSoon()
     this.sidebar?.setActiveHeading(this.editor.currentHeading())
     this.status.source.classList.toggle('on', !!this.editor?.source)
     this.toolbox?.updateSoon()
     if (this.reader?.on) { if (doc && !this.editor.view.state.doc.textContent) this.leaveReader(); else this.reader.changed() }
+  }
+
+  /** Whether its captions count by chapter and its pictures do not, for the document in view, since it was first looked at. */
+  private twoWays: { id: string; now: boolean } | null = null
+  private numbersSoon = debounce(() => {
+    if (this.editor.source || this.tab.left) return
+    if (this.numbering !== this.countedBy) this.pushMenu()
+    const [before, now] = [this.twoWays, { id: this.tab.id, now: this.editor.countsTwoWays }]
+    this.twoWays = now
+    if (!now.now || before?.id !== now.id || before.now) return
+    this.aboutThis?.remove()
+    this.aboutThis = toast(tr('这篇的图注按章编号，新图却是从头连着数的', 'The captions here count by chapter, the new picture does not'), { label: tr('都按章编号', 'Count all by chapter'), run: () => this.countBy('-') }, 12_000)
+  }, 300)
+  /** Figures, tables and formulas by chapter, or through the whole text. */
+  private countBy(sep: '-' | '.' | null): void {
+    const { left, apart, undo } = this.editor.countBy(sep)
+    this.pushMenu()
+    this.proof.refresh()
+    this.aboutThis?.remove()
+    const back = { label: tr('撤销', 'Undo'), run: () => { if (!undo()) toast(tr('文档后来又改过，请用 Ctrl+Z', 'The text has changed since; press Ctrl+Z')) } }
+    const said = sep ? tr(`图、表、公式按章编号了，写成“图 ${this.editor.countedBy}”`, `Figures, tables and formulas count by chapter now, as Figure ${this.editor.countedBy}`) : tr('图、表、公式从头连着编号了', 'Figures, tables and formulas are counted through the whole text now')
+    const rest = [apart && tr(`有 ${apart} 个编号不挨着图或表，没有动`, `${apart} ${apart > 1 ? 'numbers stand' : 'number stands'} beside no figure or table and ${apart > 1 ? 'were' : 'was'} left alone`), left && tr(`正文里有 ${left} 处拿不准，没有动`, `${left} ${left > 1 ? 'places' : 'place'} in the text may mean something else`)].filter(Boolean)
+    this.aboutThis = toast([said, ...rest].join(tr('；', '; ')), left ? { label: tr('看看', 'Look'), run: () => { if (this.run('proofread')) this.proof.choose('number') } } : back, 10_000)
   }
 
   /** A message whose button changes the document in view, and must not be there any more when that is another one. */
@@ -1552,6 +1579,7 @@ export class App {
     mathBlock: this.pm(cmd.insertSource(n.math_block)),
     diagram: (kind) => this.pm(cmd.insertDiagram(String(kind ?? 'wave')))(),
     diagramCaption: () => { if (!this.editor.source && !this.editor.run(cmd.diagramCaption())) toast(tr('先点一下要加图注的时序图或流程图。图片的图注写在图片的说明里。', 'First click the diagram that is to have a caption. That of a picture is its description.')) },
+    tableTitle: () => { if (!this.editor.source && !this.editor.run(cmd.tableTitle())) toast(tr('先点一下要加表题的表格。', 'First click the table that is to have a title.')) },
     importVcd: this.visual(() => this.hold(importVcd(this.file.path, this.editor.frontMatter('typora-copy-images-to')).then((code) => { if (code !== null) this.pm(cmd.insertDiagram('wavedrom', code))() }))),
     quote: this.pm(cmd.toggleQuote),
     alert: (k) => this.pm(cmd.setAlert(String(k ?? 'note')))(),
@@ -1588,6 +1616,7 @@ export class App {
       if (this.editor.references().length) return this.ask('references')
       toast(tr('还没有可以引用的：单独成段、写了说明的图片，“表 1 …”这样有标题的表格，和公式块。', 'There is nothing to refer to yet: pictures with a caption in a paragraph of their own, tables with a title like “Table 1 …”, and math blocks.'), undefined, 6000)
     }),
+    numbering: this.visual((sep) => this.countBy(sep === '-' || sep === '.' ? sep : null)),
     linkNumbers: this.visual(() => this.linkNumbers()),
     spellNumbers: this.visual(() => this.spellNumbers()),
     docLink: this.visual(() => this.hold(this.linkDocument())),
@@ -1840,7 +1869,7 @@ export class App {
       { id: 'moveUp', label: tr('上移该行', 'Move Row Up') }, { id: 'moveDown', label: tr('下移该行', 'Move Row Down') },
       { id: 'tableColLeft', label: tr('左移该列', 'Move Column Left') }, { id: 'tableColRight', label: tr('右移该列', 'Move Column Right') }, { separator: true },
       { id: 'tableDeleteRow', label: tr('删除行', 'Delete Row') }, { id: 'tableDeleteCol', label: tr('删除列', 'Delete Column') }, { separator: true },
-      { id: 'tableCopy', label: tr('复制表格', 'Copy Table') }, { id: 'tableDelete', label: tr('删除表格', 'Delete Table') }
+      { id: 'tableTitle', label: tr('加表题', 'Add a Title') }, { id: 'tableCopy', label: tr('复制表格', 'Copy Table') }, { id: 'tableDelete', label: tr('删除表格', 'Delete Table') }
     ]
   }
   private async tableMenu(): Promise<void> {
@@ -1884,7 +1913,7 @@ export class App {
     const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
       ...(wave ? [...offers.filter((o) => o.id === 'copy' || wave.to).map((o) => ({ id: `wave:${o.id}`, label: o.id === 'copy' ? tr(`复制“${wave.text}”`, `Copy “${wave.text}”`) : o.label })).reverse(), { separator: true }] : []),
-      ...(figure?.kind === 'diagram' && !figure.name ? [{ id: 'caption', label: tr('加图注', 'Add Caption') }] : []), ...takeItems,
+      ...(figure?.kind === 'diagram' && !figure.name ? [{ id: 'caption', label: tr('加图注', 'Add Caption') }] : figure?.kind === 'table' && !figure.name ? [{ id: 'caption', label: tr('加表题', 'Add a Title') }] : []), ...takeItems,
       ...(image ? [
         { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
         ...alignItems, { separator: true },
@@ -1913,7 +1942,7 @@ export class App {
     const [name, arg] = id?.split(/:(.*)/) ?? []
     if (name === 'wave') offers.find((o) => o.id === arg)?.run(wave!)
     else if (name === 'take') await this.take(figure!, arg as 'clipboard' | 'file')
-    else if (name === 'caption') this.editor.run(cmd.diagramCaption(figure!.pos))
+    else if (name === 'caption') this.editor.run((figure!.kind === 'table' ? cmd.tableTitle : cmd.diagramCaption)(figure!.pos))
     else if (name) this.run(name, arg || undefined)
   }
 }

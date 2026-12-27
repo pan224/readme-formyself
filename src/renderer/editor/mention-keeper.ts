@@ -7,13 +7,13 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { equationsOf } from './equation-numbers'
 import { linesOf, withoutBrackets } from './equations'
-import { figuresIn, numbersShown } from './figure-numbers'
+import { figuresIn, numbersShown, tablesIn } from './figure-numbers'
 import { inlineOptions, type LiveContext } from './live'
 import { liveKey } from './live-key'
 import { followed } from './link-keeper'
 import { collectMentions, type NumberedKind, type Stale } from './mentions'
 
-interface Counted { kind: NumberedKind; number: string; pos: number; row: number }
+interface Counted { kind: NumberedKind; number: string; pos: number; row: number; /** It stands in no text. */ auto?: boolean }
 interface Kept extends Stale {
   /** What is meant: where it is now, or null. */
   pos: number | null
@@ -41,8 +41,9 @@ const loud = (list: Kept[]) => (list.some((x) => x.quiet) ? list.filter((x) => !
 function countedIn(state: EditorState): Counted[] {
   return [
     // Those written below a diagram, or with `\tag`, as well: `link-keeper.ts` keeps them in order.
-    ...figuresIn(state).list.flatMap(({ pos, number, line }): Counted[] => (line ? line.says && [line.says.number] : numbersShown(state) ? [String(number)] : [])?.map((x) => ({ kind: 'figure', number: x, pos, row: 0 })) ?? []),
-    ...linesOf(equationsOf(state)).flatMap(({ pos, index, shown }): Counted[] => (shown ? [{ kind: 'formula', number: withoutBrackets(shown), pos, row: index }] : []))
+    ...figuresIn(state).list.flatMap(({ pos, number, line }): Counted[] => (line ? line.says && [line.says.number] : numbersShown(state) ? [number!] : [])?.map((x) => ({ kind: 'figure', number: x, pos, row: 0, auto: !line })) ?? []),
+    ...tablesIn(state).list.flatMap(({ pos, line }): Counted[] => (line?.says ? [{ kind: 'table', number: line.says.number, pos, row: 0 }] : [])),
+    ...linesOf(equationsOf(state)).flatMap(({ pos, index, shown, counted }): Counted[] => (shown ? [{ kind: 'formula', number: withoutBrackets(shown), pos, row: index, auto: counted }] : []))
   ]
 }
 const wordsAt = (doc: PMNode, pos: number) => doc.nodeAt(pos)?.textContent ?? ''
@@ -59,8 +60,10 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
       return textAt(state.doc, from, to) === x.text ? { from, to } : null
     }
     const place = (pos: number | null) => { const at = pos === null ? null : mapping.mapResult(pos, 1); return at && !at.deletedAfter ? at.pos : null }
+    // Another chapter, or another way to count.
+    const anew = before.length === now.length && before.some((x, i) => x.auto && now[i].auto && x.number !== now[i].number)
     // A number that somebody is writing says nothing yet.
-    if (!followed(tr) && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
+    if (!followed(tr) && !anew && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
       const list = prev.list.flatMap((x): Kept[] => { const at = follow(x); return at ? [{ ...x, ...at, pos: place(x.pos), spot: place(x.spot) }] : [] })
       // Unless it is that of another one, too: from here on nobody could tell which of them a sentence means.
       const twice = now.filter((x, i) => x.number !== before[i].number && now.some((y) => y !== x && y.kind === x.kind && y.number === x.number))
@@ -113,7 +116,7 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
         // Counted in another way since a setting has changed: nothing has been put in.
         if (tr.getMeta(liveKey) === 'all') return prev.list.length ? { ...prev, list: [] } : prev
         // A caption counts once the caret has left it.
-        if (!tr.docChanged && figuresIn(old) === figuresIn(state)) return prev
+        if (!tr.docChanged && figuresIn(old) === figuresIn(state) && tablesIn(old) === tablesIn(state)) return prev
         const steps = !!tr.getMeta('history$')
         // An undo of what has been put right brings the old numbers back, and with them what they mean. A number that nothing had
         // may have fitted a figure for a while; after the undo it has to mean nothing again.

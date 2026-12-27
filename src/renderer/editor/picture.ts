@@ -35,7 +35,7 @@ export interface Caption {
   numbered: boolean
 }
 export const figureWord = (): string => tr('图', 'Figure')
-export const captionText = ({ text, numbered }: Caption, number: number): string => (numbered ? `${figureWord()} ${number}　${text}` : text)
+export const captionText = ({ text, numbered }: Caption, number: string): string => (numbered ? `${figureWord()} ${number}　${text}` : text)
 
 /** The name of a file, or what programs call their pictures: that says nothing to a reader. Whoever writes just “截图” means it: programs add a date. */
 const NO_WORDS = /^(?!(?:截图|截屏|照片)$)(?:(?:image|img|picture|pic|photo|screenshot|screen shot|pasted image|clipboard|snipaste|untitled|dsc|mmexport|wx|qq|图片|图像|照片|截图|截屏|屏幕截图|屏幕快照|微信图片|微信截图|企业微信截图|无标题|未命名)?[\s\d_().:：年月日时分秒-]*)$|\.(?:png|jpe?g|gif|webp|svg|bmp|avif|tiff?)$/i

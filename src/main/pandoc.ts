@@ -81,6 +81,7 @@ return {
       local n = d.identifier:match '^md%-notedef%-(%d+)$'
       if n then notes[n] = d.content return {} end
       if d.classes:includes 'md-notes' then return {} end
+      if d.classes:includes 'md-tex' then return pandoc.RawBlock('latex', pandoc.utils.stringify(d)) end
     end },
   { Span = function(s) return mark(s, function(n) return pandoc.Note(notes[n] and said(n, { [n] = true }) or {}) end) end },
 }

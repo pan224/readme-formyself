@@ -154,7 +154,7 @@ await suite('pictures', { files: { 'a.md': 'x\n', 'big.svg': svg(3000, 600), 'sm
   'that stand alone show what their text says, numbered in order': async (t) => {
     const shown = () => t.page.evaluate(() => [...document.querySelectorAll('#write .md-image')].map((x) => {
       const s = getComputedStyle(x, '::after')
-      return s.content === 'none' ? '' : (x.dataset.word ? `${x.dataset.word} ${s.getPropertyValue('--figure')}　` : '') + x.dataset.caption
+      return s.content === 'none' ? '' : (x.dataset.word ? `${x.dataset.word} ${JSON.parse(s.getPropertyValue('--figure'))}　` : '') + x.dataset.caption
     }))
     await t.load('![甲](small.svg)\n\n> - ![乙](chart.svg)\n\n![image](small.svg)\n\n![图 8 自己编号](small.svg)\n\n行内 ![丙](small.svg)\n\n![丁](small.svg)\n')
     assert.deepEqual(await shown(), ['图 1　甲', '图 2　乙', '', '图 8 自己编号', '', '图 3　丁'])

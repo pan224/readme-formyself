@@ -2,21 +2,23 @@
  * Keeps links to figures, tables and formulas in step: `[图 2](#探头浸入的深度)` gets another number when a figure is put in
  * before that one, and another address when its caption changes. The numbers of formulas stand in the text, `\tag{2}`, where
  * every program reads them; as long as they count 1, 2, 3 they go on doing so when one is put in, taken out or moved. So do
- * those below diagrams (`figures.ts`), together with the pictures. Unlike a number written by hand (`mention-keeper.ts`) such a
+ * those below diagrams (`figures.ts`), together with the pictures, and those above tables. Where chapters count (`chapters.ts`) they are
+ * 1-1, 1-2, 2-1, and follow when that changes. Unlike a number written by hand (`mention-keeper.ts`) such a
  * link says what it means, so nobody has to be asked. The change belongs to the step that caused it, and goes with it when
  * that is undone. A link whose number was wrong before is left alone; proofreading shows it.
  */
 import type { Node as PMNode } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { parseMarkdown } from './parse'
+import { counter, styleOf } from './chapters'
 import { equationsOf } from './equation-numbers'
-import { figuresIn, isWaiting } from './figure-numbers'
-import { wrongNumbers } from './figures'
+import { figuresIn, isWaiting, tablesIn } from './figure-numbers'
+import { wrongNumbers, type Figures } from './figures'
 import { linesOf, planOf, tagsOf, type Equations, type Tags } from './equations'
 import { collectFigureLinks, figureAt, GONE, numberEdit, saysRight, type Edit, type FigureLink, type Named } from './figure-links'
 import type { Heading } from './headings'
 import { inlineOptions, type LiveContext } from './live'
-import { liveKey, numberingKey } from './live-key'
+import { countKey, liveKey, numberingKey } from './live-key'
 import type { Origin } from './origin'
 import { offsetInBlock } from './source-map'
 
@@ -55,10 +57,12 @@ interface Links extends Places {
 interface Counting extends Tags {
   /** They are to count 1, 2, 3, … */
   kept: boolean
+  /** They have just been counted in the other way and are not in order yet. */
+  mixed: boolean
   /** The formula in which somebody is writing a number that another one has: the others make room once the caret has left it. */
   wait: number | null
 }
-interface Keeping { links: Links; tags: Counting; /** The numbers written below diagrams are to be those they have by counting. */ figures: boolean }
+interface Keeping { links: Links; tags: Counting; /** The numbers written below diagrams are to be those they have by counting. */ figures: boolean; /** And those above tables. */ tables: boolean }
 
 const LOST = 'eq-' + GONE
 /** How a link leads that means nothing any more. */
@@ -149,7 +153,8 @@ function formulaPutIn(tr: Transaction, named: readonly Named[]): boolean {
   return named.some((x) => x.kind === 'formula' && ranges.some(([a, b]) => x.pos >= a && x.pos < b))
 }
 
-const renumbered = (tags: Counting): Edit[] => (tags.kept && !tags.inOrder && tags.wait === null ? tags.list.flatMap((x, i) => (x.number === String(i + 1) ? [] : [{ from: x.from, to: x.to, text: String(i + 1) }])) : [])
+const sameCount = (old: EditorState, state: EditorState): boolean => figuresIn(old) === figuresIn(state) && tablesIn(old) === tablesIn(state)
+const renumbered = (tags: Counting): Edit[] => (tags.kept && !tags.inOrder && tags.wait === null ? tags.list.flatMap((x) => (x.number === x.due ? [] : [{ from: x.from, to: x.to, text: x.due }])) : [])
 function edits({ links: { links, bound, headings, named, at }, tags }: Keeping, state: EditorState): Edit[] {
   // Two have the same number while somebody is writing it, and nothing to be told apart by.
   if (tags.wait !== null || isWaiting(state)) return []
@@ -190,16 +195,20 @@ export function linkKeeper(ctx: LiveContext, host: LinkHost): Plugin<Keeping> {
     return { ...places, links, names, found, at, bound: links.map((x) => bind(x, at(x.id), places)), taken: taken.map((list) => list.map((x) => ({ link: x.link, bound: follow!(x, at(x.link.id), places) }))) }
   }
   const asWritten = (link: FigureLink, to: Named | null): Bound | null => to && { ...placeOf(to), right: saysRight(link, to) }
-  const fresh = (state: EditorState): Counting => { const tags = tagsOf(equationsOf(state)); return { ...tags, kept: tags.inOrder, wait: null } }
+  const fresh = (state: EditorState, mixed = false): Counting => { const tags = tagsOf(equationsOf(state), mixed); return { ...tags, kept: tags.inOrder, wait: null, mixed: mixed && !tags.inOrder } }
   const count = (tr: Transaction, prev: Counting, old: EditorState, state: EditorState): Counting => {
-    const now = fresh(state)
-    if (now.inOrder || !now.plain || host.links() !== 'user' || tr.getMeta('history$') || !prev.kept) return now
+    const restyled = styleOf(old.doc) !== styleOf(state.doc)
+    const now = fresh(state, restyled || prev.mixed)
+    const chosen = !!tr.getMeta(countKey)
+    if (now.inOrder || !now.plain || host.links() !== 'user' || tr.getMeta('history$') || !prev.kept && !chosen) return now
+    if (restyled || chosen) return { ...now, kept: true }
     // What was written into a formula that is there already was meant like that. If it is a number of another one, that one makes room.
     const written = followed(tr) || tr.getMeta(numberingKey) ? undefined : writtenIn(tr, equationsOf(old), equationsOf(state))
     if (written === undefined) return { ...now, kept: prev.list.length > 0, wait: null }
     if (written.less) return { ...now, kept: true, wait: written.pos }
     const [own, others] = [now.list.filter((x) => x.pos === written.pos), now.list.filter((x) => x.pos !== written.pos)]
-    return others.every((x, i) => x.number === String(i + 1)) && own.some((x) => others.some((y) => y.number === x.number)) ? { ...now, kept: true, wait: written.pos } : now
+    const due = counter(equationsOf(state).chapters)
+    return others.every((x) => x.number === due(x.pos)) && own.some((x) => others.some((y) => y.number === x.number)) ? { ...now, kept: true, wait: written.pos } : now
   }
 
   const follow = (tr: Transaction, prev: Links, old: EditorState, state: EditorState): Links => {
@@ -223,7 +232,8 @@ export function linkKeeper(ctx: LiveContext, host: LinkHost): Plugin<Keeping> {
       const at = spot === null ? null : tr.mapping.mapResult(spot, 1)
       const out = at?.deletedAfter ? old.doc.nodeAt(spot!) : null
       const lost = was.bound.lost ?? (out ? { node: out, right } : undefined)
-      const back = lost && (byNode().get(lost.node) ?? come().find((x) => sameBut(nodeAt(state.doc, carrier(x)), lost.node)))
+      // A number that we write may make the title of another one read like that of the lost one.
+      const back = !ours && lost && (byNode().get(lost.node) ?? come().find((x) => sameBut(nodeAt(state.doc, carrier(x)), lost.node)))
       if (back) return { ...placeOf(back, line), right: sameNumber ? lost.right : saysRight(link, back) }
       // What an undo leads back to was in order by the names.
       if (at && !at.deletedAfter && !(steps && to)) {
@@ -270,16 +280,17 @@ export function linkKeeper(ctx: LiveContext, host: LinkHost): Plugin<Keeping> {
   return new Plugin<Keeping>({
     key,
     state: {
-      init: (_c, state) => ({ links: read(state, asWritten), tags: fresh(state), figures: figuresIn(state).inOrder }),
+      init: (_c, state) => ({ links: read(state, asWritten), tags: fresh(state), figures: figuresIn(state).inOrder, tables: tablesIn(state).inOrder }),
       apply(tr, before, old, state) {
         const all = tr.getMeta(liveKey) === 'all'
         const left = before.tags.wait !== null && !inside(state, before.tags.wait) ? { ...before.tags, wait: null } : before.tags
-        if (!tr.docChanged && !all && figuresIn(old) === figuresIn(state)) return left === before.tags ? before : { ...before, tags: left }
-        const { inOrder, plain } = figuresIn(state)
+        if (!tr.docChanged && !all && sameCount(old, state)) return left === before.tags ? before : { ...before, tags: left }
+        const chosen = !!tr.getMeta(countKey)
+        // A line whose diagram is gone may go as well, and then they count on.
+        const keeps = ({ inOrder, plain }: Figures, was: boolean) => inOrder || (was || chosen) && host.links() === 'user' && (!plain || !tr.getMeta('history$'))
         return {
           links: follow(tr, before.links, old, state), tags: tr.docChanged ? count(tr, before.tags, old, state) : all ? fresh(state) : left,
-          // A line whose diagram is gone may go as well, and then they count on.
-          figures: inOrder || before.figures && host.links() === 'user' && (!plain || !tr.getMeta('history$'))
+          figures: keeps(figuresIn(state), before.figures), tables: keeps(tablesIn(state), before.tables)
         }
       }
     },
@@ -288,7 +299,7 @@ export function linkKeeper(ctx: LiveContext, host: LinkHost): Plugin<Keeping> {
       const left = key.getState(old)!.tags.wait !== null && key.getState(state)!.tags.wait === null
         // A line that is gone, or something that has no name now, says so once the caret is elsewhere.
         || links.bound.some((b, i) => b && b.spot !== null && inside(old, b.spot) && !inside(state, b.spot) && (b.line !== undefined || !meantAt(links, b.spot, links.links[i], b.row)))
-      if (host.links() !== 'user' || !left && figuresIn(old) === figuresIn(state) && !trs.some((t) => t.docChanged || t.getMeta(key) === 'now')) return null
+      if (host.links() !== 'user' || !left && sameCount(old, state) && !trs.some((t) => t.docChanged || t.getMeta(key) === 'now')) return null
       // An undo brings the links back as they were.
       if (trs.some((t) => t.getMeta('history$') || t.getMeta('addToHistory') === false) || trs.some(followed)) return null
       const change = (list: Edit[]) => {
@@ -297,7 +308,8 @@ export function linkKeeper(ctx: LiveContext, host: LinkHost): Plugin<Keeping> {
         return tr.setMeta(key, list)
       }
       const now = key.getState(state)!
-      const numbers = [...renumbered(now.tags), ...(now.figures && !isWaiting(state) ? wrongNumbers(figuresIn(state)).map(({ from, to, text }) => ({ from, to, text })) : [])]
+      const written = isWaiting(state) ? [] : [...(now.figures ? wrongNumbers(figuresIn(state)) : []), ...(now.tables ? wrongNumbers(tablesIn(state)) : [])]
+      const numbers = [...renumbered(now.tags), ...written.map(({ from, to, text }) => ({ from, to, text }))]
       // What the links say comes after the numbers of formulas and figures, and nobody is asked twice.
       const first = change(numbers)
       const back = first.mapping.invert()

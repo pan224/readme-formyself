@@ -10,6 +10,7 @@ import { headingFor, readable, slug } from '../../shared/outline'
 import { equationId, linesOf, numberFor, withoutBrackets, type Equations } from './equations'
 import type { Heading } from './headings'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import { NUMBER } from './figures'
 import { collectMentions, numberIssue, type Numbered, type NumberedKind, type Stale } from './mentions'
 import { perBlock } from './per-block'
 import type { Issue } from './proof'
@@ -80,17 +81,18 @@ export interface FigureLink {
   text: string
   before: string; after: string
 }
-const WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\d+(?:[-.]\d+)*)/iu
-const FORMULA = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?(\d+(?:[-.]\d+)*|\?)\s?[)）]/iu
+const WORDS = new RegExp(`(?<![A-Za-z])(附?)(?:(图|figure|fig\\.)|(表|table))\\s?(${NUMBER})`, 'iu')
+const FORMULA = new RegExp(`(?:式|程|(?<![A-Za-z])(?:eqs?\\.?|equations?)|^)\\s?[（(]\\s?(${NUMBER}|\\?)\\s?[)）]`, 'iu')
 /** In a link to a formula all that stands in the brackets is its number: `(2a)`, `(A.1)`, and `(3.)` while somebody writes `(3.2)` there. */
 const ANY = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?([^\s()（）]*)\s?[)）]/iu
 /** What stands for the number of a formula or figure that is gone. Without it the link would lead to the one that has the number or name now. */
 export const GONE = '?'
 const GONE_WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\?)/iu
+const BARE = new RegExp(`^(${NUMBER}|\\?)$`, 'i')
 /** The number in the words of a link, `id` being where it leads. */
 function numberIn(words: string, id: string): { kind: NumberedKind; number: string; from: number; to: number } | null {
   const formula = /^eq-/i.test(id)
-  const f = (formula ? ANY : FORMULA).exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*|\?)$/.exec(words) : null)
+  const f = (formula ? ANY : FORMULA).exec(words) ?? (formula ? BARE.exec(words) : null)
   const w = f && formula ? null : WORDS.exec(words) ?? (id === GONE ? GONE_WORDS.exec(words) : null)
   if (w) { const to = w.index + w[0].length; return { kind: w[2] ? 'figure' : 'table', number: (w[1] ? '附' : '') + w[4], from: to - w[4].length, to } }
   if (!f) return null
@@ -209,7 +211,7 @@ export function collectReferences(named: readonly Named[], equations: Equations)
     if (name) out.push({ kind: 'formula', label: `${sign} ${shown}`, pos, sign, detail, text: `[${sign} ${shown}](#${name})` })
     if (shown) continue
     const label = freeLabel(equations)
-    const number = counting ? String(next) : numberFor(equations, pos)
+    const number = counting ? next : numberFor(equations, pos)
     const at = addPlace(tex, row)
     out.push({
       kind: 'formula', label: sign, pos, sign, detail, text: `[${sign} (${number})](#${equationId(counting ? label : number)})`,

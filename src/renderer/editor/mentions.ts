@@ -7,11 +7,12 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
 import { linesOf, withoutBrackets, type Equations } from './equations'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
-import { figuresOf, lineBelow, LONGEST, NUMBER, OWN, PARTS, plainNumber, SENTENCE, wordsOf, wrongNumbers, type Figures } from './figures'
+import { chaptersOf } from './chapters'
+import { figuresOf, lineBelow, tablesOf, LONGEST, NUMBER, OWN, PARTS, plainNumber, SENTENCE, TABLE_TITLE, wordsOf, wrongNumbers, type Figures } from './figures'
 import { perBlock } from './per-block'
 import { context, proseOf, type Issue, type Prose } from './proof'
 import { n } from './schema'
-import { TABLE_TITLE, type Thing } from './things'
+import type { Thing } from './things'
 
 export type NumberedKind = 'figure' | 'table' | 'formula'
 export interface Mention {
@@ -195,24 +196,27 @@ export interface Stale { from: number; to: number; text: string; kind: NumberedK
 type Place = Pick<Mention, 'from' | 'to' | 'text' | 'before' | 'after' | 'loose'>
 export const numberIssue = (m: Place, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ ...(m.loose && { unsure: true }), rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
 
-/** Numbers below diagrams that are not the ones they have by counting: beside the pictures they would be there twice, or left out. */
-export function captionIssues(doc: PMNode, opts: InlineOptions, figures: Figures = figuresOf(doc, opts)): Issue[] {
-  return wrongNumbers(figures).map(({ from, to, text, figure: { line } }) => {
+/** Numbers below diagrams and above tables that are not the ones they have by counting: they would be there twice, or left out. */
+export function captionIssues(doc: PMNode, opts: InlineOptions, figures: Figures = figuresOf(doc, opts), tables: Figures = tablesOf(doc, opts)): Issue[] {
+  const byChapter = !!chaptersOf(doc)
+  return [...wrongNumbers(figures), ...wrongNumbers(tables)].map(({ from, to, text, figure: { line } }) => {
+    const table = line!.says!.table
     const at = line!.pos + 1
     const node = doc.nodeAt(line!.pos)!
     const [raw, prose] = [node.textContent, proseOf(node.textContent, parseInline(node.textContent, opts))]
     const [a, b] = [raw.search(/[^\s*_~]/), to - at]
     const [before, after] = context(prose, 0, prose.end.findLastIndex((x) => x <= b) + 1)
     return numberIssue({ from: at + a, to, text: raw.slice(a, b), before, after, loose: false }, {
-      edits: [{ from, to, text }], now: raw.slice(a, from - at) + text, why: tr(`从头数过来，这是第 ${text} 张图`, `Counted from the beginning this is figure ${text}`)
+      edits: [{ from, to, text }], now: raw.slice(a, from - at) + text,
+      why: byChapter ? tr(`按章数过来，这是${table ? '表' : '图'} ${text}`, `Counted by chapter this is ${table ? 'table' : 'figure'} ${text}`) : tr(`从头数过来，这是第 ${text} 张${table ? '表' : '图'}`, `Counted from the beginning this is ${table ? 'table' : 'figure'} ${text}`)
     })
   })
 }
 
 /** With the numbers that the figures have once those are put right, so that links and sentences are compared with these. */
-export function righted<T extends Numbered>(list: readonly T[], figures: Figures): readonly T[] {
-  const wrong = new Map(wrongNumbers(figures).map((x) => [x.figure.pos, x.text]))
-  return wrong.size ? list.map((x) => { const number = x.kind === 'figure' ? wrong.get(x.pos) : undefined; return number ? { ...x, number, written: x.written.replace(/\d+/, number) } : x }) : list
+export function righted<T extends Numbered>(list: readonly T[], figures: Figures, tables: Figures): readonly T[] {
+  const wrong = new Map([...wrongNumbers(figures), ...wrongNumbers(tables)].map((x) => [x.figure.pos, x.text]))
+  return wrong.size ? list.map((x) => { const number = x.kind === 'formula' ? undefined : wrong.get(x.pos); return number ? { ...x, number, written: x.written.replace(/(?:[A-Z][-.])?\d+(?:[-.]\d+)*/i, number) } : x }) : list
 }
 
 /** What is not right about them. */

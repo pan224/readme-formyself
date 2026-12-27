@@ -187,12 +187,12 @@ describe('Numbers below diagrams', () => {
     const text = chapters.text()
     chapters.paste(0, '![新的](n.svg)')
     expect(chapters.text()).toBe('![新的](n.svg)\n\n' + text)
-    expect(lineFor(figuresIn(chapters.state), chapters.state.doc.content.size)).toBe('图 3-3　')
+    expect(lineFor(chapters.state.doc, figuresIn(chapters.state), chapters.state.doc.content.size)).toBe('图 3-3　')
   })
   it('give a new one the number of its place', () => {
     const e = open(two)
-    expect([0, e.find('graph LR\nb'), e.state.doc.content.size].map((x) => lineFor(figuresIn(e.state), x))).toEqual(['图 1　', '图 3　', '图 4　'])
-    expect(lineFor(figuresOf(read(drawing('a')), opts), 0)).toBe('图 1　')
+    expect([0, e.find('graph LR\nb'), e.state.doc.content.size].map((x) => lineFor(e.state.doc, figuresIn(e.state), x))).toEqual(['图 1　', '图 3　', '图 4　'])
+    expect(lineFor(read(drawing('a')), figuresOf(read(drawing('a')), opts), 0)).toBe('图 1　')
   })
   it('are 1, 2, 3 whatever is done, and undoing all of it leads back', () => {
     let seed = Number(process.env.FUZZ_SEED ?? 1)
@@ -213,7 +213,7 @@ describe('Numbers below diagrams', () => {
         else if (what === 3) { const at = e.find('图 '); if (at >= 0) { e.go(e.state.doc.nodeAt(at)!.textContent); e.dispatch(closeHistory(e.state.tr)); e.type('改') } }
         else if (what === 4) { e.undo(); if (rnd(2)) e.redo() }
         else if (what === 5) { const f = figuresIn(e.state).list.find((x) => x.line); if (f) { e.dispatch(closeHistory(e.state.tr).setSelection(TextSelection.create(e.state.doc, f.line!.to))); e.back(1); if (rnd(3)) e.type(String(rnd(10))) } }
-        else { const f = figuresOf(e.state.doc, opts); const pos = e.state.doc.child(0).type.name === 'fence' ? 0 : -1; if (pos === 0 && !f.list.some((x) => x.pos === 0) && f.inOrder) e.paste(e.state.doc.child(0).nodeSize, lineFor(f, 0) + '新') }
+        else { const f = figuresOf(e.state.doc, opts); const pos = e.state.doc.child(0).type.name === 'fence' ? 0 : -1; if (pos === 0 && !f.list.some((x) => x.pos === 0) && f.inOrder) e.paste(e.state.doc.child(0).nodeSize, lineFor(e.state.doc, f, 0) + '新') }
         e.go('末尾')
         const figures = figuresIn(e.state)
         const say = `run ${run}: ${log.join(' ')}\n${e.text()}`

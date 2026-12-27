@@ -49,7 +49,7 @@ describe('captions', () => {
   const of = (text: string) => {
     const node = parseMarkdown(text).doc.child(0)
     const c = captionOf(node, parseInline(node.textContent, opts))
-    return c && captionText(c, 7)
+    return c && captionText(c, '7')
   }
   it('are the descriptions of pictures that stand alone', () => {
     expect(of('![滚转角：**蓝**为滤波](a/roll.png)')).toBe('图 7　滚转角：蓝为滤波')

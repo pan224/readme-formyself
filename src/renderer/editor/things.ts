@@ -4,7 +4,7 @@ import { tr } from '../../shared/i18n'
 import { DIAGRAMS } from './diagrams'
 import { aboutWave } from './wave-source'
 import { firstLine, numbersOf, type Equation, type Equations } from './equations'
-import { figuresOf, type Figures } from './figures'
+import { core, figuresOf, TABLE_TITLE, type Figures } from './figures'
 import { langOf } from './highlight'
 import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
@@ -64,8 +64,7 @@ function aboutDiagram(code: string): string {
 }
 
 /** A number that the author has written in front of a title. */
-const OWN_NUMBER = /^((?:附?[图表]|figure|fig\.|table)\s*(?:[A-Z]?\d+(?:[-–.]\d+)*|[一二三四五六七八九十]+|[A-Z](?![a-z])))(?:[\s:：.、—-]+(.*))?$/i
-export const TABLE_TITLE = /^(?:附?表|table)\s*[\d一二三四五六七八九十A-Z]/i
+const OWN_NUMBER = /^((?:附?[图表]|figure|fig\.|table)\s*(?:(?:[A-Z][-–.]?)?\d+(?:[-–.]\d+)*|[一二三四五六七八九十]+|[A-Z](?![a-z])))(?:[\s:：.、—-]+(.*))?$/i
 /** The pictures, tables and so on in one top-level block, counted from its start. */
 const inBlock = perBlock((block, opts) => {
   const out: Found[] = []
@@ -86,10 +85,10 @@ const inBlock = perBlock((block, opts) => {
     look(tree)
   }
   const look = (node: PMNode, at: number, before?: PMNode | null) => {
-    const title = node.type === n.table ? titleOf(before, opts) : ''
+    const title = node.type === n.table ? titleOf(before, opts) : null
     if (node.type === n.fence) { const lang = langOf(node.attrs.lang); if (DIAGRAMS.has(lang)) out.push({ kind: 'figure', at, diagram: lang, text: lang === 'wavedrom' ? aboutWave(node.textContent) : aboutDiagram(node.textContent) }) } else if (node.type === n.html_block) {
       for (const m of node.textContent.matchAll(/<img\b([^>]*)>/gi)) { const a = parseAttrs(m[1]); out.push({ kind: 'figure', at, src: a.src ?? '', text: squeeze(a.alt ?? '') || fileName(a.src ?? '') }) }
-    } else if (node.type === n.table) out.push({ kind: 'table', at, text: title || headOf(node, opts), ...(title && { title: at - before!.nodeSize }) })
+    } else if (node.type === n.table) out.push({ kind: 'table', at, text: title?.text ?? headOf(node, opts), ...(title && { title: at - before!.nodeSize + title.at }) })
     else if (node.type === n.list_item && node.attrs.checked === false) {
       const first = node.firstChild
       out.push({ kind: 'task', at, text: first?.isTextblock ? squeeze(inlineText(first.textContent, parseInline(first.textContent, opts))) : '' })
@@ -100,10 +99,11 @@ const inBlock = perBlock((block, opts) => {
   return out
 })
 /** The title of a table in the paragraph above it, if that is one. */
-function titleOf(before: PMNode | null | undefined, opts: InlineOptions): string {
-  if (before?.type !== n.paragraph || before.textContent.length > 200) return ''
+function titleOf(outer: PMNode | null | undefined, opts: InlineOptions): { text: string; at: number } | null {
+  const [before, at] = outer ? core(outer) : [null, 0]
+  if (before?.type !== n.paragraph || before.textContent.length > 200) return null
   const text = squeeze(inlineText(before.textContent, parseInline(before.textContent, opts)))
-  return TABLE_TITLE.test(text) ? text : ''
+  return TABLE_TITLE.test(text) ? { text, at } : null
 }
 const headOf = (table: PMNode, opts: InlineOptions): string =>
   table.child(0).children.map((c) => squeeze(inlineText(c.textContent, parseInline(c.textContent, opts)))).filter(Boolean).join(tr('、', ', '))
@@ -124,12 +124,12 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       if (diagram && !o.diagrams.has(diagram)) continue
       // In the order of the document, so that those of one chapter are together.
       formulas(pos + at)
-      const above = x.kind === 'table' && !at ? titleOf(before, opts) : ''
-      if (above) x.text = above
+      const above = x.kind === 'table' && !at ? titleOf(before, opts) : null
+      if (above) x.text = above.text
       const figure = x.kind === 'figure' ? figures.get(pos + at) : undefined
       const [says, counted] = [figure?.line?.says, o.captions && numbered && !!figure]
       const own = says ? [says.written, says.written, says.text || x.text] : OWN_NUMBER.exec(x.text)
-      const under = figure?.line?.pos ?? (above ? pos - before!.nodeSize : title === undefined ? undefined : pos + title)
+      const under = figure?.line?.pos ?? (above ? pos - before!.nodeSize + above.at : title === undefined ? undefined : pos + title)
       out.push({
         ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(counted && { counted: true }), ...((numbered !== undefined || figure?.line) && { captioned: true }), ...(under !== undefined && { title: under }),
         pos: pos + at, text: own ? own[2] ?? '' : x.text, number: counted ? `${figureWord()} ${figure!.number}` : own?.[1] ?? ''

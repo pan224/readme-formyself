@@ -11,8 +11,8 @@ import {
 } from 'prosemirror-tables'
 import { nodesAt, type InlineNode, type InlineType } from './inline'
 import { DIAGRAMS, starters } from './diagrams'
-import { figuresIn } from './figure-numbers'
-import { lineFor } from './figures'
+import { figuresIn, tablesIn } from './figure-numbers'
+import { lineFor, titleFor } from './figures'
 import { langOf } from './highlight'
 import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
 import { inlineOptions, treeAt, type LiveContext } from './live'
@@ -283,11 +283,33 @@ export const diagramCaption = (at?: number): Command => (state, dispatch) => {
   const line = figures.list.find((x) => x.pos === pos)?.line
   let end = line ? line.pos + state.doc.nodeAt(line.pos)!.nodeSize : pos + node.nodeSize
   if (!line) {
-    const text = textNodes(lineFor(figures, pos))
+    const text = textNodes(lineFor(state.doc, figures, pos))
     const next = state.doc.resolve(end).nodeAfter
     if (next?.type === n.paragraph && !next.content.size) tr.insert(end + 1, text)
     else tr.insert(end, n.paragraph.create(null, text))
     end += tr.doc.nodeAt(end)!.nodeSize
+  }
+  dispatch(tr.setSelection(TextSelection.create(tr.doc, end - 1)).scrollIntoView())
+  return true
+}
+
+/** Leads to the title of a table: the line above it, which is put there with its number if there is none. */
+export const tableTitle = (at?: number): Command => (state, dispatch) => {
+  const { $head } = state.selection
+  const tables = tablesIn(state)
+  const caret = $head.depth ? $head.before() : -1
+  const pos = at ?? ancestor($head, (x) => x.type === n.table)?.pos ?? tables.list.find((x) => x.line?.pos === caret)?.pos ?? -1
+  if (pos < 0 || state.doc.nodeAt(pos)?.type !== n.table) return false
+  if (!dispatch) return true
+  const { tr } = state
+  const line = tables.list.find((x) => x.pos === pos)?.line
+  const before = state.doc.resolve(pos).nodeBefore
+  let end = line ? line.pos + state.doc.nodeAt(line.pos)!.nodeSize : pos
+  if (!line) {
+    const text = textNodes(titleFor(state.doc, tables, pos))
+    if (before?.type === n.paragraph && !before.content.size) tr.insert(pos - 1, text)
+    else tr.insert(pos, n.paragraph.create(null, text))
+    end = tr.mapping.map(pos, 1)
   }
   dispatch(tr.setSelection(TextSelection.create(tr.doc, end - 1)).scrollIntoView())
   return true

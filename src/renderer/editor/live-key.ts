@@ -19,3 +19,5 @@ export interface Picked { from: number; to: number }
 export const pickedKey = new PluginKey<Picked | null>('picked-picture')
 /** Marks a change by which a command gives a formula a number: the others make room for it (`link-keeper.ts`). */
 export const numberingKey = 'number-formula'
+/** Set where somebody has chosen to count by chapter, or through the whole text: every number that is written becomes the one it has by counting. */
+export const countKey = 'count-anew'

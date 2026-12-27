@@ -12,7 +12,7 @@ import { collectEquations, equationId, tagsOf, texOf, withRefs } from '../render
 import { collectHeadings } from '../renderer/editor/headings'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from '../renderer/editor/inline'
 import { leadTo, linkIssues, nameFigures } from '../renderer/editor/figure-links'
-import { figuresOf } from '../renderer/editor/figures'
+import { figuresOf, tablesOf } from '../renderer/editor/figures'
 import { captionIssues, collectNumbered, mentionIssues, righted } from '../renderer/editor/mentions'
 import { linkDefs, parseMarkdown } from '../renderer/editor/parse'
 import { captionOf, onlyPicture } from '../renderer/editor/picture'
@@ -237,14 +237,22 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
 
   // The document as a whole.
   const tags = new Set<string>()
-  for (const { from, number } of tagsOf(equations).list) { if (tags.has(number)) say('warn', lineAt(from), `公式编号 \\tag{${number}} 用了两次，链接只会指向第一个`); tags.add(number) }
+  const written = tagsOf(equations)
+  for (const { from, number, due } of written.list) {
+    if (equations.chapters && written.plain && number !== due) say('warn', lineAt(from), `公式编号写的是 \\tag{${number}}，按章数过来应该是 \\tag{${due}}`)
+    else if (tags.has(number)) say('warn', lineAt(from), `公式编号 \\tag{${number}} 用了两次，链接只会指向第一个`)
+    tags.add(number)
+  }
   const labels = new Set<string>()
   for (const { pos: p, plan } of equations.list) for (const label of plan.rows.flatMap((r) => r.labels)) { if (labels.has(label)) say('error', lineAt(p + 1), `\\label{${label}} 用了两次，引用只会指向第一个`); labels.add(label) }
   for (const [label, p] of notes) if (!cited.has(label)) say('warn', lineAt(p), `脚注 [^${label}] 没有在正文里引用`)
-  const figures = figuresOf(doc, opts)
-  for (const x of captionIssues(doc, opts, figures)) say('warn', lineAt(x.from), `图注写的是“${x.text}”，${x.why}`)
-  for (const x of mentionIssues(doc, opts, righted(numbered, figures))) say('warn', lineAt(x.from), `文中提到“${x.text}”，${x.why}`)
-  for (const x of linkIssues(doc, opts, headings, righted(named, figures))) say('warn', lineAt(x.from), `链接写的是“${x.text}”，指向的是“${x.now}”`)
+  const [figures, tables] = [figuresOf(doc, opts), tablesOf(doc, opts)]
+  for (const x of captionIssues(doc, opts, figures, tables)) say('warn', lineAt(x.from), `${/^(?:表|table)/i.test(x.text) ? '表题' : '图注'}写的是“${x.text}”，${x.why}`)
+  // Pictures are counted through the whole text unless the document says something else.
+  const other = figures.list.some((x) => !x.line) && figures.list.find((x) => x.number === null && x.line?.says?.chapter)
+  if (other) say('warn', lineAt(other.line!.from), `图注按章编号（${other.line!.says!.written}），图片却是全文连着数的（图 1、图 2）。在文档信息里写一行 numbering: 1${/\D/.exec(other.line!.says!.number.slice(1))![0]}1，图片也按章数`)
+  for (const x of mentionIssues(doc, opts, righted(numbered, figures, tables))) say('warn', lineAt(x.from), `文中提到“${x.text}”，${x.why}`)
+  for (const x of linkIssues(doc, opts, headings, righted(named, figures, tables))) say('warn', lineAt(x.from), `链接写的是“${x.text}”，指向的是“${x.now}”`)
   const tops = headings.filter((x) => x.level === 1)
   if (tops.length > 1) say('hint', lineAt(tops[1].pos + 1), '一级标题只用一个，作为文档的题目，章节从 ## 开始')
   headings.forEach((x, i) => { if (i && x.level > headings[i - 1].level + 1) say('hint', lineAt(x.pos + 1), `标题从 ${headings[i - 1].level} 级跳到了 ${x.level} 级`) })

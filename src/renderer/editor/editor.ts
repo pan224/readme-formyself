@@ -29,9 +29,11 @@ import { atOnce, proofread, putRight, type Issue, type Rule } from './proof'
 import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
 import { collectReferences, leadTo, linkIssues, linkMentions, nameFigures, spellOut, type Named, type Reference } from './figure-links'
+import { countKey } from './live-key'
 import { followed, followNow, linkKeeper, originFollowed, type LinkHost, type Places } from './link-keeper'
-import type { Figures } from './figures'
-import { figureNumbers, figuresIn } from './figure-numbers'
+import { firstNumber, type Figures } from './figures'
+import { setStyle, styleOf } from './chapters'
+import { figureNumbers, figuresIn, tablesIn } from './figure-numbers'
 import { captionIssues, collectNumbered, findNumbered, mentionAt, mentionIssues, righted, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { drawnBy } from './diagrams'
@@ -878,8 +880,8 @@ export class Editor implements LiveContext {
   private numberIssues(): Issue[] {
     const { state } = this.view
     const { headings, named } = this.placesIn(state)
-    const [opts, figures] = [this.inlineOptions(), figuresIn(state)]
-    return [...captionIssues(state.doc, opts, figures), ...mentionIssues(state.doc, opts, righted(this.numbered(), figures), staleMentions(state)), ...linkIssues(state.doc, opts, headings, righted(named, figures))]
+    const [opts, figures, tables] = [this.inlineOptions(), figuresIn(state), tablesIn(state)]
+    return [...captionIssues(state.doc, opts, figures, tables), ...mentionIssues(state.doc, opts, righted(this.numbered(), figures, tables), staleMentions(state)), ...linkIssues(state.doc, opts, headings, righted(named, figures, tables))]
   }
   /** What a link with `#` can lead to. */
   private placesIn(state: EditorState): Places { return this.placesOf(state.doc, equationsOf(state), inlineOptions(state, this), figuresIn(state)) }
@@ -911,6 +913,33 @@ export class Editor implements LiveContext {
     }
     if (edits.length) this.keepPlace(() => this.change(edits))
     return { count, left, formulas, undo: this.undoing() }
+  }
+  /** How figures, tables and formulas are counted, as `styleOf` says it. */
+  get countedBy(): string | null { return styleOf(this.view.state.doc) }
+  /** The captions below diagrams count by chapter, by hand, and the pictures beside them do not. */
+  get countsTwoWays(): boolean { const { list } = figuresIn(this.view.state); return list.some((x) => !x.line) && list.some((x) => x.number === null && !!x.line?.says?.chapter) }
+  /**
+   * Counts figures, tables and formulas by chapter, as 1-1 or 1.1, or through the whole text, in one step for undoing, with all that
+   * speaks of them. `left`: sentences that may mean something else. `apart`: numbers that stand beside no figure or table, or count in a way of their own.
+   */
+  countBy(sep: '-' | '.' | null): { left: number; apart: number; undo: () => boolean } {
+    const { view } = this
+    const { doc } = view.state
+    const tr = setStyle(closeHistory(view.state.tr), sep && firstNumber(doc, this.inlineOptions(), sep))
+    if (tr.docChanged) this.keepPlace(() => {
+      view.dispatch(tr.setMeta(countKey, true))
+      const edits = this.numberIssues().filter(atOnce).flatMap((x) => x.edits).sort((a, b) => b.from - a.from)
+      if (edits.length) {
+        const more = view.state.tr.setMeta('appendedTransaction', tr)
+        for (const e of edits) more.insertText(e.text, e.from, e.to)
+        view.dispatch(more)
+        this.origin = originFollowed(this.origin, more.before, more.doc, edits)
+      }
+      view.dispatch(closeHistory(view.state.tr))
+    })
+    const { state } = view
+    const apart = [figuresIn(state), tablesIn(state)].reduce((sum, x) => sum + x.apart, 0)
+    return { left: staleMentions(state).length, apart, undo: this.undoing() }
   }
   /** Whether numbers of formulas are written as LaTeX does it. */
   hasLabels(): boolean { const { state } = this.view; return !!spellOut(state.doc, this.inlineOptions(), this.headings, equationsOf(state)).edits.length }

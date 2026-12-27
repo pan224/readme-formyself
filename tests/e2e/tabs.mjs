@@ -34,7 +34,16 @@ const tabs = () => t.page.evaluate(() => {
 })
 const tab = (name) => t.page.locator('#tabs .tab', { has: t.page.locator('.tab-name', { hasText: new RegExp(`^${name}$`) }) })
 const row = (name) => t.page.locator(`.file-node[title="${at(name).replaceAll('\\', '\\\\')}"]`)
-const drafts = () => readdirSync(join(t.profile, 'drafts')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(t.profile, 'drafts', f), 'utf8')).content)
+/** Of a draft that is being removed at this moment Windows says EPERM. It counts as gone only if it soon is. */
+const drafts = () => readdirSync(join(t.profile, 'drafts')).filter((f) => f.endsWith('.json')).flatMap((f) => {
+  const path = join(t.profile, 'drafts', f)
+  for (const end = Date.now() + 1000; ;) {
+    try { return [JSON.parse(readFileSync(path, 'utf8')).content] } catch (e) {
+      if (e.code === 'ENOENT') return []
+      if (e.code !== 'EPERM' || Date.now() > end) throw e
+    }
+  }
+})
 /** What a dialog asked, in the order it did; each is answered with the next number. */
 const asked = async (...answers) => t.app.evaluate(({ dialog }, r) => { globalThis.__asked = []; dialog.showMessageBox = async (_w, o) => { globalThis.__asked.push(o.message); return { response: r.length > 1 ? r.shift() : r[0] } } }, answers)
 const questions = () => t.app.evaluate(() => globalThis.__asked.map((x) => /“(.*?)”/.exec(x)?.[1] ?? x))

@@ -345,6 +345,8 @@ export interface MenuState {
   fileView: Settings['fileView']
   showStatusBar: boolean
   lineEnding: LineEnding
+  /** What stands between the chapter and the number of a figure, or null if they are counted through the whole text. */
+  numbering: '-' | '.' | null
 }
 
 /** Where an image stands in the document, for its file name. */

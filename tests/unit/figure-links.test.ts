@@ -261,8 +261,10 @@ describe('Links follow', () => {
   it('to a table with a number of its own', () => {
     const e = open('表 1 甲甲\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n见[表 1](#甲甲)。\n')
     e.change('表 1 甲甲', '表 4 甲甲')
+    e.caret('见')
     expect(e.text()).toContain('见[表 4](#甲甲)。')
     e.change('甲甲', '乙')
+    e.caret('见')
     expect(e.text()).toContain('见[表 4](#乙)。')
   })
   it('but not those that were wrong before, and not while one is written', () => {
@@ -437,7 +439,7 @@ describe('Links follow', () => {
     // Of two with the same title, the other one has the name at once, and was never meant.
     const f = open(`表 1 占用\n\n${table('T1 ')}表 2 占用\n\n${table('T2 ')}见[表 1](#占用)和[表 2](#占用-1)。\n`)
     f.remove('表 1 占用')
-    expect(f.text()).toContain('见[表 ?](#?)和[表 2](#占用)。')
+    expect(f.text()).toContain('见[表 ?](#?)和[表 1](#占用)。')
     f.insert('表 1 占用', 'T1')
     expect(f.text()).toContain('见[表 1](#占用)和[表 2](#占用-1)。')
   })

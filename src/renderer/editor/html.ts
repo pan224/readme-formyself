@@ -7,7 +7,8 @@ import { collectHeadings, type Heading } from './headings'
 import { inlineText, parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOptions } from './inline'
 import { printOn, saysHow, type Ground } from './paper'
 import { captionOf, captionText, placeImage } from './picture'
-import { collectEquations, equationId, finder, NO_EQUATIONS, texOf, withRefs, type Equations } from './equations'
+import { chaptersOf } from './chapters'
+import { collectEquations, equationId, finder, NO_EQUATIONS, planOf, texOf, withNumbers, withRefs, type Equation, type Equations } from './equations'
 import { plainText } from './plain-text'
 import { hasInline, n } from './schema'
 import { mapSources } from '../../shared/sources'
@@ -224,8 +225,11 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   const equations = options.equations ?? collectEquations(doc, false)
   const o: HtmlOptions = { ...options, equations }
   const equationOf = finder(equations)
+  /** LaTeX counts by itself, but not by our chapters, so it is told each number. */
+  const told = !!o.latex && !!chaptersOf(doc)
   /** Names of formulas that links lead to, by their place. LaTeX has labels of its own, and gets no more than it needs. */
   const names = new Map<number, string[]>()
+  const numbered = (tex: string, at: Equation | undefined): string => (told && at ? withNumbers({ ...planOf(tex), cut: [] }, at.start, equations.all, (x) => ` \\tag{${at.prefix}${x}}`) : tex)
   const formula = (tex: string): string => {
     const at = equationOf(tex)
     const own = at ? names.get(at.pos) ?? [] : []
@@ -233,7 +237,7 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
     if (o.convert) {
       // Word has no numbers for formulas, so they are written beside them. LaTeX counts by itself, but only in an environment for that.
       const counts = !!at?.plan.plain && texOf(equations, at, tex) !== tex
-      const body = !o.latex ? withRefs(texOf(equations, at, tex, (x) => ` \\qquad \\text{(${x})}`), equations.labels) : counts ? `\\begin{equation}\n${tex}\n\\end{equation}` : tex
+      const body = !o.latex ? withRefs(texOf(equations, at, tex, (x) => ` \\qquad \\text{(${x})}`), equations.labels) : numbered(counts && at ? `\\begin{equation}\n${tex}\n\\end{equation}` : tex, at)
       return ids.reduce((html, id) => `<div id="${id}">${html}</div>`, `<p>${mathHtml(body, true, o)}</p>`) + '\n'
     }
     const [first, ...more] = ids
@@ -277,14 +281,15 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   }
   const ctx: InlineContext = { footnotes: [], headings, named, keep, ...(o.standalone && !o.convert && { said }) }
   /** Of each picture that is counted. The same one may stand in several places. */
-  const numbers = new Map<PMNode, number[]>()
-  if (o.pictures?.numbers) for (const x of figuresOf(doc, o.inline).list) if (!x.line) { const node = doc.nodeAt(x.pos)!; numbers.set(node, [...(numbers.get(node) ?? []), x.number!]) }
+  const numbers = new Map<PMNode, string[]>()
+  if (o.pictures?.numbers || told) for (const x of figuresOf(doc, o.inline).list) if (!x.line) { const node = doc.nodeAt(x.pos)!; numbers.set(node, [...(numbers.get(node) ?? []), x.number!]) }
+  const tellNumber = (number: string | undefined, html: string) => (told && number && html.startsWith('<figure>') ? `<div class="md-tex">\\renewcommand{\\thefigure}{${number}}</div>${html}` : html)
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null
     // One in the cell of a table is not counted.
     const number = numbers.get(node)?.shift()
-    ctx.caption = caption && (number ? captionText(caption, number) : caption.text)
-    return renderInline(node.textContent, o, ctx)
+    ctx.caption = caption && (number && !told ? captionText(caption, number) : caption.text)
+    return tellNumber(number, renderInline(node.textContent, o, ctx))
   }
 
   /** `tight`: paragraphs without space around them, unless there are two that would run together. */
@@ -298,7 +303,7 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
       i++
       const words = o.latex ? escapeHtml(line.says.text) : inline(line.node)
       // Pandoc knows what a figure is; LaTeX counts them itself.
-      if (o.convert) out += marked(c, `<figure>${made(c)}<figcaption>${words}</figcaption></figure>\n`)
+      if (o.convert) out += marked(c, tellNumber(line.says.number, `<figure>${made(c)}<figcaption>${words}</figcaption></figure>\n`))
       else out += block(c) + marked(line.node, `<p class="md-figcaption">${words}</p>\n`)
     }
     return out
@@ -329,7 +334,7 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
       case n.paragraph: {
         if (!text) return o.standalone && !o.convert ? '<p>&nbsp;</p>\n' : ''
         const html = inline(node)
-        return html.startsWith('<figure>') ? html + '\n' : `<p>${html}</p>\n`
+        return /^<(?:figure|div)/.test(html) ? html + '\n' : `<p>${html}</p>\n`
       }
       case n.heading: {
         const id = o.standalone ? ` id="${escapeHtml(ids.get(node)?.shift() ?? '')}"` : ''

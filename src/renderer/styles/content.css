@@ -74,7 +74,7 @@
   white-space: normal; letter-spacing: .02em; font-variant-numeric: lining-nums; color: var(--meta-content-color);
 }
 .md-image[data-caption]:not(.md-img-error)::after { content: attr(data-caption); }
-.md-image[data-word]:not(.md-img-error)::after { counter-reset: figure var(--figure); content: attr(data-word) ' ' counter(figure) '\3000' attr(data-caption); }
+.md-image[data-word]:not(.md-img-error)::after { content: attr(data-word) ' ' var(--figure, '') '\3000' attr(data-caption); }
 /* The same for a diagram: a line of its own below it, with its number in the text. */
 #write p.md-figcaption { margin-top: -.5em; margin-bottom: 1.6em; font-size: .86em; line-height: 1.6; text-align: center; text-wrap: balance; text-indent: 0; letter-spacing: .02em; font-variant-numeric: lining-nums; color: var(--meta-content-color); break-before: avoid; }
 :where(#write) a { color: var(--primary-color); }
