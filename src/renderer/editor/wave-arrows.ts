@@ -100,7 +100,7 @@ function wayOf(kind: Kind, start: Dot, end: Dot, land: number, rowsBetween: numb
     const steep = Math.max(0, Math.min(0.85, (dy / Math.max(1, dx) - 1.2) / 3))
     const direct = straight(a, e)
     const curve: Way = { behind: null, parts: [[a, between(b, direct[1], steep), between(c, direct[2], steep), e]] }
-    if (!rowsBetween || dx > 1.5 * dy) return curve
+    if (rowsBetween < 1) return curve
     const other = upright(start, end)
     const lost = (w: Way) => pointsOf(w.parts).reduce((sum, [x, y]) => sum + room.cost(boxAt(x, y, 2, 2)), 0)
     return lost(other) < lost(curve) ? other : curve

@@ -71,9 +71,17 @@ describe('Arrows in a timing diagram', () => {
       expect(all.map((x) => [x.line, !!x.head]), kind).toEqual([['M80 15L80 93', false], [expect.stringMatching(/^M80 93/), true]])
       expect(svg.indexOf(all[0].line)).toBeLessThan(svg.indexOf('>D<'))
     }
-    // Farther away it is the curve that was asked for, and what is to be straight is straight.
-    expect(draw(60).all).toHaveLength(1)
+    // What is to be straight is straight.
     expect(draw(24, '->').all).toHaveLength(1)
+  })
+  it('do so as well however far the second moment is, also in the part that is enlarged', () => {
+    const signal = [{ name: 'a', wave: '01', times: [10], node: '.A' }, { name: 'x', wave: 'x3x', times: [5, 30], data: ['D'] }, { name: 'b', wave: '01', times: [40], node: '.B' }]
+    for (const more of [{}, { zoom: ['8ns', '42ns'] }, { config: { cycle: '10ns', hscale: 3 } }]) {
+      const all = arrows(drawWave(JSON.stringify({ signal, edge: ['A~>B w'], config: { cycle: '10ns' }, foot: { tick: 0 }, ...more })))
+      expect(all, JSON.stringify(more)).toHaveLength(2)
+      const [from, to] = dots(all[0].line)
+      expect(from[0], JSON.stringify(more)).toBe(to[0])
+    }
   })
   it('have a colour of their own, and share it with the span between the same edges', () => {
     const svg = drawWave(`{ signal: [{ name: "CK", wave: "p...", node: ".A" }, { name: "D", wave: "x3x", times: [7, 14], node: ".BC" }],
