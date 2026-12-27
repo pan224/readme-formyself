@@ -14,11 +14,11 @@ import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc } from './exporter'
 import { printDoc } from './print'
-import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, reason, searchFolder, writeDoc, writeText } from './files'
+import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, readsBack, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
 import { History, plain } from './history'
 import { addressesIn, linksTo, outlines, previewOf, targetsOf } from './links'
-import { addressesAfter, movedLinks, newAddresses, withFiles } from './moved'
+import { addressesAfter, leadingTo, movedLinks, newAddresses, withFiles } from './moved'
 import { arrangeImages, carryImages, dropNew, dropOld, gatherImages, imageFileOp, imagesOf, importImage, IMAGE_EXT, keepBeside, moveAlong, namedFolderOf, renameBack, renameFolder, settleGathered, toSrc, unarrangeImages, ungatherImages, unusedImages } from './images'
 import { buildMenu, menuNodes } from './menu'
 import { handleScheme, listThemes, registerScheme, serverOf, themeCss } from './protocol'
@@ -26,7 +26,7 @@ import { Skills } from './skill'
 import { changeUpdateSource, checkForUpdate, closeCancelled, downloadUpdate, installUpdate, pauseUpdate, updatePage, updateState, watchForUpdates } from './update'
 import { activeTheme, ensureConfFile, flushState, loadStore, locale, patchSettings, rememberClosed, saveState, settings, state, userDir } from './store'
 import {
-  allWins, answerClose, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, preloadPath,
+  allWins, answerClose, attach, closeDoc, createWindow, docOf, draftsDone, focused, initialState, isMissing, loadPage, lockDown, moveDoc, moveDrafts, pathArgs, openDialog, openPath, pendingDrafts, changeDrafts, preloadPath,
   reachable, release, removeDraft, reveal, revealDoc, samePath, saveDraft, setFocusHook, shownDoc, tell, unifiedFrame, watchFolder, whereOpen, winOf, type Win
 } from './windows'
 
@@ -279,26 +279,31 @@ async function save(w: Win, req: Parameters<Bridge['save']>[0]): Promise<SaveRes
  * Something a document leads to was moved: changes the text in its file, and tells the page that shows it, which changes its own,
  * unsaved or not. Whoever throws unsaved text away then has a document that leads to where things are.
  */
-async function follow(path: string, moved: { moves?: ImageMove[]; addresses?: Record<string, string> }, change: (text: string) => string, keep: boolean): Promise<void> {
+/** Whether the file has been changed. If it cannot be written, an open document has the change and is not saved. */
+async function follow(path: string, moved: { moves?: ImageMove[]; addresses?: Record<string, string> }, change: (text: string) => string, keep: boolean): Promise<boolean> {
   const open = whereOpen(path)
   let saved: DocFile | null = null
   if (open) open.doc.writing = true
   try {
     const file = await readDoc(path, open?.doc.encoding ?? undefined)
     const content = change(file.content)
+    // Nobody has seen how it is read. What would not come out as the same bytes is better left alone.
+    if (content !== file.content && !open && !await readsBack(path, file)) throw new Error(tr('它的编码不清楚。', 'Its encoding is not clear.'))
     if (content !== file.content && keep && settings.keepHistory) await history.keep(path, file.content, file.mtime)
     saved = content === file.content ? file : { ...file, content, ...await writeText(path, content, file.encoding, file.bom) }
     if (open) open.doc.mtime = saved.mtime
+    await changeDrafts(path, change, file.mtime, saved.mtime)
   } catch (e) {
     // Files can be moved back. Links that lead nowhere are of no use to anybody, and the page can try to save them itself.
     if (!open || moved.moves) throw e
   } finally { if (open) open.doc.writing = false }
   if (open) tell(open.w, 'cmd', 'filesMoved', { id: open.doc.id, ...moved, doc: path, saved })
+  return !!saved
 }
-const mendLinks = ({ path, addresses }: MovedLinks): Promise<void> =>
+const mendLinks = ({ path, addresses }: MovedLinks): Promise<boolean> =>
   follow(path, { addresses }, (text) => mapAddresses(text, (address, around) => addresses[addressKey(address, around)]), true)
 /** Files of a document are elsewhere now. */
-const followFiles = (path: string, moves: ImageMove[]): Promise<void> => follow(path, { moves }, (text) => withFiles(text, path, moves), false)
+const followFiles = (path: string, moves: ImageMove[]): Promise<boolean> => follow(path, { moves }, (text) => withFiles(text, path, moves), false)
 
 function popup(w: Win, items: PopupItem[]): Promise<string | null> {
   return new Promise((done) => {
@@ -473,13 +478,13 @@ function registerIpc(): void {
   })
   handle('addresses-from', (_w, from: string, to: string, addresses: Parameters<Bridge['addressesFrom']>[2]) => newAddresses(to, addresses, { from, to }))
   handle('mend-links', async (_w, list: MovedLinks[], from: string, to: string) => {
+    const failed: { path: string; message: string }[] = []
     const mend = async (x: MovedLinks) => {
       const since = Date.now()
-      await mendLinks(x)
+      if (!await mendLinks(x)) failed.push({ path: x.path, message: '' })
       // Earlier versions follow, with the links that only they have.
       void history.readdressed(x.path, x.addresses, (texts) => newAddresses(x.path, [...new Map(texts.flatMap(addressesIn).map((a) => [addressKey(a.address, a.around), a])).values()], { from, to }), since).catch(console.error)
     }
-    const failed: { path: string; message: string }[] = []
     // Each waits for the disk most of the time.
     const rest = [...list]
     await Promise.all(Array.from({ length: 8 }, async () => { for (let x = rest.shift(); x; x = rest.shift()) { const { path } = x; await mend(x).catch((e) => failed.push({ path, message: reason(e) })) } }))
@@ -614,7 +619,16 @@ function registerIpc(): void {
   handle('ungather-images', async (_w, docPath: string) => { await history.relocated(docPath, await ungatherImages(docPath)).catch(console.error) })
   handle('addresses-after', (_w, docPath: string, addresses: Parameters<Bridge['addressesAfter']>[1], moves: ImageMove[]) =>
     ({ addresses: addressesAfter(docPath, addresses, moves), files: moves.map((m) => ({ from: toSrc(m.from, docPath).replace(/^<(.*)>$/, '$1'), to: toSrc(m.to, docPath) })) }))
-  handle('image-file-op', (_w, op: string, src: string, path: string | null, docPath: string | null) => imageFileOp(op, src, path, docPath))
+  handle('image-file-op', async (_w, op: string, src: string, path: string | null, docPath: string | null) => {
+    const r = await imageFileOp(op, src, path, docPath)
+    if (!r.ok || op !== 'moveTo' || !path || !r.path || !docPath) return r
+    // The file of the document leads there as well, whatever happens to text that is not saved.
+    const moves = [{ from: path, to: r.path }]
+    const followed = await followFiles(docPath, moves).then(() => true, (e) => { console.error(e); return false })
+    void history.relocated(docPath, moves).catch(console.error)
+    return { ...r, followed }
+  })
+  handle('leading-to', (_w, path: string, folder: string) => leadingTo(path, folder))
 
   handle('export-doc', async (w, r: ExportRequest) => {
     // Lets the end-to-end test export without a native dialog.

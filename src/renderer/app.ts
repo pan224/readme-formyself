@@ -23,7 +23,7 @@ import { escapeHtml } from './editor/entities'
 import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
 import { collectRefs } from './editor/live'
 import { countUp } from './editor/loose-ends'
-import { basename, dirname, isInside, linkAddress, relativePath, resolveSrc, stem } from './editor/paths'
+import { basename, dirname, isInside, linkAddress, relativePath, resolveSrc, stem, samePath } from './editor/paths'
 import { restyle, restyleAt, toggleAt, toggleParts, type Sign, type StyleProp } from './editor/restyle'
 import { isSourceBlock, n, schema } from './editor/schema'
 import { formatSource } from './editor/source-format'
@@ -85,6 +85,8 @@ interface Tab {
   later: (News | Moved)[]
   /** The folder in the side bar when it was left. */
   folder: string | null
+  /** It was in source mode when reading began, and goes back there. */
+  fromSource: boolean
   /** Where its file was before it was moved, also while it was out of view. */
   movedFrom: string | null
   /** The name of one of the texts in the help menu. */
@@ -98,7 +100,6 @@ interface Moved { moves?: ImageMove[]; addresses?: Record<string, string>; doc: 
 const newsOf = ({ later }: Tab): DocFile | null | undefined => later.findLast((x): x is News => 'file' in x)?.file
 const about = ({ content: _text, ...file }: DocFile): OpenFile => file
 const basis = ({ path: _path, ...of }: OpenFile): Draft['of'] => of
-const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|apng|tiff?)$/i
 const MARKDOWN_FILE = /\.(md|markdown|mdown|mkd|mdx|rmd|qmd|txt)$/i
 
@@ -135,8 +136,6 @@ export class App {
   private focusMode = false
   private reader: Reader
   private waves: WaveCursor
-  /** Reading began in source mode. */
-  private fromSource = false
   private saving: Promise<boolean> | null = null
   private closing = false
   private linkList: DocsHost
@@ -188,7 +187,10 @@ export class App {
       onNumbers: (count, loose) => this.tellNumbers(count, loose),
       plugins: () => [emojiSuggest(() => this.settings.emojiAutocomplete, inCode), formulaSuggest((view) => equationsOf(view.state)), docSuggest(this.linkList)]
     })
-    this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings)
+    this.images = new ImageActions(this.editor, () => this.file.path, () => this.settings, {
+      folder: () => this.sidebar.folder,
+      moved: (from, to) => this.mend(from, to, this.file.path)
+    })
     this.find = new FindBar($('main'), this.editor, () => (this.editor.source ? [] : this.images.ownPlaces()))
     const drawer = h('section', { id: 'history', ariaLabel: tr('历史版本', 'Version history') })
     this.history = new HistoryPanel(drawer, $('version-bar'), {
@@ -227,7 +229,7 @@ export class App {
       // By way of the main process, which remembers the folder for the next start.
       setFolder: (p) => window.cinnabar.openPath(p, false),
       // What is moved next has to find the links of the time before in their places.
-      still: (work) => this.following.then(() => this.still(work)),
+      still: (work) => this.following.then(() => this.finish()).then(() => this.still(work)),
       moved: (from, to) => {
         movePlaces(from, to)
         for (const tab of this.tabs) {
@@ -235,7 +237,7 @@ export class App {
           if (path && (samePath(path, from) || isInside(path, from))) this.setPath(tab, to + path.slice(from.length))
         }
       },
-      mendLinks: (from, to) => { this.following = this.following.then(() => this.follow(from, to)).catch((e: Error) => { console.error(e); toast(e.message) }) },
+      mendLinks: (from, to) => this.mend(from, to),
       trashed: (path) => void this.inTurn(async () => {
         for (const tab of this.tabs.filter((t) => t.file.path && (samePath(t.file.path, path) || isInside(t.file.path, path)))) {
           // Unsaved text is nowhere else.
@@ -691,14 +693,14 @@ export class App {
 
   private makeTab(fresh: Fresh, id: string = crypto.randomUUID(), temp = false): Tab {
     const file = fresh.file ? about(fresh.file) : { path: fresh.draft?.path ?? null, encoding: 'utf-8', bom: false, lineEnding: this.settings.defaultLineEnding, mtime: 0 }
-    return { id, file, gone: !!fresh.draft?.path && !fresh.file && !fresh.silent, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, later: [], folder: null, movedFrom: null }
+    return { id, file, gone: !!fresh.draft?.path && !fresh.file && !fresh.silent, lost: null, temp, unsaved: !!fresh.draft && !fresh.clean, used: 0, fresh, left: null, later: [], folder: null, fromSource: false, movedFrom: null }
   }
   /** By the time it is its turn, the tab may have been closed. */
   private withTab(id: string, work: (tab: Tab) => Promise<unknown>): Promise<unknown> {
     return this.inTurn(async () => { const tab = this.tabs.find((t) => t.id === id); if (tab) await work(tab) })
   }
   private textOf(tab: Tab): string { return tab.left ? this.editor.textOf(tab.left.sheet) : tab === this.tab ? this.editor.getText() : tab.fresh?.text ?? tab.fresh?.draft?.content ?? '' }
-  private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || newsOf(tab) === null }
+  private isUnsaved(tab: Tab): boolean { return tab === this.tab && !tab.left ? this.dirty : tab.unsaved || newsOf(tab) === null || tab.later.some((x) => !('file' in x) && !x.saved) }
 
   private drawTabs(): void {
     const many = this.tabs.length > 1
@@ -760,6 +762,9 @@ export class App {
       this.editor.resume(left.sheet)
       if (movedFrom && path) { this.images.moved(movedFrom, path); this.editor.refresh() }
     } else this.begin(tab)
+    // What is read is the page. A tab that was read and left goes back to its source as soon as it is shown for writing.
+    if (this.reader.on) this.outOfSource()
+    else this.backToSource()
     const { folder } = this.sidebar
     if (path && !(folder && isInside(path, folder))) this.sidebar.setFolder(tab.folder && isInside(path, tab.folder) ? tab.folder : dirname(path))
     else void this.sidebar.draw()
@@ -788,15 +793,24 @@ export class App {
     if (this.reader.on) return
     // The present document, not an earlier version of it.
     await this.showNow(this.tab)
-    if (this.editor.source) { this.run('sourceMode'); this.fromSource = true }
-    if (!this.editor.view.state.doc.textContent) { this.fromSource = false; toast(tr('这篇还没有内容。', 'There is nothing to read yet.')); return }
+    this.outOfSource()
+    if (!this.editor.view.state.doc.textContent) { this.tab.fromSource = false; toast(tr('这篇还没有内容。', 'There is nothing to read yet.')); return }
     this.find.close()
     this.setReading(true)
   }
   private leaveReader(): void {
     if (!this.reader.on) return
     this.setReading(false)
-    if (this.fromSource) { this.fromSource = false; this.run('sourceMode') }
+    this.backToSource()
+  }
+  private outOfSource(): void { if (this.editor.source) { this.flipSource(); this.tab.fromSource = true } }
+  private backToSource(): void { if (this.tab.fromSource) { this.tab.fromSource = false; if (!this.editor.source) this.flipSource() } }
+  private flipSource(): void {
+    this.editor.toggleSource()
+    if (this.find.isOpen) this.find.apply()
+    this.countSoon()
+    this.pushMenu()
+    this.toolbox.update()
   }
   private setReading(on: boolean): void {
     this.editor.keepPlace(() => {
@@ -884,6 +898,8 @@ export class App {
     const { version, tab } = this
     if (!version) return
     const { place, inView } = this.editor
+    // Its pictures and links may have got other names while it was in view.
+    version.text = await window.cinnabar.versionText(tab.file.path!, version.entry.id) ?? version.text
     await this.showNow(tab)
     // News about the file may have come up with it, and a question.
     if (tab !== this.tab || tab.left) return
@@ -1072,6 +1088,9 @@ export class App {
 
   /** Saves one at a time: a request made during a save waits, then writes what was typed since. */
   async save(o: SaveOptions = {}): Promise<boolean> {
+    // Whether links have to follow what was just moved is asked of the files as they lie: a save that gives pictures other names
+    // meanwhile makes one that went along look as if it had stayed behind, and the user is asked about a link that is right.
+    await this.following
     // Never the version in view in place of the document.
     if (o.quiet && this.tab.gone || this.tab.left) return false
     while (this.saving) {
@@ -1120,9 +1139,8 @@ export class App {
         for (const t of this.tabs.filter((x) => x !== this.tab && samePath(x.file.path, r.file.path) && !this.isUnsaved(x))) { this.tabs.splice(this.tabs.indexOf(t), 1); this.forget(t, false) }
         this.syncState.flush()
         if (!this.sidebar.folder) this.sidebar.setFolder(dirname(r.file.path))
-        this.editor.refresh()
         void this.sidebar.refresh()
-        // The text now names the copies of the images made for it.
+        // The text now names the copies of the images made for it. Only then is the page drawn for the new place: before, every picture would lead nowhere.
         if ([await this.images.carry(before), !before && this.nearer()].some(Boolean)) await this.write({ quiet: true, amends: true })
       }
       return true
@@ -1185,7 +1203,11 @@ export class App {
   /** Done once no link is being changed any more after something was moved. */
   private following: Promise<void> = Promise.resolve()
   /** Something in the folder has another name or place: links that lead there follow, and those that lead elsewhere from there as well. */
-  private async follow(from: string, to: string): Promise<void> {
+  private mend(from: string, to: string, except: string | null = null): void {
+    this.following = this.following.then(() => this.follow(from, to, except)).catch((e: Error) => { console.error(e); toast(e.message) })
+  }
+  /** `except` is a document that has followed already. */
+  private async follow(from: string, to: string, except: string | null): Promise<void> {
     const { settings: { linksOnMove, keepHistory }, sidebar: { folder } } = this
     if (linksOnMove === 'never' || !folder) return
     const texts = this.tabs.filter((t) => t.file.path && this.isUnsaved(t)).map((t) => ({
@@ -1193,14 +1215,15 @@ export class App {
       // As it will be when it comes into view.
       text: t.later.reduce((text, x) => ('addresses' in x && x.addresses ? mapAddresses(text, (address, around) => x.addresses![addressKey(address, around)]) : text), this.textOf(t))
     }))
-    const list = await window.cinnabar.movedLinks(from, to, folder, texts)
+    const list = (await window.cinnabar.movedLinks(from, to, folder, texts)).filter((x) => !samePath(x.path, except))
     if (!list.length) return
     if (linksOnMove === 'ask') {
       const [a, b] = [from, to].map(basename)
       const others = list.filter((x) => !x.own)
       const [n, own] = [others.length, list.length - others.length]
       const isDoc = MARKDOWN_FILE.test(to)
-      const what = !n ? isDoc ? tr(`“${b}”里有链接或图片指向原来的位置，要一起更新吗？`, `"${b}" has links or pictures that lead to where they were before. Update them?`)
+      const what = IMAGE_FILE.test(to) ? tr(`另有 ${n} 篇文档也用到这张图片，要一起改成新的位置吗？`, `${n} other document${n > 1 ? 's use' : ' uses'} this picture too. Change to the new place?`)
+        : !n ? isDoc ? tr(`“${b}”里有链接或图片指向原来的位置，要一起更新吗？`, `"${b}" has links or pictures that lead to where they were before. Update them?`)
           : tr(`“${b}”里有 ${own} 篇文档的链接或图片指向原来的位置，要一起更新吗？`, `${own} documents in "${b}" have links or pictures that lead to where they were before. Update them?`)
         : a === b ? tr(`有 ${n} 篇文档链接到“${a}”${isDoc ? '' : '里的文件'}，要一起更新到新的位置吗？`, `${n} document${n > 1 ? 's link' : ' links'} to ${isDoc ? '' : 'files in '}"${a}". Update to the new place?`)
           : tr(`有 ${n} 篇文档链接到“${a}”${isDoc ? '' : '里的文件'}，要一起改成“${b}”吗？`, `${n} document${n > 1 ? 's link' : ' links'} to ${isDoc ? '' : 'files in '}"${a}". Change to "${b}"?`)
@@ -1212,11 +1235,13 @@ export class App {
       ].filter(Boolean).join('\n')
       if (await window.cinnabar.confirm(what, detail, [tr('更新', 'Update'), tr('不更新', 'Don’t Update')]) !== 0) return
     }
-    const failed = await window.cinnabar.mendLinks(list, from, to)
-    const done = list.length - failed.length
+    const left = await window.cinnabar.mendLinks(list, from, to)
+    const [failed, open] = [left.filter((x) => x.message), left.filter((x) => !x.message)]
+    const done = list.length - left.length
     toast([
       done ? tr(`已更新 ${done} 篇文档里的链接`, `Links updated in ${done} document${done > 1 ? 's' : ''}`) : '',
-      failed.length ? tr(`${failed.length} 篇没能更新：${basename(failed[0].path)}，${failed[0].message}`, `${failed.length} could not be updated: ${basename(failed[0].path)}, ${failed[0].message}`) : ''
+      failed.length ? tr(`${failed.length} 篇没能更新：${basename(failed[0].path)}，${failed[0].message}`, `${failed.length} could not be updated: ${basename(failed[0].path)}, ${failed[0].message}`) : '',
+      open.length ? tr(`“${basename(open[0].path)}”${open.length > 1 ? ` 等 ${open.length} 篇` : ''}的文件写不进去，链接只在标签里改好了，还没有保存`, `${open.length > 1 ? `${open.length} files, among them "${basename(open[0].path)}",` : `"${basename(open[0].path)}"`} cannot be written: the links are right in the tab, but not saved`) : ''
     ].filter(Boolean).join(tr('；', '; ')))
   }
   /** The text of the document in view follows what was moved. With `last` its file says nothing newer than `saved`. */
@@ -1225,14 +1250,17 @@ export class App {
     // Changing the text would break off the word that is being written.
     await this.editor.composed()
     const clean = !this.dirty
+    // News that came before this may have brought back an older time, or a save may have written there since.
+    const newest = !!saved && saved.mtime >= this.file.mtime
+    if (newest) this.file.mtime = saved.mtime
     const before = this.editor.getText()
     if (moves) await this.images.relocate(moves, doc)
     if (addresses && this.editor.readdress(addresses)) this.images.adopt(false)
     if (!clean) { this.onChange(true); return }
     const text = this.editor.getText()
     if (saved && (!last || saved.content.replace(/\r\n?/g, '\n') === text.replace(/\r\n?/g, '\n'))) this.editor.markSaved(text)
-    // The page has nothing to say about it, so what stands in the file is right.
-    else if (saved && text === before) await this.externalChange({ ...saved, path: this.file.path! })
+    // Nothing was typed here, so what stands in the file is right: another program may have written there as well.
+    else if (saved && (newest || text === before)) { this.editor.markSaved(text); await this.externalChange({ ...saved, path: this.file.path! }) }
     else await this.save({ quiet: true })
     this.syncState()
   }
@@ -1326,16 +1354,22 @@ export class App {
     const sign: Sign = { open, close, is, ...more }
     return () => {
       const cm = this.editor.source
-      if (!cm) return this.editor.run(cmd.toggleWrap(this.editor, sign))
+      if (!cm) return this.onPicture() || this.editor.run(cmd.toggleWrap(this.editor, sign))
       const opts = this.editor.inlineOptions()
       formatSource(cm, (parts) => toggleParts(parts, opts, sign), (text, at, word) => toggleAt(text, opts, at, sign, word))
       return true
     }
   }
+  /** A picture that is chosen has no letters, and signs beside it would stay in the text as signs. */
+  private onPicture(): boolean {
+    if (!pickedKey.getState(this.editor.view.state)) return false
+    toast(tr('选中的是图片，文字格式对它不起作用。', 'A picture is selected, and formats for text do nothing to it.'))
+    return true
+  }
   private textStyle(prop: StyleProp, value: unknown): boolean {
     const v = typeof value === 'string' ? value : null
     const cm = this.editor.source
-    if (!cm) return this.editor.run(setTextStyle(this.editor, prop, v))
+    if (!cm) return this.onPicture() || this.editor.run(setTextStyle(this.editor, prop, v))
     const opts = this.editor.inlineOptions()
     formatSource(cm, (parts) => parts.map((p) => restyle(p.text, opts, p.from, p.to, prop, v)), (text, at, word) => restyleAt(text, opts, at, prop, v, word))
     return true
@@ -1375,7 +1409,9 @@ export class App {
       const tab = this.tabs.find((t) => t.id === id)
       if (!tab) return
       // At once: a save that comes before it is the turn of this would take the change for one by somebody else.
-      if (saved) { tab.file.mtime = saved.mtime; if (tab.fresh?.file) tab.fresh.file.mtime = saved.mtime }
+      if (saved && saved.mtime > tab.file.mtime) { tab.file.mtime = saved.mtime; if (tab.fresh?.file) tab.fresh.file.mtime = saved.mtime }
+      // At once as well: the new path of the document may come before it is the turn of this, and would have every picture loaded anew.
+      if (moved.moves && tab === this.tab && !tab.left) this.images.same(moved.moves)
       void this.withTab(id, async (tab) => {
         if (tab === this.tab && !tab.left) await this.followMoved(moved)
         // It was never shown, so nothing on the page has to follow.
@@ -1559,7 +1595,7 @@ export class App {
     fileTree: () => { this.patch({ fileView: 'tree' }); this.sidebar.show('files') },
     searchFiles: () => this.sidebar.show('search'),
     readingMode: () => { if (this.reader.on) this.leaveReader(); else void this.inTurn(() => this.startReading()) },
-    sourceMode: () => { this.editor.toggleSource(); if (this.find.isOpen) this.find.apply(); this.countSoon(); this.pushMenu(); this.toolbox.update() },
+    sourceMode: () => this.flipSource(),
     focusMode: () => { this.focusMode = !this.focusMode; document.body.classList.toggle('on-focus-mode', this.focusMode && !this.version); this.pushMenu() },
     typewriterMode: () => { this.editor.typewriter = !this.editor.typewriter; document.body.classList.toggle('ty-on-typewriter-mode', this.editor.typewriter); if (this.editor.typewriter) this.editor.centerCaret(); this.pushMenu() },
     toggleStatusBar: () => this.patch({ showStatusBar: !this.settings.showStatusBar }),
@@ -1611,7 +1647,7 @@ export class App {
       if (!ENDS_READER.has(id)) { toast(tr('阅读模式里不能修改。按 Esc 回到编辑。', 'Nothing can be changed while reading. Press Esc to go on writing.')); return true }
       this.leaveReader()
       // They were only out of sight.
-      if (id === 'toggleSidebar' && this.settings.sidebarVisible || id === 'toggleToolbox' && this.toolboxForm) return true
+      if (id === 'toggleSidebar' && this.settings.sidebarVisible || id === 'toggleToolbox' && this.toolboxForm || id === 'sourceMode' && this.editor.source) return true
     }
     const r = handler(arg)
     if (r instanceof Promise) r.catch((e: Error) => { console.error(e); toast(e.message) })
@@ -1627,7 +1663,9 @@ export class App {
   private inSource(): boolean { return !!this.editor.source || isSourceBlock(this.editor.view.state.selection.$from.parent) }
 
   private copyAs(kind: 'markdown' | 'plain' | 'html'): void {
-    const { state } = this.editor.view
+    let { state } = this.editor.view
+    const picked = pickedKey.getState(state)
+    if (picked) state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, picked.from, picked.to)))
     if (this.editor.source) { const { main } = this.editor.source.state.selection; window.cinnabar.writeClipboard({ text: this.editor.source.state.sliceDoc(main.from, main.to) }); return }
     if (state.selection.empty) return
     const { $from, $to } = state.selection
@@ -1668,6 +1706,9 @@ export class App {
       const at = cmd.inlineContext(state, this.editor)
       if (!at) return false
       const { tr } = state
+      // A picture that is chosen gets the link around it.
+      const picked = pickedKey.getState(state)
+      if (picked) [at.from, at.to] = [picked.from - at.start, picked.to - at.start]
       const existing = nodesAt(at.tree, at.from, at.to).find((x) => x.type === 'link')
       if (existing) tr.insertText(at.text.slice(existing.openEnd, existing.closeStart), at.start + existing.from, at.start + existing.to)
       else {

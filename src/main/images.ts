@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { serverOf } from './protocol'
 import { saveState, settings, state, userDir } from './store'
-import { draftsDone, pendingDrafts, reachable, unwatched } from './windows'
+import { allDocs, draftsDone, pendingDrafts, reachable, unwatched } from './windows'
 import { isMarkdown, readDoc, reason, uniquePath, walk } from './files'
 import { folderBeside, IMAGE_FOLDER, imageFolder, imageName, leadsTo, mayMention, mentionCounter, nameBefore, nameSought, OLD_FOLDER, oneOf, ownFolders } from '../shared/image-names'
 import { tr } from '../shared/i18n'
@@ -215,17 +215,17 @@ export async function importImage(req: Parameters<Bridge['importImage']>[0]): Pr
 }
 
 /** `path` is the file that the page shows for this address, if it is a local one. */
-export async function imageFileOp(op: string, src: string, path: string | null, docPath: string | null): Promise<Result> {
+export async function imageFileOp(op: string, src: string, path: string | null, docPath: string | null): Promise<Result & { /** Where the file is now. */ path?: string }> {
   try {
     if (path && !reachable(path)) return { ok: false, message: NOT_REACHABLE() }
     if (op === 'copyTo' || op === 'moveTo') {
       const name = path ? basename(path) : `image-${stamp()}${extname(new URL(src).pathname) || '.png'}`
       const r = await dialog.showSaveDialog({ defaultPath: join(docPath ? dirname(docPath) : '', name) })
-      if (r.canceled || !r.filePath) return { ok: false }
+      if (r.canceled || !r.filePath || r.filePath === path) return { ok: false }
       if (!path) await writeFile(r.filePath, (await download(src)).data)
       else if (op === 'copyTo') await copyFile(path, r.filePath)
       else await rename(path, r.filePath).catch(async () => { await copyFile(path, r.filePath!); await shell.trashItem(path) })
-      return { ok: true, src: toSrc(r.filePath, docPath) }
+      return { ok: true, src: toSrc(r.filePath, docPath), path: r.filePath }
     }
     if (!path) return { ok: false, message: tr('这不是本地图片。', 'This is not a local image.') }
     await stat(path)
@@ -275,6 +275,8 @@ async function* around(docPath: string, folder: string | null, accept: (name: st
   const up = dirname(dirname(docPath))
   if (!inside(up, root)) for (const name of await readdir(up).catch(() => [])) if (accept(name)) yield join(up, name)
   yield* walk(root, accept, ENOUGH, hidden)
+  // Those that are open may lie anywhere, and text pasted from this one leads to its pictures.
+  for (const { doc: { path } } of allDocs()) if (path && !inside(path, root)) yield path
 }
 
 /** All unsaved text, also what a page has just sent. */
@@ -432,7 +434,7 @@ export async function unarrangeImages(docPath: string, moves: ImageMove[]): Prom
   await moveFiles(moves.map((m) => ({ from: path(m.to), to: path(m.from) })))
 }
 
-export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge['carryImages']>[0]): Promise<(ImageMove & { original?: string })[]> {
+export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge['carryImages']>[0]): ReturnType<Bridge['carryImages']> {
   const folder = targetFolder(to, copyTo)
   const before = from && targetFolder(from, copyTo)
   const stays = !!from && same(dirname(from), dirname(to))
@@ -444,38 +446,59 @@ export async function carryImages({ from, to, copyTo, items }: Parameters<Bridge
     if (same(dir, folderBeside(before))) return folderBeside(folder)
     return !stays && foldersOf(from, copyTo).some((d) => same(d, dir)) ? isWave(path) ? folderBeside(folder) : folder : null
   }
-  const out: (ImageMove & { original?: string })[] = []
-  for (const { src, waits, place } of items) {
-    try {
-      const path = localPath(src, from)
-      if (!path || !reachable(path) || !existsSync(path)) continue
-      const store = userDir('user-images')
-      const kept = inside(path, store)
-      const ext = extname(path)
-      if (!from) {
-        if (!folder || !(waits || kept)) continue
-        // Pasted pictures have only been given a name there; those of an imported document lie in a folder of their own, under the names they had.
-        const original = same(dirname(path), store) ? '' : nameBefore(basename(path, ext), dirname(path), [place.chapter])
-        const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
-        out.push({ from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) })
-        continue
+  /** A file that two addresses lead to is copied once, also when both are at work at the same time. */
+  const copies = new Map<string, Promise<string>>()
+  const queues = new Map<string, Promise<unknown>>()
+  const copyInto = (path: string, into: string): Promise<string> => {
+    const key = `${path}\n${into}`.toLowerCase()
+    let copy = copies.get(key)
+    if (copy) return copy
+    const wanted = join(into, basename(path))
+    // Those of the same name wait for each other, in the order of the text, and get the names they would get one by one.
+    copy = (queues.get(wanted.toLowerCase()) ?? Promise.resolve()).then(async () => {
+      await mkdir(into, { recursive: true })
+      let target = wanted
+      // Saved there once before: the same picture need not lie there twice.
+      while (!existsSync(target) || !await sameContent(target, path)) {
+        target = await uniquePath(target)
+        // Another one may have taken the name meanwhile.
+        try { await copyFile(path, target, constants.COPYFILE_EXCL); break } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
       }
-      const into = goal(path)
-      if (into) {
-        await mkdir(into, { recursive: true })
-        let target = join(into, basename(path))
-        // Saved there once before: the same picture need not lie there twice.
-        if (!existsSync(target) || !await sameContent(target, path)) {
-          target = await uniquePath(target)
-          await copyFile(path, target, constants.COPYFILE_EXCL)
-        }
-        if (!same(localPath(src, to) ?? '', target)) out.push({ from: src, to: toSrc(target, to) })
-      } else if (!stays && !isAbsolute(src) && !/^[a-z][a-z0-9+.-]*:/i.test(src)) {
-        out.push({ from: src, to: toSrc(path, to) })
-      }
-    } catch { /* one image that cannot be copied keeps its address */ }
+      return target
+    })
+    queues.set(wanted.toLowerCase(), copy.catch(() => {}))
+    copies.set(key, copy)
+    return copy
   }
-  return out
+  const out: Awaited<ReturnType<Bridge['carryImages']>>[number][] = []
+  const carry = async ({ src, waits, place }: (typeof items)[number], i: number): Promise<void> => {
+    const path = localPath(src, from)
+    if (!path || !reachable(path) || !existsSync(path)) return
+    const store = userDir('user-images')
+    const kept = inside(path, store)
+    const ext = extname(path)
+    if (!from) {
+      if (!folder || !(waits || kept)) return
+      // Pasted pictures have only been given a name there; those of an imported document lie in a folder of their own, under the names they had.
+      const original = same(dirname(path), store) ? '' : nameBefore(basename(path, ext), dirname(path), [place.chapter])
+      const added = await addImage(folder, ext, settings.imageNaming === 'original' ? undefined : place, original, (p) => copyFile(path, p, constants.COPYFILE_EXCL))
+      out[i] = { from: src, to: toSrc(added, to), ...(settings.imageNaming === 'original' ? {} : { original }) }
+      return
+    }
+    const into = goal(path)
+    if (into) {
+      const target = await copyInto(path, into)
+      out[i] = same(localPath(src, to) ?? '', target) ? { from: src, to: src, same: true } : { from: src, to: toSrc(target, to) }
+    } else if (!stays && !isAbsolute(src) && !/^[a-z][a-z0-9+.-]*:/i.test(src)) {
+      out[i] = { from: src, to: toSrc(path, to) }
+    }
+  }
+  // Several at a time: most of a copy is waiting for the disk. Those that get a number by their place go one after the other.
+  let next = 0
+  await Promise.all(Array.from({ length: from ? AT_ONCE : 1 }, async () => {
+    for (let i = next++; i < items.length; i = next++) await carry(items[i], i).catch(() => { /* one image that cannot be copied keeps its address */ })
+  }))
+  return out.filter(Boolean)
 }
 
 /**

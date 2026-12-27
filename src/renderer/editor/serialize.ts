@@ -4,6 +4,7 @@ import { n, schema } from './schema'
 import { emptyOrigin, type Origin } from './origin'
 import { parseMarkdown } from './parse'
 import { remarkOf } from './remarks'
+import { offsetInBlock } from './source-map'
 import { alignTag, loneTag, readsAsHtml } from './tags'
 
 export interface SerializeOptions {
@@ -292,6 +293,30 @@ export class Serializer {
   }
 }
 
+/** What changes by itself when a figure or formula is put in elsewhere: links within the document, and the number of a formula. */
+const FOLLOWS = /(\[[^\]\n]*\]\(<?#[^)\s]*\)|\\tag\s*\{[^{}]*\})/
+/** The text of a block that differs from `node`, written as `src`, in nothing but that. An undo may lead back to any of the numbers in between. */
+function respelt(src: string, node: PMNode, child: PMNode): string | null {
+  if (node.childCount !== child.childCount || !FOLLOWS.test(node.textContent)) return null
+  const edits: { at: number; old: string; text: string }[] = []
+  const alike = (a: PMNode, b: PMNode, pos: number): boolean => {
+    if (a === b) return true
+    if (!a.sameMarkup(b)) return false
+    if (!a.isTextblock) { let at = pos + 1; return a.childCount === b.childCount && a.children.every((x, i) => { const yes = alike(x, b.child(i), at); at += x.nodeSize; return yes }) }
+    const [x, y] = [a, b].map((t) => t.textContent.split(FOLLOWS))
+    let at = pos + 1
+    return x.length === y.length && x.every((old, i) => { if (old !== y[i]) edits.push({ at, old, text: y[i] }); at += old.length; return i % 2 === 1 || old === y[i] })
+  }
+  if (!alike(node, child, 0)) return null
+  for (const { at, old, text } of edits.reverse()) {
+    const from = offsetInBlock(node, src, at)
+    if (src.slice(from, from + old.length) !== old) return null
+    src = src.slice(0, from) + text + src.slice(from + old.length)
+  }
+  const { doc } = parseMarkdown(src)
+  return doc.childCount === 1 && doc.child(0).eq(child) ? src : null
+}
+
 /** Undoing an edit makes an equal copy of the block that was there, which is to be written as that block was. */
 function withCopies(doc: PMNode, origin: Origin): Origin {
   const at = new Map(origin.blocks.map((b, i) => [b.node, i]))
@@ -304,8 +329,9 @@ function withCopies(doc: PMNode, origin: Origin): Origin {
     if (i !== undefined) { next = i + 1; continue }
     const o = blocks[next]
     if (!o || o.node.type !== child.type || present.has(o.node)) continue
-    if (o.node.eq(child)) blocks[next] = { ...o, node: child }
-    else if (o.was?.node.eq(child)) { blocks[next] = { ...o.was, node: child, sep: o.sep }; back = true }
+    const as = (x: { node: PMNode; src: string } | undefined) => (!x ? null : x.node.eq(child) ? x.src : respelt(x.src, x.node, child))
+    const src = as(o) ?? as(o.was)
+    if (src !== null) { blocks[next] = { ...o, node: child, src }; back ||= src !== o.src }
     next++
   }
   return { ...origin, blocks, text: back ? blocks.map((b) => b.sep + b.src).join('') + origin.tail : origin.text }
@@ -390,7 +416,8 @@ export function serializeMarkdown(doc: PMNode, origin: Origin, opts: SerializeOp
     bare = (moved || at === undefined) && child.type === n.paragraph && !!loneTag(child.textContent)
     if (!isBlank(child)) { solid = { node: child, src }; solidKept = prevKept }
     text += sep + src
-    next.blocks.push({ node: child, src, sep })
+    const was = prevKept && at !== undefined ? origin.blocks[at].was : undefined
+    next.blocks.push({ node: child, src, sep, ...(was && { was }) })
     prev = child
   })
   // At the very top, a rule of dashes with another one further down would be front matter.

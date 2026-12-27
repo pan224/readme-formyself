@@ -2,9 +2,9 @@
 import type { Editor } from '../editor/editor'
 import { editImage, imageAt } from '../editor/commands'
 import { chapterFinder, imageRefs, isPicture, shownFiles, type ImageRef } from '../editor/image-refs'
-import { treeAt } from '../editor/live'
+import { hasArrived, treeAt } from '../editor/live'
 import { parseMarkdown } from '../editor/parse'
-import { basename, dirname, localFile, resolvePath, stem } from '../editor/paths'
+import { basename, dirname, fileUrl, localFile, resolvePath, samePath, stem } from '../editor/paths'
 import { hasInline, n } from '../editor/schema'
 import { knownGround, sameGround, saysHow } from '../editor/paper'
 import { isName } from '../editor/picture'
@@ -15,6 +15,7 @@ import { chapterName, mentionCounter, ownFolders, parseImageName } from '../../s
 import { tr } from '../../shared/i18n'
 import type { ImageMove, ImagePlace, Settings } from '../../shared/types'
 import { toast } from './dom'
+import { resolveSrc } from '../editor/paths'
 
 type Source = { source: string } | { data: ArrayBuffer; mime: string }
 /** What is known about the images of one document, to be put back when it is shown again. */
@@ -30,7 +31,12 @@ export class ImageActions {
   /** Addresses of images inserted before the document had a path; they are copied beside it on its first save. */
   private waiting = new Set<string>()
 
-  constructor(private editor: Editor, private docPath: () => string | null, private settings: () => Settings) {}
+  constructor(private editor: Editor, private docPath: () => string | null, private settings: () => Settings, private around: {
+    /** The one in the side bar. */
+    folder(): string | null
+    /** A picture of the document has another name or place, and other documents may show it as well. */
+    moved(from: string, to: string): void
+  }) {}
 
   /** Addresses that saving keeps in step with the files. */
   ownPlaces(): { from: number; to: number }[] { return this.managed.size ? this.editor.imageRefs().filter((r) => this.managed.has(this.file(r.src)?.toLowerCase() ?? '')) : [] }
@@ -172,11 +178,17 @@ export class ImageActions {
     }
   }
 
-  /** After the first save, or a save under another folder: brings the images there. Resolves with whether the text changed. */
+  /**
+   * After the first save, or a save under another folder: brings the images there, and draws the page for the new place.
+   * Resolves with whether the text changed.
+   */
   async carry(from: string | null): Promise<boolean> {
     const to = this.docPath()
-    if (!to || from && dirname(from).toLowerCase() === dirname(to).toLowerCase() && this.folders(from)[0] === this.folders(to)[0]) return false
+    if (!to || from && dirname(from).toLowerCase() === dirname(to).toLowerCase() && this.folders(from)[0] === this.folders(to)[0]) { this.editor.refresh(); return false }
     const old = (src: string) => localFile(src, { ...this.editor.paths(), docPath: from })
+    /** What the page shows it as, while it is not drawn for the new place yet. */
+    const shown = (src: string) => resolveSrc(src, { ...this.editor.paths(), docPath: from })
+    const drawn = new Set(this.drawn())
     const doc = this.editor.written()
     const chapter = chapterFinder(doc, this.editor.inlineOptions(), this.settings().imageNaming === 'number' ? 'number' : 'chapter', this.docStem)
     const counts = new Map<string, number>()
@@ -190,18 +202,27 @@ export class ImageActions {
       items.set(r.src, { src: r.src, waits: this.waiting.has(r.src), place: { chapter: name, n } })
     }
     const moves = items.size ? await window.cinnabar.carryImages({ from, to, copyTo: this.copyTo, items: [...items.values()] }) : []
-    const next = new Map(moves.map((m) => [m.from, m.to]))
+    // A picture that was drawn while the copies were under way was looked for before it had arrived, or all of it.
+    const early = new Set(this.drawn().filter((img) => !drawn.has(img) || !img.complete || img.parentElement!.classList.contains('md-img-error')).map((img) => img.getAttribute('src')))
+    const next = new Map(moves.filter((m) => !m.same).map((m) => [m.from, m.to]))
     for (const m of moves) if (m.original !== undefined) { const src = m.to.replace(/^<(.*)>$/, '$1'); this.managed.set(this.file(src)!.toLowerCase(), { original: m.original, src }) }
     this.waiting.clear()
+    // A copy is the same picture: it stays on the page, and nobody has to load it once more to look at it.
+    this.keep(moves.map((m) => [shown(m.from), this.editor.src(m.to.replace(/^<(.*)>$/, '$1'))]))
     let changed = this.editor.setAddresses((r) => next.get(r.src), true) > 0
     // All else it leads to stays where it was: documents, attachments, and pictures that are named elsewhere, as behind `[name]:`.
     if (from) changed = this.editor.readdress(await window.cinnabar.addressesFrom(from, to, this.addresses())) || changed
     this.adopt(false)
-    // Images copied under the same relative address were looked for before they arrived.
-    for (const r of this.editor.imageRefs()) { const key = this.file(r.src)?.toLowerCase(); if (key) this.editor.imageVersions.set(key, (this.editor.imageVersions.get(key) ?? 0) + 1) }
+    for (const r of early.size ? this.editor.imageRefs() : []) {
+      const key = this.file(r.src)?.toLowerCase()
+      if (key && early.has(this.editor.src(r.src))) this.editor.imageVersions.set(key, (this.editor.imageVersions.get(key) ?? 0) + 1)
+    }
     this.editor.refresh()
     return changed
   }
+
+  /** The pictures on the page. */
+  private drawn(): HTMLImageElement[] { return [...this.editor.view.dom.querySelectorAll<HTMLImageElement>('.md-image > img')] }
 
   /** Every address in the document, as it is written. */
   addresses(): { address: string; around: Around }[] {
@@ -262,11 +283,10 @@ export class ImageActions {
     list.forEach((m, i) => { if (own[i]) this.managed.set(m.path.toLowerCase(), { original: own[i].original, src: m.to.replace(/^<(.*)>$/, '$1') }) })
     const shownAs = moves.map((m) => this.editor.src(m.from))
     for (const k of new Set(list.flatMap((m) => [m.key, m.path.toLowerCase()]))) versions.set(k, (versions.get(k) ?? 0) + 1)
-    // What is known about how they look goes along, or each would be read and decoded once more for it.
-    moves.forEach((m, i) => sameGround(shownAs[i], this.editor.src(m.to.replace(/^<(.*)>$/, '$1'))))
-    // Loaded in advance, the pictures change over without the page jumping. Only those in view have to be ready for painting, which takes far longer.
+    const stays = this.keep(moves.map((m, i) => [shownAs[i], this.editor.src(m.to.replace(/^<(.*)>$/, '$1'))]))
+    // The others are loaded in advance, so that they change over without the page jumping. Only those in view have to be ready for painting, which takes far longer.
     const held: HTMLImageElement[] = []
-    const ready = Promise.all(list.filter((m) => !/\.(?:vcd|ila)$/i.test(m.path)).sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
+    const ready = Promise.all(list.filter((m, i) => !stays[i] && !/\.(?:vcd|ila)$/i.test(m.path)).sort((a, b) => Number(seen.has(b.key)) - Number(seen.has(a.key))).slice(0, 40).map((m) => {
       const img = new Image()
       held.push(img)
       const loaded = new Promise((r) => { img.onload = img.onerror = r })
@@ -280,6 +300,42 @@ export class ImageActions {
     this.editor.setAddresses((r) => addresses[addressKey(r.written, r.around)] ?? files.get(then(r.src)), true, (address, around) => addresses[addressKey(address, around)])
     // Until the page has taken them over, the browser may forget pictures nobody holds.
     setTimeout(() => { held.length = 0 }, 1000)
+  }
+
+  /**
+   * Files have another name or place now, given by the addresses they were and are loaded from. A picture that the page shows is
+   * the same one there, so its element stays as it is: making all of them anew reads and decodes every file once more, and
+   * throwing the old ones away stops the page, half a second for 700 MB. What is known about how they look goes along as well.
+   * Returns which of them stay.
+   */
+  private keep(pairs: [from: string, to: string][]): boolean[] {
+    const arrived = this.loaded()
+    return pairs.map(([from, to]) => {
+      sameGround(from, to)
+      const at = [this.editor.shownAs(from), from].map((url) => arrived.get(url))
+      const stays = at.includes(true) && !at.includes(false)
+      if (stays) this.editor.samePicture(from, to)
+      return stays
+    })
+  }
+
+  /**
+   * Files of the document were moved, given by their paths. Said as soon as it is known, the pictures stay whichever comes
+   * first: the new path of the document, by which all its addresses lead elsewhere, or its new text.
+   */
+  same(moves: ImageMove[]): void {
+    const paths = this.editor.paths()
+    this.keep(moves.map((m) => [fileUrl(m.from, paths), fileUrl(m.to, paths)]))
+  }
+
+  /** For each address that pictures on the page were loaded from, whether they have all arrived. */
+  private loaded(): Map<string, boolean> {
+    const found = new Map<string, boolean>()
+    for (const img of this.editor.view.dom.querySelectorAll<HTMLImageElement>('.md-image > img')) {
+      const src = img.getAttribute('src') ?? ''
+      found.set(src, (found.get(src) ?? true) && hasArrived(img))
+    }
+    return found
   }
 
   /** Addresses of the pictures in the window, as they are loaded. */
@@ -396,11 +452,28 @@ export class ImageActions {
     const img = this.current()
     if (!img) { toast(tr('请先选中一张图片', 'Select an image first')); return }
     const path = this.file(img.href)
-    if (op === 'delete' && await window.cinnabar.confirm(tr('删除图片文件？', 'Delete the image file?'), path ?? img.href, [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
+    if (op === 'delete' && await window.cinnabar.confirm(tr('删除图片文件？', 'Delete the image file?'), [path ?? img.href, ...path ? await this.usedBy(path) : []].join('\n\n'), [tr('删除', 'Delete'), tr('取消', 'Cancel')]) !== 0) return
     const r = await window.cinnabar.imageFileOp(op, img.href, path, this.docPath())
     if (!r.ok) { if (r.message) toast(r.message); return }
     if (op === 'delete') this.editor.run(editImage(this.editor, () => ''))
-    else if (r.src) this.editor.run(this.setHref(r.src))
+    else if (op === 'moveTo' && path && r.path) {
+      // Somebody has given it this name, so it is not for us to give it another one with the next save.
+      this.managed.delete(path.toLowerCase())
+      // It may stand in several places, and undoing must not lead to where it is no more.
+      if (!r.followed) await (this.docPath() ? this.relocate([{ from: path, to: r.path }]) : this.follow([{ from: img.href, to: r.src! }]))
+      this.around.moved(path, r.path)
+    } else if (r.src) this.editor.run(this.setHref(r.src))
+  }
+  /** Who else shows a picture, in words. */
+  private async usedBy(path: string): Promise<string[]> {
+    const here = this.editor.imageRefs().filter((r) => isPicture(r) && samePath(this.file(r.src), path)).length - 1
+    const folder = this.around.folder()
+    const others = folder ? (await window.cinnabar.leadingTo(path, folder)).filter((x) => !samePath(x, this.docPath())).map(basename) : []
+    const names = others.slice(0, 5).join(tr('、', ', ')) + (others.length > 5 ? tr(' 等', ' and others') : '')
+    return [
+      here > 0 ? tr(`本文里还有 ${here} 处显示这张图。`, `It is shown ${here > 1 ? `in ${here} other places` : 'once more'} in this document.`) : '',
+      others.length ? tr(`另有 ${others.length} 篇文档用到它：${names}。`, `${others.length} other document${others.length > 1 ? 's use' : ' uses'} it: ${names}.`) : ''
+    ].filter(Boolean)
   }
 
   private async rewriteAll(convert: (href: string) => Promise<string | null>): Promise<void> {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addressKey, mapAddresses } from '../../src/shared/addresses'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir(), getLocale: () => 'zh', on: () => {} }, nativeTheme: {}, shell: {} }))
-const { movedLinks, withFiles } = await import('../../src/main/moved')
+const { leadingTo, movedLinks, withFiles } = await import('../../src/main/moved')
 const { linksIn } = await import('../../src/main/links')
 
 const all = (text: string) => { const out: string[] = []; mapAddresses(text, (a, how) => { out.push(`${how} ${a}`); return null }); return out }
@@ -80,6 +80,23 @@ describe('after something was moved', () => {
     })
     // And they lead there.
     expect(linksIn(now['乙.md'], root).filter((x) => x.to === at('新 (1).md').toLowerCase()).length).toBe(7)
+  })
+  it('the folder in the front matter is found from where the document is now, and nothing below it is taken for an address', async () => {
+    const text = (root: string) => `---\ntitle: 甲.md\ntypora-root-url: ${root}\n---\n\n![](/img/a.svg) typora-root-url: ../静态\n`
+    put('稿/甲.md', text('"../静态"'))
+    put('静态/img/a.svg', '')
+    expect(await move('稿/甲.md', '归档/深/甲.md')).toEqual({ '归档/深/甲.md': text('"../../静态"') })
+    // The folder itself has another name.
+    put('归档/深/甲.md', text('"../../静态"'))
+    expect(await move('静态', '图库')).toEqual({ '归档/深/甲.md': text('"../../图库"') })
+  })
+  it('all who show a file are known, however they write it', async () => {
+    put('图/a b.svg', '')
+    put('一.md', '![](图/a%20b.svg)')
+    put('深/二.md', '<img src="../图/a b.svg">')
+    put('三.md', '![](图/b.svg) `![](图/a%20b.svg)` a b.svg')
+    put('图/四.md', '[x](<a b.svg>)')
+    expect((await leadingTo(at('图/a b.svg'), root)).map((x) => x.slice(root.length + 1).replaceAll('\\', '/')).sort()).toEqual(['一.md', '图/四.md', '深/二.md'])
   })
   it('a document in another folder still leads where it did', async () => {
     put('a.md', '[b](b.md) [c](深/c.md) ![x](图/x%20y.png) ![同](同.png) ![走](a.assets/1.png) [没有](没有.md) [网](https://a.b/c.md) [节](#x) [绝](' + at('b.md').replaceAll('\\', '/') + ')')

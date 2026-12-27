@@ -1,5 +1,7 @@
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
 import { closeHistory, history, redo, undo } from 'prosemirror-history'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { DIAGRAMS } from '../../src/renderer/editor/diagrams'
 import { equationNumbers, equationsOf } from '../../src/renderer/editor/equation-numbers'
@@ -12,10 +14,11 @@ import { numberingKey } from '../../src/renderer/editor/live-key'
 import { collectNumbered } from '../../src/renderer/editor/mentions'
 import type { Origin } from '../../src/renderer/editor/origin'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
+import { schema } from '../../src/renderer/editor/schema'
 import { serializeMarkdown } from '../../src/renderer/editor/serialize'
 import { collectThings } from '../../src/renderer/editor/things'
 import { grouped } from '../../src/renderer/ui/suggest'
-import type { Node as PMNode } from 'prosemirror-model'
+import { Slice, type Node as PMNode } from 'prosemirror-model'
 
 // There is no page here to be cleaned.
 vi.mock('dompurify', () => ({ default: () => ({ addHook: () => {}, sanitize: (s: string) => s }) }))
@@ -100,10 +103,25 @@ describe('Numbers written by hand', () => {
     expect(linked(`${FIGURES}\`\`\`mermaid\ngraph LR\nA-->B\n\`\`\`\n\n图 1：流程\n\n见图 1 和图 2。\n`)).toMatchObject({ count: 1, left: 1 })
     expect(linked(`${FIGURES}## 图 2 的说明\n\n[图 2](#乙乙)、\`图 2\`\n`).count).toBe(0)
   })
+  it('but not the number of a table in its own title', () => {
+    const table = '\n\n| a   |\n| --- |\n| 1   |\n'
+    for (const title of ['表 1 与实测值的比较', '**表 1** 和表 1 对应的数']) expect(linked(`${title}${table}\n见表 1。\n`).text.split('\n')[0].slice(0, 8), title).toBe(title.slice(0, 8))
+    expect(linked(`表 1 与实测值的比较${table}\n见表 1。\n`)).toEqual({ count: 1, left: 0, text: `表 1 与实测值的比较${table}\n见[表 1](#与实测值的比较)。\n` })
+    expect(linked(`> 表 1 与实测值的比较\n>\n> | a |\n> |---|\n> | 1 |\n`).count).toBe(0)
+  })
   it('of formulas as well', () => {
     expect(linked('$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7}\n$$\n\n由式 (1) 和公式（7）得，Eq. (7) 也一样。\n')).toEqual({
       count: 3, left: 0, text: '$$\na=b \\label{x}\n$$\n\n$$\nc=d \\tag{7}\n$$\n\n由[式 (1)](#eq-x) 和[公式（7）](#eq-7)得，[Eq. (7)](#eq-7) 也一样。\n'
     })
+  })
+  it('leave a line with a sign of its own as it is, since no link leads there', () => {
+    const text = '由式 \\eqref{star} 和式 \\eqref{a} 得。\n\n$$\nE = m \\label{a}\n$$\n\n$$\nx = y \\tag{*} \\label{star}\n$$\n'
+    const doc = read(text)
+    const { headings, equations } = places(doc)
+    const { edits, formulas, links } = spellOut(doc, opts, headings, equations)
+    const { tr } = EditorState.create({ doc })
+    for (const e of [...edits].reverse()) if (e.text) tr.insertText(e.text, e.from, e.to); else tr.delete(e.from, e.to)
+    expect([formulas, links, serializeMarkdown(tr.doc, { blocks: [], tail: '\n', text: '' }).text]).toEqual([1, 1, text.replace('式 \\eqref{a}', '[式 (1)](#eq-1)').replace('\\label{a}', '\\tag{1}')])
   })
   it('that only LaTeX counts are written out', () => {
     const plain = (text: string) => {
@@ -124,6 +142,8 @@ describe('Numbers written by hand', () => {
   })
 })
 
+/** The same again, as it comes from the clipboard. */
+const PMNodeOf = (node: PMNode): PMNode => schema.nodeFromJSON(node.toJSON())
 const ctx = { inline: () => opts, pictures: () => ({ onPaper: false, captions: true }) } as unknown as LiveContext
 describe('Links follow', () => {
   let mode: 'user' | 'outside' | 'wait' = 'user'
@@ -146,7 +166,12 @@ describe('Links follow', () => {
       dispatch, find,
       insert: (md: string, before: string) => { const $at = state.doc.resolve(find(before)); dispatch(closeHistory(state.tr).insert($at.before(1), read(md).content)) },
       remove: (words: string) => { const $at = state.doc.resolve(find(words)); dispatch(closeHistory(state.tr).delete($at.before(1), $at.after(1))) },
+      /** As the clipboard does it: what is put in are other nodes than those that were taken out, and the caret stands behind them. */
+      cut: (from: number, to: number) => { const slice = state.doc.slice(from, to).toJSON(); dispatch(closeHistory(state.tr.setSelection(TextSelection.between(state.doc.resolve(from), state.doc.resolve(to)))).deleteSelection()); return () => Slice.fromJSON(schema, slice) },
+      paste: (slice: Slice, at: number) => { const tr = closeHistory(state.tr.setSelection(TextSelection.create(state.doc, at))); dispatch(tr.replaceSelection(slice)) },
+      caret: (words: string) => dispatch(state.tr.setSelection(TextSelection.create(state.doc, find(words)))),
       change: (words: string, to: string) => { const at = find(words); const tr = closeHistory(state.tr).insertText(to, at, at + words.length); dispatch(tr.setSelection(TextSelection.create(tr.doc, at + to.length))) },
+      save: () => { origin = serializeMarkdown(state.doc, origin).origin },
       undo: () => undo(state, dispatch), redo: () => redo(state, dispatch)
     }
   }
@@ -215,9 +240,9 @@ describe('Links follow', () => {
     const start = e.text()
     const $at = e.state.doc.resolve(e.find('(a.svg)'))
     const node = $at.parent
-    // Cut out: the other one has the name now, but it is not what was meant, so nothing is said about it.
+    // Cut out: the other one has the name now, but it is not what was meant.
     e.dispatch(e.state.tr.delete($at.before(1), $at.after(1)))
-    expect(e.text()).toContain('见[图 1](#乙乙)和[图 1](#乙乙)。')
+    expect(e.text()).toContain('见[图 1](#乙乙)和[图 ?](#?)。')
     e.dispatch(e.state.tr.insert(e.state.doc.resolve(e.find('(b.svg)')).after(1), node))
     expect(e.text()).toContain('![乙乙](b.svg)\n\n![乙乙](a.svg)\n\n见[图 1](#乙乙)和[图 2](#乙乙-1)。')
     while (e.undo()) { /* all the way */ }
@@ -359,7 +384,175 @@ describe('Links follow', () => {
     expect(f.text()).toContain('见[式 (2)](#eq-2) 和[式 (3)](#eq-3)。')
   })
 
+  it('without keeping the documents of before', async () => {
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    const e = open(TEXT)
+    const first = (() => { e.dispatch(e.state.tr.insertText('字', e.find('二'))); return new WeakRef(e.state) })()
+    for (let i = 0; i < 30; i++) e.dispatch(e.state.tr.insertText('字', e.find('二')))
+    // A reference that was read is held until the end of the turn.
+    await new Promise((r) => setTimeout(r, 0))
+    collect()
+    expect(first.deref()).toBeUndefined()
+  })
+  it('to a picture that is cut and pasted, and not to what is written where it stood', () => {
+    const e = open(TEXT)
+    const at = e.find('![甲甲]')
+    const picture = e.cut(at, at + '![甲甲](a.svg)'.length)
+    e.dispatch(closeHistory(e.state.tr).insertText('![丙丙](c.svg)', 1))
+    expect(e.text()).toContain('见[图 2](#乙乙)和[图 1](#甲甲)。')
+    e.undo()
+    e.paste(picture(), e.find('见['))
+    expect(e.text()).toContain('![甲甲](a.svg)见[图 1](#乙乙)和')
+    const f = open(TEXT)
+    const place = f.find('![甲甲]')
+    const again = f.cut(place, place + '![甲甲](a.svg)'.length)
+    f.insert('空', '见')
+    const empty = f.find('空')
+    f.dispatch(f.state.tr.setSelection(TextSelection.create(f.state.doc, empty, empty + 1)).replaceSelection(again()))
+    expect(f.text()).toContain('![乙乙](b.svg)\n\n![甲甲](a.svg)\n\n见[图 1](#乙乙)和[图 2](#甲甲)。')
+  })
+  it('to a table by its title, wherever that is put', () => {
+    const table = (cell: string) => `| 列  |\n| --- |\n| ${cell} |\n\n`
+    const e = open(`表 1 资源\n\n${table('T1 ')}表 2 占用\n\n${table('T2 ')}见[表 2](#占用)和[表 1](#资源)。\n`)
+    const text = e.text()
+    const at = e.find('表 2 占用')
+    const title = e.cut(at, at + '表 2 占用'.length)
+    expect(e.text()).toContain('见[表 2](#占用)和')
+    e.insert('空', '表 1 资源')
+    const empty = e.find('空')
+    e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, empty, empty + 1)).replaceSelection(title()))
+    expect(e.text()).toContain('见[表 2](#占用)和[表 1](#资源)。')
+    while (e.undo()) { /* all the way */ }
+    expect(e.text()).toBe(text)
+    // A picture between the two is the one with the title for a while, and has a caption of its own.
+    const g = open(`![丙丙](c.svg)\n\n表 1 占用\n\n${table('T1 ')}见[表 1](#占用)和[图 1](#丙丙)。\n`)
+    const start = g.text()
+    const moved = (from: string, before: string) => { const $at = g.state.doc.resolve(g.find(from)); const node = $at.parent; const tr = g.state.tr.delete($at.before(1), $at.after(1)); g.dispatch(tr.insert(tr.mapping.map(g.state.doc.resolve(g.find(before)).before(1)), node)); expect(g.text()).toContain('见[表 1](#占用)和[图 1](#丙丙)。') }
+    moved('![丙丙]', 'T1')
+    moved('![丙丙]', '见')
+    moved('![丙丙]', '表 1')
+    expect(g.text()).toBe(start)
+    // Of two with the same title, the other one has the name at once, and was never meant.
+    const f = open(`表 1 占用\n\n${table('T1 ')}表 2 占用\n\n${table('T2 ')}见[表 1](#占用)和[表 2](#占用-1)。\n`)
+    f.remove('表 1 占用')
+    expect(f.text()).toContain('见[表 ?](#?)和[表 2](#占用)。')
+    f.insert('表 1 占用', 'T1')
+    expect(f.text()).toContain('见[表 1](#占用)和[表 2](#占用-1)。')
+  })
+  it('from text that is cut and pasted, whatever has the name or number by then', () => {
+    // The last paragraph holds the caret after pasting. That does not mean that its link is being typed.
+    const e = open('开头\n\n![甲甲](a.svg)\n\n![丙丙](c.svg)\n\n丙的说明，见[图 2](#丙丙)。\n\n末尾见[图 2](#丙丙)\n')
+    const slice = e.cut(e.find('![丙丙]'), e.find('丙的说明') + '丙的说明，见[图 2](#丙丙)。'.length)
+    e.paste(slice(), e.find('开头'))
+    expect(e.text()).toMatch(/丙的说明，见\[图 1\]\(#丙丙\)。[^]*末尾见\[图 1\]\(#丙丙\)/)
+    // Numbers that are given anew in between.
+    const f = open('一\n\n$$\na=1 \\tag{1}\n$$\n\n节\n\n$$\nb=2 \\tag{2}\n$$\n\n先用后面的[式 (3)](#eq-3)，也用[式 (2)](#eq-2) 和[式 (1)](#eq-1)。\n\n$$\nc=3 \\tag{3}\n$$\n\n末尾\n')
+    const start = f.text()
+    const section = f.cut(f.find('节'), f.find('先用') + '先用后面的[式 (3)](#eq-3)，也用[式 (2)](#eq-2) 和[式 (1)](#eq-1)。'.length)
+    f.change('末尾', '末尾，写了别的')
+    f.paste(section(), f.find('末尾'))
+    expect(f.text()).toContain('先用后面的[式 (2)](#eq-2)，也用[式 (3)](#eq-3) 和[式 (1)](#eq-1)。')
+    while (f.undo()) { /* all the way */ }
+    expect(f.text()).toBe(start)
+  })
+  it('with numbers of every kind, while they are written anew', () => {
+    for (const [from, to] of [['3.1', '3.2'], ['3-1', '3-5'], ['1', 'A.1'], ['2a', '2c'], ['2a', '2'], ['附1', '附2']]) {
+      const e = open(`$$\na=b \\tag{${from}}\n$$\n\n由[式 (${from})](#eq-${from.replace('.', '-')}) 得。\n`)
+      const at = e.find('\\tag{') + 5
+      let now = from
+      while (!to.startsWith(now)) { e.dispatch(e.state.tr.delete(at + now.length - 1, at + now.length)); now = now.slice(0, -1) }
+      while (now !== to) { e.dispatch(e.state.tr.insertText(to[now.length], at + now.length)); now += to[now.length] }
+      e.caret('由')
+      expect(e.text(), from + ' ' + to).toContain(`由[式 (${to})](#eq-${to.replace('.', '-')}) 得。`)
+    }
+  })
+  it('to nothing, if what they mean has lost its number or name to another one', () => {
+    for (const to of ['', ' \\notag']) {
+      const e = open(NUMBERS)
+      e.change(' \\tag{1}', to)
+      e.caret('由')
+      expect(e.text(), to).toContain('由[式 (?)](#eq-?) 和[式 (1)](#eq-1)、[(1)](#eq-1) 得。')
+      // It has a number again.
+      e.change('a=b' + to, 'a=b \\tag{1}')
+      e.caret('由')
+      expect(e.text(), to).toContain('由[式 (1)](#eq-1) 和[式 (2)](#eq-2)、[(2)](#eq-2) 得。')
+    }
+    const twins = '![结构](a.svg)\n\n![结构](b.svg)\n\n见[图 1](#结构)和[图 2](#结构-1)。\n'
+    const e = open(twins)
+    // Only the paragraph is left of it, or nothing at all.
+    e.change('![结构](a.svg)', '')
+    expect(e.text()).toContain('见[图 ?](#?)和[图 1](#结构)。')
+    e.undo()
+    expect(e.text()).toBe(twins)
+    e.remove('(a.svg)')
+    expect(e.text()).toContain('见[图 ?](#?)和[图 1](#结构)。')
+    // A formula that says the same as one that was there all the time.
+    const f = open('$$\ny=kx \\tag{1}\n$$\n\n$$\nz \\tag{2}\n$$\n\n$$\ny=kx \\tag{3}\n$$\n\n见[式 (3)](#eq-3)。\n')
+    const $at = f.state.doc.resolve(f.find('\\tag{3}'))
+    const node = PMNodeOf($at.parent)
+    f.dispatch(f.state.tr.delete($at.before(1), $at.after(1)))
+    expect(f.text()).toContain('见[式 (?)](#eq-?)。')
+    f.dispatch(f.state.tr.insert(0, node))
+    expect(f.text()).toContain('见[式 (1)](#eq-1)。')
+  })
+  it('and keep the form of their block through saving, source mode and an undo', () => {
+    const text = '![甲甲](a.svg)\n\n| 列 | 值 |\n| --- | --- |\n| T2 | 见[图 1](#甲甲) |\n'
+    const e = open(text)
+    e.insert('![新新](n.svg)', '![甲甲]')
+    e.save()
+    e.undo()
+    expect(e.text()).toBe(text)
+    // Back to a number between the first and the last.
+    for (const w of ['一', '二', '三']) e.insert(`![${w}](n.svg)`, '![甲甲]')
+    e.undo()
+    e.undo()
+    expect(e.text()).toBe('![一](n.svg)\n\n' + text.replace('图 1', '图 2'))
+    e.redo()
+    expect(e.text()).toBe('![一](n.svg)\n\n![二](n.svg)\n\n' + text.replace('图 1', '图 3'))
+  })
+
   const RUNS = Number(process.env.FUZZ_RUNS ?? 60)
+  it('whatever is cut and pasted', () => {
+    let seed = Number(process.env.FUZZ_SEED ?? 1)
+    const rnd = (k: number) => { seed = seed * 48271 % 2147483647; return seed % k }
+    for (let run = 0; run < RUNS; run++) {
+      // Each paragraph says by its first letter which figure and formula its links mean.
+      const names = ['甲', '乙', '丙', '丁']
+      const text = names.map((w, i) => `![${w}图](${i}.svg)\n\n$$\nf_${w} \\tag{${i + 1}}\n$$\n\n${names[(i + 1 + run) % 4]}说：见[图 ${(i + 1 + run) % 4 + 1}](#${names[(i + 1 + run) % 4]}图)和[式 (${(i + 1 + run) % 4 + 1})](#eq-${(i + 1 + run) % 4 + 1})。\n`).join('\n') + '\n末尾\n'
+      const e = open(text)
+      const log: string[] = []
+      for (let k = 0; k < 6; k++) {
+        const { doc } = e.state
+        const a = rnd(doc.childCount - 1)
+        const b = Math.min(doc.childCount - 2, a + rnd(4))
+        const start = (i: number) => { let at = 0; for (let j = 0; j < i; j++) at += doc.child(j).nodeSize; return at }
+        const [from, to] = [start(a), start(b + 1)]
+        const slice = doc.slice(from, to).toJSON()
+        e.dispatch(closeHistory(e.state.tr).delete(from, to))
+        // Something else happens in between.
+        if (rnd(2)) e.dispatch(e.state.tr.insertText('字', e.state.doc.content.size - 1))
+        const i = rnd(e.state.doc.childCount)
+        let at = 0
+        for (let j = 0; j < i; j++) at += e.state.doc.child(j).nodeSize
+        const tr = closeHistory(e.state.tr).insert(at, Slice.fromJSON(schema, slice).content)
+        const last = tr.doc.resolve(tr.mapping.map(at, 1)).nodeBefore!
+        e.dispatch(last.type.name === 'paragraph' ? tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(at, 1) - 1)) : tr)
+        log.push(`${a}-${b}>${i}`)
+        if (!rnd(5)) { e.undo(); e.redo() }
+        const { headings, named } = places(e.state.doc)
+        const say = `run ${run}: ${log.join(' ')}\n${e.text()}`
+        for (const x of collectFigureLinks(e.state.doc, opts)) {
+          const to = figureAt(x.id, headings, named)
+          const who = e.state.doc.resolve(x.from).parent.textContent[0]
+          expect(to && e.state.doc.nodeAt(to.pos)!.textContent, say).toContain(x.kind === 'figure' ? `![${who}图]` : `f_${who} `)
+          expect(x.number, say).toBe(to!.number)
+        }
+      }
+      while (e.undo()) { /* all of it */ }
+      expect(e.text(), `run ${run}: ${log.join(' ')}`).toBe(text)
+    }
+  })
   it('and formulas, whatever is done', () => {
     let seed = Number(process.env.FUZZ_SEED ?? 1)
     const rnd = (k: number) => { seed = seed * 48271 % 2147483647; return seed % k }

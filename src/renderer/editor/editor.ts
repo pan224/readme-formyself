@@ -13,7 +13,7 @@ import { Fragment, type Node as PMNode } from 'prosemirror-model'
 import { AllSelection, EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { EditorView } from 'prosemirror-view'
-import { addressEdits, addressKey, type AddressEdit, type NextAddress } from '../../shared/addresses'
+import { addressEdits, addressKey, rootEdit, type AddressEdit, type NextAddress } from '../../shared/addresses'
 import type { Settings } from '../../shared/types'
 import { AddressHistory, type Renames } from './address-history'
 import { clipboard } from './clipboard'
@@ -37,7 +37,7 @@ import { collectThings, type Thing } from './things'
 import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, formulaLines, markdownInputRules, refreshCaret, refreshLive } from './input'
-import { pickedPicture } from './picked'
+import { behindPicked, pickedPicture } from './picked'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { knownGround } from './paper'
@@ -52,6 +52,7 @@ import { offsetInBlock, posInBlock } from './source-map'
 import { emptyOrigin, type Origin } from './origin'
 import { buildLong } from './later'
 import { isLong, Offscreen } from './offscreen'
+import { steadyColumns } from './steady-columns'
 import { tableTools } from './table-ui'
 import { sourceMath } from './source-math'
 import { common } from './diff'
@@ -189,7 +190,7 @@ export class Editor implements LiveContext {
     this.savedDoc = doc
     this.view = this.makeView(mount, this.freshState(doc))
     this.offscreen = new Offscreen(content, this.view.dom, (change) => this.unnoticed(change))
-    this.addresses = new AddressHistory(content, (src, doc) => localFile(src, doc === undefined ? this.paths() : { ...this.paths(), docPath: doc }))
+    this.addresses = new AddressHistory(content, (src, doc) => localFile(src, doc === undefined ? this.paths() : { ...this.paths(), docPath: doc }), () => host.docPath())
     this.margin = new Margin(content, {
       view: () => this.view,
       inlineOptions: () => this.inlineOptions(),
@@ -286,6 +287,18 @@ export class Editor implements LiveContext {
     return { math: s.inlineMath, sub: s.subscript, sup: s.superscript, highlight: s.highlight }
   }
   src(src: string): string { return resolveSrc(src, this.paths()) }
+  /** For pictures whose file has another name or place now, as they are loaded: the address that the element on the page was loaded from. */
+  private readonly sameAs = new Map<string, string>()
+  /**
+   * What the element of a picture is known by. A file that was moved or renamed is the same picture: the element that shows it
+   * stays, instead of a new one that reads and decodes the file once more while the old one is thrown away, which with hundreds
+   * of large pictures stops the page for half a second. One that is made later loads from where the file is.
+   */
+  shownAs(url: string): string { return this.sameAs.get(url) ?? url }
+  samePicture(from: string, to: string): void {
+    if (this.sameAs.size > 20_000) this.sameAs.clear()
+    if (from !== to) this.sameAs.set(to, this.shownAs(from))
+  }
 
   inlineOptions() { return inlineOptions(this.view.state, this) }
 
@@ -337,7 +350,11 @@ export class Editor implements LiveContext {
   readdress(addresses: Record<string, string>): boolean {
     this.addresses.rename({ addresses })
     const next: NextAddress = (address, around) => addresses[addressKey(address, around)]
-    return this.setAddresses((r) => next(r.written, r.around), true, next) > 0
+    const { rootUrl } = this.paths()
+    const changed = this.setAddresses((r) => next(r.written, r.around), true, next) > 0
+    // Pictures with a `/` in front are somewhere else now, although nothing has changed where they stand.
+    if (this.paths().rootUrl !== rootUrl) this.refresh()
+    return changed
   }
 
   /** The changes in `doc` for new addresses, and the same for its text, where `by` finds them. */
@@ -357,6 +374,7 @@ export class Editor implements LiveContext {
       return [{ from: r.from, to: r.to, text: to }]
     })
     if (others) doc.descendants((node, pos) => {
+      if (node.type === n.front_matter) { const e = rootEdit(node.textContent, pos + 1, others); if (e) edits.push(e); return false }
       if (!hasInline(node) && node.type !== n.html_block && node.type !== n.link_def) return !node.isTextblock
       for (const e of addressEdits(node.textContent, others)) {
         const [from, to] = [pos + 1 + e.from, pos + 1 + e.to]
@@ -518,7 +536,7 @@ export class Editor implements LiveContext {
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
           toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))),
-          pasteImages: (files) => this.host.pasteImages(files), place: () => ({ doc: this.host.docPath(), tab: this.host.docId() })
+          pasteImages: (files) => this.host.pasteImages(files), place: () => ({ doc: this.host.docPath(), tab: this.host.docId() }), today: (text) => this.addresses.sinceCopied(text)
         }),
         ...editorKeymaps(this, settings),
         history({ newGroupDelay: 400 }),
@@ -527,6 +545,7 @@ export class Editor implements LiveContext {
         dropCursor({ class: 'md-dropcursor', width: 2, color: false }),
         gapCursor(),
         tableEditing(),
+        steadyColumns(),
         tableTools(this.content, () => this.host.tableMenu())
       ]
     })
@@ -545,7 +564,7 @@ export class Editor implements LiveContext {
         readOnly(), livePreview(this), tableColumns(this, (cell) => later.get(cell) ?? ''), figureNumbers(this), equationNumbers(() => settings().numberAllMath, renumber), clickHandling((href) => this.host.openLink(href)),
         clipboard({
           settings, inline: () => this.inlineOptions(), serialize: () => this.serializeOptions(),
-          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? [], place: () => ({ doc: this.host.docPath(), tab: this.host.docId() })
+          toHtml: (d) => forOtherPrograms(renderDoc(d, this.htmlOptions(false))), pasteImages: () => {}, later: () => this.peeked?.later ?? [], place: () => ({ doc: this.host.docPath(), tab: this.host.docId() }), today: (text) => this.addresses.sinceCopied(text)
         }),
         search(), changeMarks(doc, marks, (s) => renderInline(s, this.htmlOptions(false, (src) => this.src(src))))
       ]
@@ -763,6 +782,9 @@ export class Editor implements LiveContext {
     // Same content, but the kept nodes are the old objects: line the origin up with them by index.
     const now = this.view.state.doc
     if (now.childCount === origin.blocks.length) origin.blocks.forEach((o, i) => { o.node = now.child(i) })
+    // One that is written as it was keeps what it was before its links were put in or followed: an undo may still lead there.
+    const known = new Map(this.origin.blocks.map((b) => [b.node, b]))
+    for (const o of origin.blocks) { const b = known.get(o.node); if (b?.was && b.src === o.src) o.was = b.was }
     this.past = [this.origin, ...this.past].slice(0, 12)
     this.origin = origin
   }
@@ -1334,6 +1356,7 @@ export class Editor implements LiveContext {
   }
 
   insertAt(text: string, pos?: number): void {
+    if (!this.source && pos === undefined) behindPicked(this.view)
     if (this.source) { this.source.dispatch(this.source.state.replaceSelection(text)); this.source.focus(); return }
     const { state } = this.view
     let tr = state.tr

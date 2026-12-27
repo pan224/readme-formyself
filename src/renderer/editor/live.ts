@@ -29,6 +29,8 @@ import { tr as t } from '../../shared/i18n'
 export interface LiveContext {
   inline(): Omit<InlineOptions, 'refs' | 'notes'>
   src(src: string): string
+  /** The address by which the element of a picture is known, see `Editor.shownAs`. */
+  shownAs?(url: string): string
   /** What is done with pictures beyond showing them. */
   pictures(): { onPaper: boolean; captions: boolean }
   /** Of a comment only a ring is left in the text, see margin.ts. */
@@ -126,6 +128,10 @@ function print(wrap: HTMLElement, img: HTMLImageElement, url: string): void {
   later(wrap, () => void groundOf(url).then((g) => { printOn(wrap, g); show() }))
 }
 
+/** Pictures that have arrived. Only the event tells: one that failed is complete as well, and a drawing may have no size of its own. */
+const arrived = new WeakSet<HTMLImageElement>()
+export const hasArrived = (img: HTMLImageElement): boolean => arrived.has(img)
+
 function imageWidget(href: string, alt: string, title: string, attrs: Record<string, string>, alone: boolean, caption: Caption | null, ctx: LiveContext) {
   return (view: EditorView, getPos: () => number | undefined): HTMLElement => {
     const wrap = document.createElement('span')
@@ -138,8 +144,9 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
     img.draggable = false
     if (attrs.style) img.style.cssText = safeStyle(attrs.style)
     placeImage(wrap, img, attrs)
-    img.onerror = () => { wrap.classList.add('md-img-error'); wrap.dataset.error = href ? t('图片无法加载：', 'Image not found: ') + href : t('点击输入图片地址', 'Click to enter an image address') }
+    img.onerror = () => { arrived.delete(img); wrap.classList.add('md-img-error'); wrap.dataset.error = href ? t('图片无法加载：', 'Image not found: ') + href : t('点击输入图片地址', 'Click to enter an image address') }
     img.onload = () => {
+      arrived.add(img)
       wrap.classList.remove('md-img-error')
       if (/\.svg\b|^data:image\/svg/i.test(href)) fillIfEmpty(wrap)
     }
@@ -157,11 +164,13 @@ function imageWidget(href: string, alt: string, title: string, attrs: Record<str
       if (e.button !== 0) return
       e.preventDefault()
       const pos = getPos()
-      if (pos === undefined) return
-      view.focus()
+      // While reading, a click shows it by itself, and the caret stays where the author was writing.
+      if (pos === undefined || ctx.reader) return
       // One without an address asks for it: the caret goes to where it belongs.
       const asks = !href && view.state.doc.textBetween(pos - 1, pos) === ')'
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, asks ? pos - 1 : pos)).setMeta(pickedKey, !!href && view.editable))
+      // Only now: with the caret in a code block, the page would give the focus back to that.
+      view.focus()
       // The source appears above the image, which may be taller than the window.
       let source = wrap.previousElementSibling
       while (source && !source.matches('.md-image-src')) source = source.previousElementSibling
@@ -267,6 +276,8 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
   const more = `${onPaper}:${caption ? `${caption.numbered}:${caption.text}` : ''}`
   const alone = (x: InlineNode) => isAlone(text, nodes, x)
   const source = (x: InlineNode) => (alone(x) ? 'md-meta md-image-src md-image-line' : 'md-meta md-image-src')
+  /** A picture whose file was only moved or renamed keeps its key, and with it the element that shows it. */
+  const shown = (href: string) => { const url = ctx.src(href); return ctx.shownAs?.(url) ?? url }
   /** Behind the caret at the end of its source. The caret would otherwise stand beside the picture, where nobody sees it. */
   const picture = (at: number, key: string, dom: (v: EditorView, p: () => number | undefined) => HTMLElement) =>
     out.push(Decoration.widget(start + at, dom, { side: 1, key, ignoreSelection: true, marks: [] }))
@@ -304,7 +315,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
         case 'image': {
           const alt = text.slice(x.openEnd, x.closeStart)
           inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-          picture(x.to, `i:${ctx.src(x.href!)}:${alt}:${x.title}:${more}`, imageWidget(x.href!, alt, x.title!, {}, false, caption, ctx))
+          picture(x.to, `i:${shown(x.href!)}:${alt}:${x.title}:${more}`, imageWidget(x.href!, alt, x.title!, {}, false, caption, ctx))
           break
         }
         case 'autolink': case 'url':
@@ -356,7 +367,7 @@ function decorate(node: PMNode, start: number, sel: Sel, nodes: InlineNode[], ct
             wid(x.to, 'br', () => { const s = document.createElement('span'); s.contentEditable = 'false'; s.append(document.createElement('br')); return s })
           } else if (x.value === 'img') {
             inline(x.from, x.to, { class: open ? source(x) : 'md-hide', spellcheck: 'false' })
-            picture(x.to, `h:${ctx.src(a.src ?? '')}:${alone(x)}:${x.attrs}:${more}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, alone(x), caption, ctx))
+            picture(x.to, `h:${shown(a.src ?? '')}:${alone(x)}:${JSON.stringify(Object.entries(a).filter(([k]) => k !== 'src'))}:${more}`, imageWidget(a.src ?? '', a.alt ?? '', a.title ?? '', a, alone(x), caption, ctx))
           } else inline(x.from, x.to, { class: 'md-meta md-html-tag' })
         }
       }

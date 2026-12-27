@@ -19,6 +19,8 @@ export interface Thing {
   pos: number
   /** Start of its line in the Markdown; known in source mode only. */
   offset?: number
+  /** Where the paragraph above a table is that is its title. */
+  title?: number
   /** The number has been counted here and is not written in the text. */
   counted?: boolean
   /** A picture with words below it, whether they are shown or not. */
@@ -62,7 +64,7 @@ function aboutDiagram(code: string): string {
 
 /** A number that the author has written in front of a title. */
 const OWN_NUMBER = /^((?:附?[图表]|figure|fig\.|table)\s*(?:[A-Z]?\d+(?:[-–.]\d+)*|[一二三四五六七八九十]+|[A-Z](?![a-z])))(?:[\s:：.、—-]+(.*))?$/i
-const TABLE_TITLE = /^(?:附?表|table)\s*[\d一二三四五六七八九十A-Z]/i
+export const TABLE_TITLE = /^(?:附?表|table)\s*[\d一二三四五六七八九十A-Z]/i
 /** The pictures, tables and so on in one top-level block, counted from its start. */
 const inBlock = perBlock((block, opts) => {
   const out: Found[] = []
@@ -83,9 +85,10 @@ const inBlock = perBlock((block, opts) => {
     look(tree)
   }
   const look = (node: PMNode, at: number, before?: PMNode | null) => {
+    const title = node.type === n.table ? titleOf(before, opts) : ''
     if (node.type === n.fence) { const lang = langOf(node.attrs.lang); if (DIAGRAMS.has(lang)) out.push({ kind: 'figure', at, diagram: lang, text: lang === 'wavedrom' ? aboutWave(node.textContent) : aboutDiagram(node.textContent) }) } else if (node.type === n.html_block) {
       for (const m of node.textContent.matchAll(/<img\b([^>]*)>/gi)) { const a = parseAttrs(m[1]); out.push({ kind: 'figure', at, src: a.src ?? '', text: squeeze(a.alt ?? '') || fileName(a.src ?? '') }) }
-    } else if (node.type === n.table) out.push({ kind: 'table', at, text: titleOf(before, opts) || headOf(node, opts) })
+    } else if (node.type === n.table) out.push({ kind: 'table', at, text: title || headOf(node, opts), ...(title && { title: at - before!.nodeSize }) })
     else if (node.type === n.list_item && node.attrs.checked === false) {
       const first = node.firstChild
       out.push({ kind: 'task', at, text: first?.isTextblock ? squeeze(inlineText(first.textContent, parseInline(first.textContent, opts))) : '' })
@@ -116,13 +119,14 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
     }
   }
   doc.forEach((block, pos) => {
-    for (const { at, numbered, diagram, ...x } of inBlock(block, opts)) {
+    for (const { at, numbered, diagram, title, ...x } of inBlock(block, opts)) {
       if (diagram && !o.diagrams.has(diagram)) continue
       // In the order of the document, so that those of one chapter are together.
       formulas(pos + at)
-      if (x.kind === 'table' && !at) x.text = titleOf(before, opts) || x.text
+      const above = x.kind === 'table' && !at ? titleOf(before, opts) : ''
+      if (above) x.text = above
       const own = OWN_NUMBER.exec(x.text)
-      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), ...(numbered !== undefined && { captioned: true }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
+      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), ...(numbered !== undefined && { captioned: true }), ...(above ? { title: pos - before!.nodeSize } : title !== undefined && { title: pos + title }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
     }
     before = block
   })

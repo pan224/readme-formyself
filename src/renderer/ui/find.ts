@@ -1,6 +1,7 @@
 /** Find and replace bar for both the live editor and source mode. */
 import { openSearchPanel, searchPanelOpen, findNext as cmNext, findPrevious as cmPrev, replaceAll as cmReplaceAll, replaceNext as cmReplaceNext, SearchQuery as CMQuery, setSearchQuery } from '@codemirror/search'
 import { SearchQuery } from 'prosemirror-search'
+import { spelling } from '../editor/address-places'
 import type { Editor } from '../editor/editor'
 import { allMatches, findMatch, isWordEdge, replaceMatches, searching, setQuery } from '../editor/search'
 import { tr } from '../../shared/i18n'
@@ -134,7 +135,7 @@ export class FindBar {
     if (source) (all ? cmReplaceAll : cmReplaceNext)(source)
     else {
       // The library reads "$1" and "$&" in the replacement even for a plain search.
-      replaceMatches(all, this.flags.regexp ? undefined : this.replaceInput.value, this.keepOut())(view.state, view.dispatch)
+      replaceMatches(all, this.flags.regexp ? undefined : this.replaceInput.value, this.keepOut(), spelling(view.state.doc, this.editor.inlineOptions()))(view.state, view.dispatch)
       if (!all) findMatch(1)(view.state, view.dispatch)
     }
     this.updateCount()

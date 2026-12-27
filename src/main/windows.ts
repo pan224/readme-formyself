@@ -72,7 +72,7 @@ export const setFocusHook = (fn: () => void) => { onFocusChange = fn }
 /** Whether an error says that a file is not there, as opposed to one that cannot be read now. */
 export const isMissing = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
 export const samePath = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
-const allDocs = () => allWins().flatMap((w) => [...w.docs.values()].map((doc) => ({ w, doc })))
+export const allDocs = () => allWins().flatMap((w) => [...w.docs.values()].map((doc) => ({ w, doc })))
 export const whereOpen = (path: string) => allDocs().find(({ doc }) => samePath(doc.path, path))
 /** The document in view. */
 export const shownDoc = (w: Win | undefined): Doc | undefined => w?.docs.get(w.shown)
@@ -440,6 +440,13 @@ async function writeDraft(d: Draft): Promise<void> {
 /** After a file or folder was renamed: its unsaved text must not be recovered under the old name. */
 export const moveDrafts = (from: string, to: string): Promise<void> => inTurn(async () => {
   for (const d of await pendingDrafts()) if (within(d.path, from)) await writeDraft({ ...d, path: to + d.path!.slice(from.length) })
+})
+/** Something the document leads to is elsewhere now. What the page of a tab out of view has sent does not hear of it otherwise. */
+export const changeDrafts = (path: string, change: (text: string) => string, was: number, now: number): Promise<void> => inTurn(async () => {
+  for (const d of await pendingDrafts()) {
+    if (!samePath(d.path, path)) continue
+    await writeDraft({ ...d, content: change(d.content), ...(d.of?.mtime === was ? { of: { ...d.of, mtime: now } } : {}) })
+  }
 })
 export const removeDraft = (id: string): Promise<void> => inTurn(() => rm(draftPath(id), { force: true }))
 

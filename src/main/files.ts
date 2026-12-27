@@ -113,6 +113,11 @@ export function docFrom(path: string, buf: Buffer, mtime: number, encoding?: str
   return { path, ...d, lineEnding: !crlf && !lf ? settings.defaultLineEnding : crlf > lf ? 'crlf' : 'lf', mtime }
 }
 
+/** Whether the text of a file gives its bytes again. */
+export async function readsBack(path: string, { content, encoding, bom }: DocFile): Promise<boolean> {
+  return (encoding === 'utf-8' ? bytesOf(content, bom) : iconv.encode(content, encoding, { addBOM: bom })).equals(await readFile(path))
+}
+
 export async function writeDoc(path: string, doc: { content: string; encoding: string; bom: boolean; lineEnding: LineEnding }): Promise<DocFile> {
   const text = doc.content.replace(/\r\n?/g, '\n').replace(/\n/g, doc.lineEnding === 'crlf' ? '\r\n' : '\n')
   return { path, content: doc.content, lineEnding: doc.lineEnding, ...await writeText(path, text, doc.encoding, doc.bom) }

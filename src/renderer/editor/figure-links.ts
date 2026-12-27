@@ -82,16 +82,20 @@ export interface FigureLink {
 }
 const WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\d+(?:[-.]\d+)*)/iu
 const FORMULA = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?(\d+(?:[-.]\d+)*|\?)\s?[)）]/iu
-/** What stands for the number of a formula that is gone. Without it the link would lead to the one that has the number now. */
+/** In a link to a formula all that stands in the brackets is its number: `(2a)`, `(A.1)`, and `(3.)` while somebody writes `(3.2)` there. */
+const ANY = /(?:式|程|(?<![A-Za-z])(?:eqs?\.?|equations?)|^)\s?[（(]\s?([^\s()（）]*)\s?[)）]/iu
+/** What stands for the number of a formula or figure that is gone. Without it the link would lead to the one that has the number or name now. */
 export const GONE = '?'
+const GONE_WORDS = /(?<![A-Za-z])(附?)(?:(图|figure|fig\.)|(表|table))\s?(\?)/iu
 /** The number in the words of a link, `id` being where it leads. */
 function numberIn(words: string, id: string): { kind: NumberedKind; number: string; from: number; to: number } | null {
   const formula = /^eq-/i.test(id)
-  const f = FORMULA.exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*|\?)$/.exec(words) : null)
-  const w = f && formula ? null : WORDS.exec(words)
+  const f = (formula ? ANY : FORMULA).exec(words) ?? (formula ? /^(\d+(?:[-.]\d+)*|\?)$/.exec(words) : null)
+  const w = f && formula ? null : WORDS.exec(words) ?? (id === GONE ? GONE_WORDS.exec(words) : null)
   if (w) { const to = w.index + w[0].length; return { kind: w[2] ? 'figure' : 'table', number: (w[1] ? '附' : '') + w[4], from: to - w[4].length, to } }
   if (!f) return null
-  const from = f.index + f[0].search(/[\d?]/)
+  const open = f[0].search(/[（(]/)
+  const from = f.index + (open < 0 ? 0 : open + 1 + (/^\s/.test(f[0][open + 1] ?? '') ? 1 : 0))
   return { kind: 'formula', number: f[1], from, to: from + f[1].length }
 }
 /** Which of these places, that go upwards, is the first at `from` or behind it. */
@@ -146,7 +150,10 @@ export interface Edit { from: number; to: number; text: string }
 export const saysRight = (x: FigureLink, to: Named): boolean => !x.digits || !to.number || x.kind !== to.kind || x.number === to.number
 /** Puts today's number into a link, if it is written in the same way. */
 export function numberEdit(x: FigureLink, to: Named): Edit[] {
-  if (saysRight(x, to) || x.number!.startsWith('附') !== to.number.startsWith('附')) return []
+  if (saysRight(x, to)) return []
+  // The place of a formula's number is all that stands in the brackets.
+  if (x.kind === 'formula') return to.kind === 'formula' ? [{ from: x.digits![0], to: x.digits![1], text: to.number }] : []
+  if (x.number!.startsWith('附') !== to.number.startsWith('附')) return []
   return [{ from: x.digits![0], to: x.digits![1], text: to.number.replace(/^附/, '') }]
 }
 
@@ -267,11 +274,13 @@ export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { 
   const inFormula = (tex: string, at: number) => {
     for (const m of tex.matchAll(REFS)) { const to = target(m[2].trim()); if (to) edits.push({ from: at + m.index, to: at + m.index + m[0].length, text: `\\text{${m[1] ? to.shown : to.bare}}` }) }
   }
+  /** `\\tag{*}` can have no link, so `\\eqref` goes on naming the label of its line. */
+  const nameless = (row: { labels: readonly string[] }) => row.labels.some((x) => !target(x))
   for (const { pos, node, plan, row, index, counted, shown } of lines) {
     const tex = node.textContent
     const start = pos + 1
     if (!index) {
-      for (const [a, b] of plan.cut) edits.push({ from: start + a - /[ \t]*$/.exec(tex.slice(0, a))![0].length, to: start + b, text: '' })
+      for (const [a, b] of plan.cut) if (!plan.rows.some((r) => a >= r.from && a < r.end && nameless(r))) edits.push({ from: start + a - /[ \t]*$/.exec(tex.slice(0, a))![0].length, to: start + b, text: '' })
       inFormula(tex, start)
     }
     if (counted) {
@@ -280,7 +289,7 @@ export function spellOut(doc: PMNode, opts: InlineOptions, headings: readonly { 
       for (let cut; (cut = plan.cut.find(([, b]) => b === at));) at = cut[0] - /\s*$/.exec(tex.slice(row.from, cut[0]))![0].length
       edits.push({ from: start + at, to: start + at, text: addText(tex, at, `\\tag{${withoutBrackets(shown)}}`) })
     }
-    if (counted || row.labels.length) formulas++
+    if (counted || row.labels.length && !nameless(row)) formulas++
   }
   doc.descendants((node, pos) => {
     if (!node.isTextblock || node.type.spec.code) return !node.isTextblock

@@ -47,7 +47,8 @@ export function judge(data: Uint8ClampedArray, w: number, h: number): Ground | n
 const SMALL = 160
 async function look(url: string): Promise<Ground | null> {
   const r = await fetch(url)
-  if (!r.ok) return null
+  // Not there: it may have been moved since, see `seen`.
+  if (!r.ok) throw new Error(String(r.status))
   const blob = await r.blob()
   if (blob.size > 40_000_000) return null
   let picture: CanvasImageSource & { width: number | SVGAnimatedLength; height: number | SVGAnimatedLength }
@@ -75,6 +76,14 @@ const known = new Map<string, Ground | null>()
 const asked = new Map<string, Promise<Ground | null>>()
 const waiting: (() => void)[] = []
 let busy = 0
+/** Where a file is now that was moved before anybody had looked at it under its old address. */
+const movedTo = new Map<string, string>()
+const whereNow = (url: string): string => { for (let i = 0; i < 16 && movedTo.has(url); i++) url = movedTo.get(url)!; return url }
+/** Looks at a picture where its file is now: that may be another place than when somebody asked, or when the reading began. */
+async function seen(url: string): Promise<Ground | null> {
+  const at = whereNow(url)
+  try { return await look(at) } catch { return whereNow(url) === at ? null : seen(url) }
+}
 
 /** What is known about the picture at an address as the page loads it: undefined if nobody has looked yet. */
 export const knownGround = (url: string): Ground | null | undefined => (canLook(url) ? known.get(url) : null)
@@ -85,23 +94,31 @@ export function groundOf(url: string): Promise<Ground | null> {
   if (!canLook(url)) return Promise.resolve(null)
   let answer = asked.get(url)
   if (!answer) {
-    if (asked.size > 5000) { asked.clear(); known.clear() }
-    asked.set(url, answer = (async () => {
+    if (asked.size > 5000) { asked.clear(); known.clear(); movedTo.clear() }
+    // Somebody may have asked already where the file is now.
+    const there = whereNow(url) === url ? undefined : asked.get(whereNow(url))
+    answer = (there ?? (async () => {
       // A few at a time.
       if (busy >= 4) await new Promise<void>((r) => waiting.push(r))
       busy++
-      try { return await look(url).catch(() => null) } finally { busy--; waiting.shift()?.() }
-    })().then((g) => { known.set(url, g); return g }))
+      try { return await seen(url) } finally { busy--; waiting.shift()?.() }
+    })()).then((g) => { known.set(url, g); return g })
+    asked.set(url, answer)
   }
   return answer
 }
 
 /** A file that has another name or place now is the same picture: nobody has to load it once more to look at it. */
 export function sameGround(from: string, to: string): void {
+  if (!canLook(to) || from === to) return
   const ground = known.get(from)
-  if (ground === undefined || !canLook(to)) return
-  known.set(to, ground)
-  asked.set(to, Promise.resolve(ground))
+  if (ground !== undefined) { known.set(to, ground); asked.set(to, Promise.resolve(ground)); return }
+  // Nobody has looked yet, or somebody is doing so just now. A picture that stays on the page asks under the address it was
+  // loaded from, where nothing is any more: the answer is found where the file is, and is the same for both.
+  movedTo.delete(to)
+  movedTo.set(from, to)
+  const answer = asked.get(from)
+  if (answer) asked.set(to, answer.then((g) => { known.set(to, g); return g }))
 }
 
 /** Whether the author has said how the picture mixes with the page. That is also how a single one is left out. */

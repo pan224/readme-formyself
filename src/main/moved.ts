@@ -103,6 +103,15 @@ export async function newAddresses(doc: string, addresses: Address[], { from, to
   return out
 }
 
+/** The documents below `root` that show a file, or have a link to it. */
+export async function leadingTo(path: string, root: string): Promise<string[]> {
+  const hint = basename(path, extname(path)).toLowerCase()
+  return (await addressesBelow(root)).filter(({ path: doc, addresses }) => addresses.some(({ address }) => {
+    const named = address.includes('%') || address.toLowerCase().includes(hint) ? read(address) : null
+    return !!named?.path.trim() && same(resolve(dirname(doc), normalize(named.path)), path)
+  })).map((x) => x.path)
+}
+
 /** The documents below `root` with addresses that have to change after the move, in their files or in `texts`, which are not saved yet. */
 export async function movedLinks(move: Move, root: string, texts: { path: string; text: string }[] = []): Promise<MovedLinks[]> {
   const out: MovedLinks[] = []

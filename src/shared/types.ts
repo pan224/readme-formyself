@@ -430,6 +430,7 @@ export interface Bridge {
   /** What addresses in a text have to be once it stands in the document `to` instead of `from`, by `addressKey`. */
   addressesFrom(from: string, to: string, addresses: { address: string; around: 'brackets' | 'bare' | 'attribute' }[]): Promise<Record<string, string>>
   /** Changes these addresses, in the files or in what is open and unsaved. Resolves to what could not be done. */
+  /** Which files could not be changed, and why. Without a message the document is open and has the change, which nobody has saved. */
   mendLinks(list: MovedLinks[], from: string, to: string): Promise<{ path: string; message: string }[]>
   fileOp(op: 'newFile' | 'newFolder' | 'rename' | 'trash' | 'duplicate' | 'move', path: string, arg?: string): Promise<{ ok: boolean; path?: string; message?: string }>
   reveal(path: string): void
@@ -460,7 +461,7 @@ export interface Bridge {
   /** What addresses of a document become when these files, given by their paths, are elsewhere, by `addressKey`, and how the files are addressed before and after. */
   addressesAfter(docPath: string, addresses: { address: string; around: 'brackets' | 'bare' | 'attribute' }[], moves: ImageMove[]): Promise<{ addresses: Record<string, string>; files: ImageMove[] }>
   /** Brings a document's images along after it was saved somewhere else, or for the first time (`from` is null). */
-  carryImages(req: { from: string | null; to: string; copyTo: string | null; items: { src: string; waits: boolean; place: ImagePlace }[] }): Promise<(ImageMove & { original?: string })[]>
+  carryImages(req: { from: string | null; to: string; copyTo: string | null; items: { src: string; waits: boolean; place: ImagePlace }[] }): Promise<(ImageMove & { original?: string; /** A copy lies where the address leads from the new place, which is therefore the one of before. */ same?: boolean })[]>
   /** Moves the images in the document's image folder that no document mentions to the Recycle Bin, after asking. `text` is the document as it is now. */
   cleanImages(req: { docPath: string; copyTo: string | null; text: string }): Promise<{ removed: string[]; message?: string }>
   /** `path` is the local file that the address leads to, if any. */
@@ -468,7 +469,10 @@ export interface Bridge {
   skillPlaces(): Promise<{ places: SkillPlace[]; first: boolean }>
   /** Has the skill where it is wanted, and nowhere else. What somebody has changed stays, unless it is to be replaced. */
   setSkill(ids: string[], replace?: string[]): Promise<{ failed: string[] }>
-  imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; message?: string }>
+  /** `path` in the answer: where the file is now. `followed`: the document leads there already, and `filesMoved` tells the page. */
+  imageFileOp(op: 'copyTo' | 'moveTo' | 'delete' | 'reveal', src: string, path: string | null, docPath: string | null): Promise<{ ok: boolean; src?: string; path?: string; followed?: boolean; message?: string }>
+  /** The documents in a folder that show a file or lead to it. */
+  leadingTo(path: string, folder: string): Promise<string[]>
   pathForFile(f: File): string
 
   exportDoc(r: ExportRequest): Promise<{ ok: boolean; path?: string; message?: string }>

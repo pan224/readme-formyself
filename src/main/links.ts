@@ -57,7 +57,7 @@ export interface Address { address: string; around: Around }
 interface Known { mtime: number; size: number; links: (Link & { chapters: string[] })[]; outline: DocOutline; addresses: Address[] }
 /** All addresses in a text, each once. */
 export function addressesIn(text: string): Address[] {
-  if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=|[`~]\s*wavedrom/i.test(text)) return []
+  if (!/\]\(|\]:|(?:href|src|poster|srcset)\s*=|[`~]\s*wavedrom|typora-root-url/i.test(text)) return []
   const out = new Map<string, Address>()
   mapAddresses(text, (address, around) => { out.set(`${around} ${address}`, { address, around }); return null })
   return [...out.values()]
@@ -67,7 +67,7 @@ const read = new Map<string, Known>()
 
 async function look(path: string): Promise<Known | null> {
   const info = await stat(path).catch(() => null)
-  if (!info || info.size > 5_000_000) return null
+  if (!info || info.size > 20_000_000) return null
   const known = read.get(path)
   if (known && known.mtime === info.mtimeMs && known.size === info.size) return known
   const buf = await readFile(path).catch(() => null)

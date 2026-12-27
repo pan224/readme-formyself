@@ -13,7 +13,7 @@ import { Serializer, type SerializeOptions } from './serialize'
 import { inComment } from './remarks'
 import { hasInline, n, schema, textNodes } from './schema'
 import { movedAddress } from './paths'
-import { mapAddresses, waveEdit } from '../../shared/addresses'
+import { mapAddresses, waveEdit, type Around } from '../../shared/addresses'
 import { pickedKey } from './live-key'
 import { deletePicked } from './picked'
 import { changeCells, deleteSelected, selectLine } from './commands'
@@ -29,6 +29,8 @@ export interface ClipboardContext {
   pasteImages(files: File[], pos?: number): void
   /** Where the document lies, and which it is. */
   place(): { doc: string | null; tab: string }
+  /** What addresses in a text that was copied in another tab are today. */
+  today(text: string): (address: string, around: Around) => string | null
   /** What stands in a version in view, but came later and is no part of it. */
   later?(): { from: number; to: number }[]
 }
@@ -252,11 +254,11 @@ export function copyBlock(data: DataTransfer, node: PMNode, markdown: string, pl
 interface Own { slice: unknown; markdown: string; doc?: string | null; tab?: string }
 
 /** Text from another document, with addresses that lead where they led there. */
-function fromElsewhere(own: Own, here: { doc: string | null; tab: string }): Own {
+function fromElsewhere(own: Own, here: { doc: string | null; tab: string }, today: (address: string, around: Around) => string | null): Own {
   const { doc } = own
   // Within one document `AddressHistory` looks after what has got another name since.
   if (!doc || own.tab === here.tab || doc === here.doc) return own
-  const next = (address: string) => movedAddress(address, doc, here.doc)
+  const next = (address: string, around: Around) => { const now = today(address, around); return movedAddress(now ?? address, doc, here.doc) ?? now }
   const change = (node: PMNode): PMNode => {
     if (!node.isTextblock) return node.isLeaf ? node : node.copy(Fragment.from(node.children.map(change)))
     const text = node.textContent
@@ -384,11 +386,13 @@ export function clipboard(ctx: ClipboardContext): Plugin {
       },
       handleDOMEvents: {
         copy: (view, e) => copy(view, e, false),
-        cut: (view, e) => copy(view, e, true),
+        // What is only being read can be copied, and nothing else.
+        cut: (view, e) => copy(view, e, view.editable),
         paste(view, e) {
           const data = e.clipboardData
           if (!data || inSource(view, e)) return false
           e.preventDefault()
+          if (!view.editable) return true
           const text = data.getData('text/plain')
           const files = [...data.files].filter((f) => f.type.startsWith('image/'))
           const html = data.getData('text/html')
@@ -396,7 +400,7 @@ export function clipboard(ctx: ClipboardContext): Plugin {
           if (files.length && !text.trim()) { ctx.pasteImages(files); return true }
           const ours = data.getData(MIME)
           if (ours) {
-            const { slice: json, markdown } = fromElsewhere(JSON.parse(ours) as Own, ctx.place())
+            const { slice: json, markdown } = fromElsewhere(JSON.parse(ours) as Own, ctx.place(), ctx.today(text))
             const slice = Slice.fromJSON(schema, json)
             if (pasteInComment(view, text) || pasteCells(view, slice)) return true
             if (inTableCell(view)) pasteMarkdown(view, markdown)

@@ -5,7 +5,7 @@
  */
 import { redoDepth, undoDepth } from 'prosemirror-history'
 import type { EditorState, Transaction } from 'prosemirror-state'
-import { addressKey } from '../../shared/addresses'
+import { addressKey, type Around } from '../../shared/addresses'
 import type { ImageRef } from './image-refs'
 
 /** New addresses: by `addressKey` of the old ones, or by the path of a file in lower case, seen from where the document was then. */
@@ -22,24 +22,30 @@ export class AddressHistory {
   /** How many renames there had been when each undo or redo step was recorded, by its depth. */
   private undoAt: number[] = []
   private redoAt: number[] = []
-  private copied = { text: '', at: 0 }
+  /** `from` are the renames of the tab it was copied in, a list that goes on growing there. */
+  private copied: { text: string; at: number; from: Renamed[]; doc: string | null } = { text: '', at: 0, from: [], doc: null }
   private pastedAt: number | null = null
 
-  constructor(dom: HTMLElement, private file: (src: string, doc?: string | null) => string | null) {
-    const copied = (e: ClipboardEvent) => { this.copied = { text: e.clipboardData?.getData('text/plain') ?? '', at: this.renames.length } }
+  constructor(dom: HTMLElement, private file: (src: string, doc?: string | null) => string | null, here: () => string | null = () => null) {
+    const copied = (e: ClipboardEvent) => { this.copied = { text: e.clipboardData?.getData('text/plain') ?? '', at: this.renames.length, from: this.renames, doc: here() } }
     dom.addEventListener('copy', copied)
     dom.addEventListener('cut', copied)
     dom.addEventListener('paste', (e) => {
       const text = e.clipboardData?.getData('text/plain')
-      this.pastedAt = text && text.replace(/\r\n/g, '\n') === this.copied.text.replace(/\r\n/g, '\n') ? this.copied.at : null
+      this.pastedAt = text && this.copied.from === this.renames && text.replace(/\r\n/g, '\n') === this.copied.text.replace(/\r\n/g, '\n') ? this.copied.at : null
       setTimeout(() => { this.pastedAt = null })
     }, true)
   }
 
   clear(): void { this.put({ renames: [], undoAt: [], redoAt: [] }) }
   take(): Renames { const { renames, undoAt, redoAt } = this; return { renames, undoAt, redoAt } }
-  /** What was copied before comes from another document, or from before the text was loaded anew. */
-  put(r: Renames): void { Object.assign(this, r); this.copied = { text: '', at: 0 } }
+  put(r: Renames): void { Object.assign(this, r) }
+  /** Today's address for one in a text that was copied in another tab. */
+  sinceCopied(text: string): (address: string, around: Around) => string | null {
+    const { copied } = this
+    if (copied.from === this.renames || copied.text.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) return () => null
+    return (address, around) => this.current({ src: address, written: address, around }, copied.at, copied.from, copied.doc)
+  }
   rename(batch: Renamed): void { this.renames.push(batch) }
 
   /** Follows the undo history. Resolves with the text a transaction brought back from before the last renames, if any. */
@@ -64,11 +70,11 @@ export class AddressHistory {
   }
 
   /** Today's address of what text from back then calls so, or null if it is still the same. */
-  current({ src, written, around }: Pick<ImageRef, 'src' | 'written' | 'around'>, at: number): string | null {
+  current({ src, written, around }: Pick<ImageRef, 'src' | 'written' | 'around'>, at: number, renames = this.renames, home?: string | null): string | null {
     let to = null as string | null
-    for (const { addresses, files, doc } of this.renames.slice(at)) {
+    for (const { addresses, files, doc } of renames.slice(at)) {
       const now: string | undefined = to?.replace(/^<(.*)>$/, '$1')
-      to = addresses?.[addressKey(now ?? written, around)] ?? files?.get(this.file(now ?? src, doc)?.toLowerCase() ?? '') ?? to
+      to = addresses?.[addressKey(now ?? written, around)] ?? files?.get(this.file(now ?? src, doc === undefined ? home : doc)?.toLowerCase() ?? '') ?? to
     }
     return to
   }

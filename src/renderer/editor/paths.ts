@@ -63,7 +63,11 @@ export function resolveSrc(src: string, ctx: PathContext): string {
     if (!ctx.docPath) return src
     s = resolvePath(dirname(ctx.docPath), s)
   }
-  const path = s.replace(/\//g, '\\')
+  return fileUrl(s.replace(/\//g, '\\'), ctx)
+}
+
+/** The address from which this window loads a local file. */
+export function fileUrl(path: string, ctx: Pick<PathContext, 'versions'>): string {
   const version = ctx.versions?.get(path.toLowerCase())
   return FILE_URL + encodeURIComponent(path) + (version ? '?v=' + version : '')
 }
@@ -73,3 +77,5 @@ export function localFile(src: string, ctx: PathContext): string | null {
   const url = resolveSrc(src, ctx)
   return url.startsWith(FILE_URL) ? decodeURIComponent(url.slice(FILE_URL.length).replace(/\?.*$/, '')) : null
 }
+
+export const samePath = (a: string | null, b: string | null): boolean => !!a && a.toLowerCase() === b?.toLowerCase()

@@ -141,6 +141,23 @@ await suite('looks', { files: { 'diagrams.md': diagrams, 'math.md': '行内 $a_1
     assert.ok(Math.max(...cell.tops) - Math.min(...cell.tops) < cell.line / 2, JSON.stringify(cell))
     await t.shot('table-version')
   },
+  'the columns of a very long table wait for a pause in typing, those of others follow at once': async (t) => {
+    const table = (rows) => `| 甲 | 乙 |\n| --- | --- |\n${Array.from({ length: rows }, (_x, i) => `| 第${i}行 | 值${i} |`).join('\n')}\n`
+    const width = () => t.page.evaluate(() => Math.round(document.querySelector('#write td').getBoundingClientRect().width))
+    for (const [rows, waits] of [[230, true], [20, false]]) {
+      await t.load(table(rows))
+      const before = await width()
+      await t.caret('第1行', 3)
+      await t.type('写得比别的都长')
+      const typing = await width()
+      assert.equal(typing === before, waits, `${rows} rows: ${before} ${typing}`)
+      await until(t, () => !document.querySelector('#write table').style.tableLayout)
+      assert.ok(await width() > before)
+      // Nothing of it stays in the page or gets into the text.
+      assert.equal(await t.page.evaluate(() => document.querySelectorAll('#write td[style*=contain], #write th[style*="width:"]').length), 0)
+      assert.match(await t.text(), /第1行写得比别的都长/)
+    }
+  },
   'lists of forty levels are no wider than the page': async (t) => {
     await t.load('# 深\n\n' + Array.from({ length: 40 }, (_x, i) => '  '.repeat(i) + `- 第 ${i + 1} 层`).join('\n') + '\n')
     const [wide, room, steps] = await t.page.evaluate(() => { const c = document.getElementById('content'); const x = [...document.querySelectorAll('#write li > p')].map((p) => p.getBoundingClientRect().left); return [c.scrollWidth, c.clientWidth, x.slice(1).map((l, i) => Math.round(l - x[i]))] })

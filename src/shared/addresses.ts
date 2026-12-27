@@ -75,16 +75,25 @@ export const addressKey = (address: string, around: Around): string => `${around
 export interface AddressEdit { from: number; to: number; text: string }
 export type NextAddress = (address: string, around: Around) => string | null | undefined
 
-/** The file that the first line of a diagram names, `at` being where that line begins. */
-export function waveEdit(line: string, at: number, next: NextAddress): AddressEdit | null {
-  const file = vcdIn(line)
-  // It is written as it is there; elsewhere addresses have signs with a meaning.
-  const put = file && next(file.path.replace(/[%#?]/g, encodeURIComponent), 'bare')
+/** A path that is written as it is: elsewhere addresses have signs with a meaning. */
+function pathEdit(path: string, at: number, next: NextAddress): AddressEdit | null {
+  const put = next(path.replace(/[%#?]/g, encodeURIComponent), 'bare')
   if (!put) return null
   let to = put
   try { to = decodeURIComponent(put) } catch { /* it has a percent sign of its own */ }
-  return to === file.path ? null : { from: at + file.at, to: at + file.at + file.path.length, text: to }
+  return to === path ? null : { from: at, to: at + path.length, text: to }
 }
+/** The file that the first line of a diagram names, `at` being where that line begins. */
+export function waveEdit(line: string, at: number, next: NextAddress): AddressEdit | null {
+  const file = vcdIn(line)
+  return file && pathEdit(file.path, at + file.at, next)
+}
+/** The folder in which addresses with a `/` in front begin. The front matter names it as seen from the document, and begins at `at`. */
+export function rootEdit(yaml: string, at: number, next: NextAddress): AddressEdit | null {
+  const m = /^(typora-root-url:[ \t]*(["']?))(.+?)\2[ \t]*\r?$/m.exec(yaml)
+  return m && pathEdit(m[3], at + m.index + m[1].length, next)
+}
+const FRONT = /^(---[ \t]*\r?\n)([^]*?\n)---[ \t]*(?:\r?\n|$)/
 
 /** Changes the addresses for which `next` gives another one. It gets them without what is around them. */
 export function mapAddresses(text: string, next: NextAddress): string {
@@ -111,6 +120,9 @@ export function addressEdits(text: string, next: NextAddress): AddressEdit[] {
     const to = m.index + a.index + a[0].length - (quoted ? 1 : 0)
     edits.push({ from: to - old.length, to, text: quoted ? put : `"${put}"` })
   }
+  const front = FRONT.exec(text)
+  const root = front && rootEdit(front[2], front[1].length, next)
+  if (root) edits.push(root)
   for (const m of text.matchAll(WAVE)) {
     const e = waveEdit(m[1], m.index + m[0].length - m[1].length, next)
     if (e) edits.push(e)

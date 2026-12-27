@@ -77,6 +77,7 @@ const bridge: Bridge = {
   skillPlaces: call('skill-places'),
   setSkill: call('set-skill'),
   imageFileOp: call('image-file-op'),
+  leadingTo: call('leading-to'),
   pathForFile: (f) => webUtils.getPathForFile(f),
 
   exportDoc: call('export-doc'),

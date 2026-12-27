@@ -10,6 +10,7 @@ import { nodesAt, type InlineNode } from './inline'
 import { treeAt, type LiveContext } from './live'
 import { pickedKey, type Picked } from './live-key'
 import { hasInline, n, schema } from './schema'
+import type { EditorView } from 'prosemirror-view'
 
 const isPicture = (x: InlineNode): boolean => x.type === 'image' || x.type === 'htmltag' && x.value === 'img'
 
@@ -52,6 +53,12 @@ export function deletePicked(state: EditorState): Transaction | null {
   return tr.scrollIntoView()
 }
 
+/** What comes next is written behind the picture: the caret stands at the end of its source, which can be within a link or between two signs. */
+export function behindPicked(view: EditorView): void {
+  const picked = pickedKey.getState(view.state)
+  if (picked && picked.to > view.state.selection.head) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, picked.to)))
+}
+
 /** Where the mouse was pressed. By the time it is released the source has appeared and moved the picture away from under it. */
 let pressedOn: Element | null = null
 const press = (e: MouseEvent): void => { pressedOn = e.target as Element }
@@ -59,8 +66,10 @@ const press = (e: MouseEvent): void => { pressedOn = e.target as Element }
 export const pickedPicture = (ctx: LiveContext): Plugin<Picked | null> => new Plugin<Picked | null>({
   key: pickedKey,
   view(view) {
+    const paste = () => behindPicked(view)
     view.dom.addEventListener('mousedown', press, true)
-    return { destroy: () => view.dom.removeEventListener('mousedown', press, true) }
+    view.dom.addEventListener('paste', paste, true)
+    return { destroy: () => { view.dom.removeEventListener('mousedown', press, true); view.dom.removeEventListener('paste', paste, true) } }
   },
   state: {
     init: () => null,
@@ -84,7 +93,17 @@ export const pickedPicture = (ctx: LiveContext): Plugin<Picked | null> => new Pl
       }
       // Into the source, which stands above the picture and ends where the caret is already.
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowUp') && !e.shiftKey && !e.ctrlKey) { view.dispatch(view.state.tr.setMeta(pickedKey, false)); return true }
+      // An input method announces itself by a key of its own (229).
+      if (e.key === 'Enter' || !e.ctrlKey && (e.key.length === 1 || e.keyCode === 229)) behindPicked(view)
       return false
+    },
+    // From elsewhere than the keyboard, as from the panel with emoji.
+    handleTextInput(view, from, to, text) {
+      const picked = pickedKey.getState(view.state)
+      if (!picked || from !== to || picked.to <= from) return false
+      behindPicked(view)
+      view.dispatch(view.state.tr.insertText(text).scrollIntoView())
+      return true
     },
     handleDOMEvents: {
       // At the end of the source the caret is there already, and nothing else would tell.

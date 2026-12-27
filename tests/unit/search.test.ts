@@ -2,6 +2,7 @@ import { SearchQuery, search as librarySearch, setSearchState, getMatchHighlight
 import { EditorState, TextSelection } from 'prosemirror-state'
 import { DecorationSet } from 'prosemirror-view'
 import { expect, test } from 'vitest'
+import { spelling } from '../../src/renderer/editor/address-places'
 import { parseMarkdown } from '../../src/renderer/editor/parse'
 import { allMatches, findMatch, replaceMatches, search, setQuery } from '../../src/renderer/editor/search'
 
@@ -49,4 +50,19 @@ test('goes round, and replaces one or all', () => {
   state = state.apply(setQuery(state.tr, new SearchQuery({ search: '(\\w)(-|\\$)', regexp: true, replace: '$2<$1>' })))
   run(findMatch(1)); run(replaceMatches(false)); expect(state.doc.textContent).toBe('y-<y>a y$&')
   run(findMatch(1)); run(replaceMatches(false)); expect(state.doc.textContent).toBe('-<y><y>a y$&')
+})
+
+test('writes a word into an address as addresses are written', () => {
+  const opts = { math: true, sub: false, sup: false, highlight: true, refs: new Map() } as never
+  const replaced = (md: string, query: object, by?: string) => {
+    let state = EditorState.create({ doc: parseMarkdown(md).doc, plugins: [search()] })
+    state = state.apply(setQuery(state.tr, new SearchQuery({ ...base, ...query } as never)))
+    replaceMatches(true, by, [], spelling(state.doc, opts))(state, (tr) => { state = state.apply(tr) })
+    return state.doc.textContent
+  }
+  // The heading and the caption get the same word, and these are the names they have then.
+  expect(replaced('## The path (a)\n\nSee [the path](#the-path-a), ![Path](my%20path.png "a path") and *[it](<my path.md> "path")*.', { search: 'path' }, 'Data path'))
+    .toBe('The Data path (a)See [the Data path](#the-data-path-a), ![Data path](my%20Data%20path.png "a Data path") and *[it](<my Data path.md> "Data path")*.')
+  expect(replaced('见[图 1](#结构图)，结构', { search: '(结)构', regexp: true, literal: false, replace: '$1 体' })).toBe('见[图 1](#结-体图)，结 体')
+  expect(replaced('a [b](#c) (#c)', { search: 'c' }, 'd e')).toBe('a [b](#d-e) (#d e)')
 })

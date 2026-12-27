@@ -65,15 +65,15 @@ export const PAPER: Record<string, [number, number]> = { A3: [11.69, 16.54], A4:
 export const forPaper = (win: BrowserWindow, width?: number) => win.webContents.executeJavaScript(`(() => {
   for (const x of document.querySelectorAll('details')) x.open = true
   document.body.style.width = '${width ? width + 'px' : ''}'
-  for (const formula of document.querySelectorAll('.katex-display')) {
-    // One within a paragraph has no block of its own.
-    const block = formula.closest('.md-math-block') ?? formula
-    const line = formula.querySelector(':scope > .katex')
-    if (line) line.style.whiteSpace = 'nowrap'
-    block.style.overflow = 'hidden'
-    if (block.scrollWidth > block.clientWidth) block.style.fontSize = Math.floor(98 * block.clientWidth / block.scrollWidth) + '%'
+  // First all are changed and then all are measured, or the page would be laid out anew for each of them. One within a paragraph has no block of its own.
+  const formulas = [...document.querySelectorAll('.katex-display')].map((x) => ({ block: x.closest('.md-math-block') ?? x, line: x.querySelector(':scope > .katex') }))
+  for (const { block, line } of formulas) { if (line) line.style.whiteSpace = 'nowrap'; block.style.overflow = 'hidden' }
+  const wide = formulas.map(({ block }) => [block.scrollWidth, block.clientWidth])
+  formulas.forEach(({ block }, i) => {
+    const [needs, has] = wide[i]
+    if (needs > has) block.style.fontSize = Math.floor(98 * has / needs) + '%'
     block.style.overflow = 'visible'
-  }
+  })
   // Boxes of the author's own.
   for (const box of document.querySelectorAll('#write [style*="overflow"]')) {
     if (box.scrollWidth <= box.clientWidth + 1 || !/auto|scroll/.test(getComputedStyle(box).overflowX)) continue

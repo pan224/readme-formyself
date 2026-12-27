@@ -10,7 +10,7 @@ import { parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
 import { context, proseOf, type Issue, type Prose } from './proof'
 import { n } from './schema'
-import type { Thing } from './things'
+import { TABLE_TITLE, type Thing } from './things'
 
 export type NumberedKind = 'figure' | 'table' | 'formula'
 export interface Mention {
@@ -39,6 +39,8 @@ export interface Numbered {
   row?: number
   label?: string
   pos: number
+  /** Where the paragraph is that gives it its number and name, if that is one of its own beside it. */
+  title?: number
   /** Counted here, so the number changes with what is put in before it. Otherwise the author has written it. */
   counted: boolean
 }
@@ -83,7 +85,7 @@ function linksOf(nodes: InlineNode[], out: InlineNode[] = []): InlineNode[] {
 /** All in one top-level block, counted from its start. */
 const inBlock = perBlock((block, opts): Found => {
   const out: Found = { mentions: [], captions: [] }
-  const look = (node: PMNode, at: number, parent: PMNode | null) => {
+  const look = (node: PMNode, at: number, parent: PMNode | null, next: PMNode | null) => {
     if (node.type === n.html_block) {
       // A caption written in HTML. Nothing in it is looked for, but its number is there.
       for (const line of node.textContent.replace(/<[^>]*>/g, '\n').split('\n')) { const m = OWN.exec(line); if (m) out.captions.push(captionOf(m, at)) }
@@ -107,6 +109,7 @@ const inBlock = perBlock((block, opts): Found => {
       }
       start += line.length + 1
     }
+    if (headsTable(node, next)) taken.add(prose.text.search(/[^\s\ufffc]/))
     const put = (kind: NumberedKind, number: string, a: number, length: number, digits: number, long: number) => {
       const b = a + length
       if (taken.has(a)) return
@@ -127,10 +130,13 @@ const inBlock = perBlock((block, opts): Found => {
     for (const m of prose.text.matchAll(FORMULA)) put('formula', plainNumber('', m[1]), m.index, m[0].length, m.index + m[0].search(/\d/), m[1].length)
     for (const m of prose.text.matchAll(ENGLISH)) put(kindOf(m[1] ?? 'eq'), plainNumber('', m[2] ?? m[3]), m.index, m[0].length, m.index + m[0].search(/\d/), (m[2] ?? m[3]).length)
   }
-  look(block, 0, null)
-  if (!block.isTextblock) block.descendants((node, pos, parent) => { look(node, pos + 1, parent); return !node.isTextblock })
+  look(block, 0, null, null)
+  if (!block.isTextblock) block.descendants((node, pos, parent, i) => { look(node, pos + 1, parent, parent!.maybeChild(i + 1)); return !node.isTextblock })
   return out
 })
+/** Whether a paragraph is the title of the table below it, by `things.ts`, however it goes on: “表 1 与实测值的比较”. The number it begins with is that of the table. */
+const headsTable = (node: PMNode, next: PMNode | null): boolean => node.type === n.paragraph && next?.type === n.table && TABLE_TITLE.test(node.textContent.replace(/^[\s*_~=]+/, ''))
+const isOwn = (doc: PMNode, index: number, m: Mention): boolean => headsTable(doc.child(index), doc.maybeChild(index + 1)) && !/[\p{L}\p{N}]/u.test(doc.child(index).textContent.slice(0, m.from - 1))
 const sentenceBefore = ({ text }: Prose, from: number): string => text.slice(Math.max(0, from - 60), from).split(/[。！？\n；]/).at(-1)!
 function elsewhere(prose: Prose, from: number, to: number): boolean {
   const { text } = prose
@@ -141,7 +147,7 @@ function elsewhere(prose: Prose, from: number, to: number): boolean {
 const shifted = (m: Mention, by: number): Mention => ({ ...m, from: m.from + by, to: m.to + by, digits: [m.digits[0] + by, m.digits[1] + by] })
 export function collectMentions(doc: PMNode, opts: InlineOptions): Mention[] {
   const out: Mention[] = []
-  doc.forEach((block, offset) => { for (const m of inBlock(block, opts).mentions) out.push(shifted(m, offset)) })
+  doc.forEach((block, offset, index) => { for (const m of inBlock(block, opts).mentions) if (!isOwn(doc, index, m)) out.push(shifted(m, offset)) })
   return out
 }
 /** Those in the block at a place, for whoever points there. */
@@ -149,7 +155,7 @@ export function mentionAt(doc: PMNode, opts: InlineOptions, pos: number): Mentio
   const at = doc.resolve(pos)
   if (!at.depth) return null
   const m = inBlock(at.node(1), opts).mentions.find((x) => x.from + at.before(1) <= pos && x.to + at.before(1) >= pos)
-  return m ? shifted(m, at.before(1)) : null
+  return m && !isOwn(doc, at.index(0), m) ? shifted(m, at.before(1)) : null
 }
 
 /** Everything that has a number, in the order of the document. The formulas have one for each line. `every`: also a figure whose number, written by hand, another one has already; a link means it by its name. */
@@ -158,7 +164,7 @@ export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readon
   for (const x of things) {
     if (x.kind !== 'figure' && x.kind !== 'table') continue
     const m = OWN.exec(x.number)
-    if (m) out.push({ kind: x.kind, number: plainNumber(m[1], m[3]), written: x.number, text: x.text, pos: x.pos, counted: !!x.counted })
+    if (m) out.push({ kind: x.kind, number: plainNumber(m[1], m[3]), written: x.number, text: x.text, pos: x.pos, ...(x.title !== undefined && { title: x.title }), counted: !!x.counted })
   }
   for (const { pos, index, shown, counted, label } of linesOf(equations)) {
     const number = withoutBrackets(shown)
@@ -181,7 +187,7 @@ export function collectNumbered(doc: PMNode, opts: InlineOptions, things: readon
       for (let i = first; i < shown.length && shown[i].pos < high; i++) if (shown[i].kind === kind || kind === 'table' && shown[i].kind === 'figure' && shown[i].pos > pos) near.push(shown[i])
       const distance = (x: Thing) => Math.abs(x.pos - pos) + (x.pos > pos === (kind === 'table') ? 0 : 1e6)
       const beside = near.sort((a, b) => distance(a) - distance(b))[0]?.pos
-      if (!again || beside !== undefined && !out.some((x) => x.pos === beside)) out.push({ kind, number, written, text, pos: beside ?? pos, counted: false })
+      if (!again || beside !== undefined && !out.some((x) => x.pos === beside)) out.push({ kind, number, written, text, pos: beside ?? pos, ...(beside !== undefined && { title: pos }), counted: false })
     }
   })
   return out.sort((a, b) => a.pos - b.pos)

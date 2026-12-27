@@ -113,17 +113,25 @@ export const findMatch = (dir: -1 | 1): Command => (state, dispatch) => {
 
 /**
  * Replaces the selected match, or all of them, but not in the places `except`. `text` is taken as it is; without it
- * the query's own replacement counts, with its `$1`.
+ * the query's own replacement counts, with its `$1`. `spell`: how a word is written at a place, see `spelling`.
  */
-export const replaceMatches = (all: boolean, text?: string, except: { from: number; to: number }[] = []): Command => (state, dispatch) => {
+export const replaceMatches = (all: boolean, text?: string, except: { from: number; to: number }[] = [], spell = (_from: number, _to: number, word: string) => word): Command => (state, dispatch) => {
   const { from, to } = state.selection
   const query = key.getState(state)!.query
   const found = allMatches(state).filter((r) => (all || r.from === from && r.to === to) && !except.some((x) => r.from < x.to && r.to > x.from))
   if (!found.length) return false
   const tr = state.tr
   for (const r of found.reverse()) {
-    if (text !== undefined) tr.insertText(text, r.from, r.to)
-    else for (const p of query.getReplacements(state, r).reverse()) tr.replace(p.from, p.to, p.insert)
+    if (text !== undefined) tr.insertText(spell(r.from, r.to, text), r.from, r.to)
+    else {
+      const parts = query.getReplacements(state, r)
+      const now = state.tr
+      for (const p of parts.toReversed()) now.replace(p.from, p.to, p.insert)
+      const word = now.doc.textBetween(r.from, now.mapping.map(r.to))
+      const spelt = spell(r.from, r.to, word)
+      if (spelt !== word) tr.insertText(spelt, r.from, r.to)
+      else for (const p of parts.reverse()) tr.replace(p.from, p.to, p.insert)
+    }
   }
   dispatch?.(tr)
   return true
