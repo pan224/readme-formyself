@@ -443,6 +443,17 @@ ${line}
       await wait(t, () => window.__app.settings.wordTemplate === '')
       assert.equal(await t.text(), md)
     },
+    'a diagram with a caption is a figure in Word as a picture is': async (t) => {
+      writeFileSync(join(t.work, 'small.png'), png(200, 100))
+      await t.load('![甲甲](small.png)\n\n```mermaid\ngraph LR\nA --> B\n```\n\n图 2　流程\n\n```wavedrom\n{ signal: [{ name: "a", wave: "01" }] }\n```\n\n图 3　**时序**\n\n见[图 3](#时序)。\n')
+      const { stdout } = spawnSync('C:/Windows/System32/tar.exe', ['-xOf', await exportTo(t, 'docx', 'captions.docx'), 'word/document.xml'], { encoding: 'utf8' })
+      const paragraphs = [...stdout.matchAll(/<w:p\b[^]*?<\/w:p>/g)].map(([x]) => `${/w:pStyle w:val="([^"]*)"/.exec(x)?.[1]} ${x.includes('<w:drawing') ? '□' : [...x.matchAll(/<w:t[^>]*>([^<]*)/g)].map((m) => m[1]).join('')}`)
+      assert.deepEqual(paragraphs.slice(0, 6), ['CaptionedFigure □', 'ImageCaption 图 1　甲甲', 'CaptionedFigure □', 'ImageCaption 图 2　流程', 'CaptionedFigure □', 'ImageCaption 图 3　时序'])
+      assert.ok(!stdout.includes('<w:tbl>') && stdout.includes('w:anchor="时序"') && stdout.includes('w:name="时序"'))
+      // LaTeX counts them itself, so all have to be figures there.
+      const tex = readFileSync(await exportTo(t, 'latex', 'captions.tex'), 'utf8')
+      assert.deepEqual([...tex.matchAll(/\\caption\{([^\n]*)\}\r?\n/g)].map((m) => m[1]), ['甲甲', '流程', '时序'])
+    },
     'a picture taller than a page of Word is made to fit': async (t) => {
       for (const [name, w, h] of [['tall', 700, 4000], ['phone', 1080, 2400], ['small', 200, 100], ['column', 400, 800]]) writeFileSync(join(t.work, name + '.png'), png(w, h))
       await t.load('![](tall.png)\n\n<img src="phone.png" width="50%">\n\n![](phone.png)\n\n![](small.png)\n\n![](column.png)\n')

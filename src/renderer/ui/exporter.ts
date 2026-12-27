@@ -118,6 +118,9 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
       box.setAttribute('custom-style', 'Figure')
       img.src = made.src
       img.setAttribute('width', String(Math.min(WORD_TEXT, made.width)))
+      // With a caption it is a figure as pictures are. Pandoc makes a table of one that holds anything but a picture.
+      const figure = pre.closest('figure')
+      if (figure) { figure.replaceChildren(img, figure.querySelector('figcaption')!); return }
       p.append(img)
       box.append(p)
       pre.replaceWith(box)

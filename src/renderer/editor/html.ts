@@ -15,6 +15,7 @@ import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 import { collectFigureLinks, figureAt, leadTo, nameFigures, type Named } from './figure-links'
 import { DIAGRAMS } from './diagrams'
+import { figuresOf, lineBelow } from './figures'
 import { collectNumbered } from './mentions'
 import { collectThings } from './things'
 
@@ -275,10 +276,14 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
     return words.length > 300 ? words.slice(0, 300) + '…' : words
   }
   const ctx: InlineContext = { footnotes: [], headings, named, keep, ...(o.standalone && !o.convert && { said }) }
-  let figure = 0
+  /** Of each picture that is counted. The same one may stand in several places. */
+  const numbers = new Map<PMNode, number[]>()
+  if (o.pictures?.numbers) for (const x of figuresOf(doc, o.inline).list) if (!x.line) { const node = doc.nodeAt(x.pos)!; numbers.set(node, [...(numbers.get(node) ?? []), x.number!]) }
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null
-    ctx.caption = caption && (o.pictures!.numbers ? captionText(caption, caption.numbered ? ++figure : 0) : caption.text)
+    // One in the cell of a table is not counted.
+    const number = numbers.get(node)?.shift()
+    ctx.caption = caption && (number ? captionText(caption, number) : caption.text)
     return renderInline(node.textContent, o, ctx)
   }
 
@@ -286,7 +291,16 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   const children = (node: PMNode, tight = false): string => {
     const bare = tight && !node.children.some((c, i) => i && c.type === n.paragraph && node.child(i - 1).type === n.paragraph)
     let out = ''
-    for (const c of node.children) out += bare && c.type === n.paragraph ? marked(c, inline(c)) : block(c)
+    for (let i = 0; i < node.childCount; i++) {
+      const c = node.child(i)
+      const line = o.standalone ? lineBelow(c, node.maybeChild(i + 1), o.inline) : null
+      if (!line) { out += bare && c.type === n.paragraph ? marked(c, inline(c)) : block(c); continue }
+      i++
+      const words = o.latex ? escapeHtml(line.says.text) : inline(line.node)
+      // Pandoc knows what a figure is; LaTeX counts them itself.
+      if (o.convert) out += marked(c, `<figure>${made(c)}<figcaption>${words}</figcaption></figure>\n`)
+      else out += block(c) + marked(line.node, `<p class="md-figcaption">${words}</p>\n`)
+    }
     return out
   }
   const item = (node: PMNode, tight: boolean): string => {

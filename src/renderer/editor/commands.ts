@@ -10,7 +10,10 @@ import {
   moveTableColumn, moveTableRow, selectedRect, TableMap
 } from 'prosemirror-tables'
 import { nodesAt, type InlineNode, type InlineType } from './inline'
-import { starters } from './diagrams'
+import { DIAGRAMS, starters } from './diagrams'
+import { figuresIn } from './figure-numbers'
+import { lineFor } from './figures'
+import { langOf } from './highlight'
 import { hasInline, isSourceBlock, n, schema, textNodes } from './schema'
 import { inlineOptions, treeAt, type LiveContext } from './live'
 import { plainPart, toggleAt, toggleParts, trimmed, type Rewritten, type Sign } from './restyle'
@@ -265,6 +268,29 @@ export const insertSource = (type: NodeType, attrs: Record<string, unknown> | nu
 export const insertDiagram = (kind: string, own?: string): Command => (state, dispatch, view) => {
   const [lang, code] = own === undefined ? starters()[kind] ?? starters().wave : [kind, own]
   return insertBlock(n.fence.create({ lang }, textNodes(code)))(state, dispatch, view)
+}
+
+/** Leads to the caption of a diagram: the line below it, which is put there with its number if there is none. `at`: where the diagram is, if not at the caret. */
+export const diagramCaption = (at?: number): Command => (state, dispatch) => {
+  const { $head } = state.selection
+  const figures = figuresIn(state)
+  const caret = $head.depth ? $head.before() : -1
+  const pos = at ?? figures.list.find((x) => x.line?.pos === caret)?.pos ?? caret
+  const node = pos < 0 ? null : state.doc.nodeAt(pos)
+  if (node?.type !== n.fence || !DIAGRAMS.has(langOf(node.attrs.lang))) return false
+  if (!dispatch) return true
+  const { tr } = state
+  const line = figures.list.find((x) => x.pos === pos)?.line
+  let end = line ? line.pos + state.doc.nodeAt(line.pos)!.nodeSize : pos + node.nodeSize
+  if (!line) {
+    const text = textNodes(lineFor(figures, pos))
+    const next = state.doc.resolve(end).nodeAfter
+    if (next?.type === n.paragraph && !next.content.size) tr.insert(end + 1, text)
+    else tr.insert(end, n.paragraph.create(null, text))
+    end += tr.doc.nodeAt(end)!.nodeSize
+  }
+  dispatch(tr.setSelection(TextSelection.create(tr.doc, end - 1)).scrollIntoView())
+  return true
 }
 
 export function makeTable(rows: number, cols: number, header: string[] = []): PMNode {

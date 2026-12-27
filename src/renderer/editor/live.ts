@@ -16,7 +16,6 @@ import { parseAttrs, parseInline, STYLE_TAGS, type InlineNode, type InlineOption
 import { later } from './later'
 import { liveKey, pickedKey, type LiveState } from './live-key'
 import { groundOf, knownGround, printOn, saysHow } from './paper'
-import { perBlock } from './per-block'
 import { captionOf, figureWord, isAlone, placeImage, type Caption } from './picture'
 import { hasInline, isSourceBlock, n } from './schema'
 import { linkDefs } from './parse'
@@ -45,7 +44,7 @@ const cache = new WeakMap<PMNode, { nodes: InlineNode[]; key: string }>()
  * Following a change costs time for every block of the document, so with many of them, as after formatting all
  * of the text, decorating everything anew is much quicker. The parse trees of what stayed the same are kept.
  */
-const MANY = 60
+export const MANY = 60
 
 export function inlineOptions(state: EditorState, ctx: LiveContext): InlineOptions {
   const live = liveKey.getState(state)
@@ -553,51 +552,6 @@ export const focusMarks = (ctx: LiveContext): Plugin => new Plugin({
     }
   }
 })
-
-/** Where in a block the paragraphs are whose picture has a number, counted from its start. */
-const numberedIn = perBlock((block, opts) => {
-  const out: number[] = []
-  const look = (node: PMNode, at: number) => {
-    if (node.type === n.paragraph && /!\[|<img/i.test(node.textContent) && captionOf(node, parseInline(node.textContent, opts))?.numbered) out.push(at)
-  }
-  look(block, 0)
-  if (!block.isTextblock) block.descendants((node, pos) => { look(node, pos + 1); return !node.isTextblock && node.type !== n.table })
-  return out
-})
-const figuresKey = new PluginKey<{ deco: DecorationSet; at: number[] }>('figure-numbers')
-/** Where the pictures with a number are, in the order in which they are counted. */
-export const figuresAt = (state: EditorState): readonly number[] => figuresKey.getState(state)?.at ?? NO_FIGURES
-const NO_FIGURES: readonly number[] = []
-/** Numbers the pictures. A number stands on the paragraph, so that the picture itself need not be made anew when it changes. */
-export function figureNumbers(ctx: LiveContext): Plugin<{ deco: DecorationSet; at: number[] }> {
-  const find = (state: EditorState): number[] => {
-    const at: number[] = []
-    if (!ctx.pictures().captions) return at
-    const opts = inlineOptions(state, ctx)
-    state.doc.forEach((block, offset) => { for (const x of numberedIn(block, opts)) at.push(offset + x) })
-    return at
-  }
-  const full = (state: EditorState, at = find(state)) => ({
-    at, deco: DecorationSet.create(state.doc, at.map((pos, i) => Decoration.node(pos, pos + state.doc.nodeAt(pos)!.nodeSize, { style: `--figure: ${i + 1}` })))
-  })
-  return new Plugin({
-    key: figuresKey,
-    state: {
-      init: (_c, state) => full(state),
-      apply(tr, prev, _old, state) {
-        const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
-        if (!tr.docChanged && !meta) return prev
-        const at = find(state)
-        const moved = prev.at.map((x) => tr.mapping.map(x))
-        // Mostly the same pictures as before, a little further down. And an input method is not disturbed.
-        const same = at.length === moved.length && at.every((x, i) => x === moved[i]) || tr.getMeta('composition') !== undefined && !meta
-        if (meta === 'all' || tr.steps.length > MANY || !same) return full(state, at)
-        return !tr.docChanged || !moved.length ? prev : { deco: prev.deco.map(tr.mapping, tr.doc), at: moved }
-      }
-    },
-    props: { decorations: (state) => figuresKey.getState(state)!.deco }
-  })
-}
 
 const columnsKey = new PluginKey<DecorationSet>('table-columns')
 

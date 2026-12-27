@@ -173,7 +173,29 @@ await suite('picked', { files: { 'a.md': '# A\n\nalpha\n', 'b.md': `# B\n\nbravo
     await t.cmd('selectAll')
     assert.match(await t.page.evaluate(() => getSelection().toString()), /first[^]*second[^]*code/)
     // First what is selected, then the mode.
-    await t.press('Escape', 'Escape')
+    await t.press('Escape')
+    assert.deepEqual(await t.page.evaluate(() => [getSelection().toString(), !!document.querySelector('#write.md-all')]), ['', false])
+    await reading(t, true)
+    await t.press('Escape')
     await reading(t, false)
+  },
+  'everything is copied while reading, whatever stands at the end': async (t) => {
+    for (const last of ['```\nlast\n```', '$$\nlast\n$$', '| a | b |\n| --- | --- |\n| c | last |', '- last', '> last', '![last](x.png)', 'last']) {
+      const text = `first\n\n${last}\n`
+      await t.load('空')
+      await t.load(text)
+      await t.press('F6')
+      await reading(t, true)
+      await t.press('Control+a')
+      // The library reads the selection a moment later.
+      await t.page.waitForTimeout(60)
+      await t.press('Control+c')
+      await settle(t)
+      const copied = await t.app.evaluate(({ clipboard }) => clipboard.readText())
+      assert.match(copied, /^first/, last)
+      if (!last.startsWith('![')) assert.match(copied, /last/, last)
+      await t.press('Escape', 'Escape')
+      await reading(t, false)
+    }
   }
 })

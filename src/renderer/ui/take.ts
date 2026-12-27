@@ -10,7 +10,7 @@ import { n, schema } from '../editor/schema'
 import { h } from './dom'
 import { buildFigure } from './exporter'
 
-export interface Takeable { kind: 'diagram' | 'formula' | 'table'; node: PMNode; /** What it is called in the text. */ name: string; /** As wide as the text is. */ width: number }
+export interface Takeable { kind: 'diagram' | 'formula' | 'table'; node: PMNode; pos: number; /** What it is called in the text. */ name: string; /** As wide as the text is. */ width: number }
 
 /** What there is to be taken where somebody points, or null. */
 export function takeable(editor: Editor, target: Element): Takeable | null {
@@ -18,17 +18,17 @@ export function takeable(editor: Editor, target: Element): Takeable | null {
   if (!at) return null
   const { node, pos } = at
   const [name, width] = [editor.nameAt(pos), Math.round(editor.view.dom.clientWidth)]
-  if (node.type === n.table) return { kind: 'table', node, name, width }
+  if (node.type === n.table) return { kind: 'table', node, pos, name, width }
   const block = target.closest('.md-end-block')
   if (node.type === n.math_block) {
     // A number is for the page on which it stands.
     const tex = node.textContent.replace(/\\(?:label|tag\*?)\s*\{[^{}]*\}/g, '')
-    return tex.trim() && !block?.querySelector('.md-math-error') ? { kind: 'formula', node: n.math_block.create(null, schema.text(tex)), name, width } : null
+    return tex.trim() && !block?.querySelector('.md-math-error') ? { kind: 'formula', node: n.math_block.create(null, schema.text(tex)), pos, name, width } : null
   }
   const drawing = node.type === n.fence ? block?.querySelector('.md-preview svg') : null
   // What is seen, even if somebody has just written something that cannot be drawn.
   const code = drawing && codeOfDrawing(drawing)
-  return code ? { kind: 'diagram', node: n.fence.create(node.attrs, schema.text(code)), name, width } : null
+  return code ? { kind: 'diagram', node: n.fence.create(node.attrs, schema.text(code)), pos, name, width } : null
 }
 
 const KINDS = () => ({ diagram: tr('图', 'diagram'), formula: tr('公式', 'formula'), table: tr('表', 'table') })

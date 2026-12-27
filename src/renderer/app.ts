@@ -1514,7 +1514,7 @@ export class App {
       else pasteMarkdown(view, text)
     })()),
     // Code blocks select their own text first, then the document.
-    selectAll: () => { if (this.reader.on) { getSelection()!.selectAllChildren(this.editor.view.dom); return } return this.inSource() ? false : this.editor.run(cmd.selectAll) },
+    selectAll: () => (!this.reader.on && !this.version && this.inSource() ? false : this.editor.selectAll()),
     selectLine: this.pm(cmd.selectLine),
     selectWord: this.pm(cmd.selectWord),
     selectScope: () => !this.editor.source && this.editor.run(cmd.selectScope(this.editor)),
@@ -1551,6 +1551,7 @@ export class App {
     codeBlock: this.pm(cmd.insertSource(n.fence)),
     mathBlock: this.pm(cmd.insertSource(n.math_block)),
     diagram: (kind) => this.pm(cmd.insertDiagram(String(kind ?? 'wave')))(),
+    diagramCaption: () => { if (!this.editor.source && !this.editor.run(cmd.diagramCaption())) toast(tr('先点一下要加图注的时序图或流程图。图片的图注写在图片的说明里。', 'First click the diagram that is to have a caption. That of a picture is its description.')) },
     importVcd: this.visual(() => this.hold(importVcd(this.file.path, this.editor.frontMatter('typora-copy-images-to')).then((code) => { if (code !== null) this.pm(cmd.insertDiagram('wavedrom', code))() }))),
     quote: this.pm(cmd.toggleQuote),
     alert: (k) => this.pm(cmd.setAlert(String(k ?? 'note')))(),
@@ -1865,7 +1866,7 @@ export class App {
       else if (id) await this.take(figure!, id === 'take:file' ? 'file' : 'clipboard')
       return
     }
-    if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
+    if (this.version) { if (await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { id: 'selectAll', label: tr('全选', 'Select All') }]) === 'selectAll') this.editor.selectAll(); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
     const drawing = (e.target as HTMLElement).closest('.md-preview')?.querySelector('svg.md-wave')
     const wave = drawing && this.measuredWave(drawing)
@@ -1883,7 +1884,7 @@ export class App {
     const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
       ...(wave ? [...offers.filter((o) => o.id === 'copy' || wave.to).map((o) => ({ id: `wave:${o.id}`, label: o.id === 'copy' ? tr(`复制“${wave.text}”`, `Copy “${wave.text}”`) : o.label })).reverse(), { separator: true }] : []),
-      ...takeItems,
+      ...(figure?.kind === 'diagram' && !figure.name ? [{ id: 'caption', label: tr('加图注', 'Add Caption') }] : []), ...takeItems,
       ...(image ? [
         { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
         ...alignItems, { separator: true },
@@ -1912,6 +1913,7 @@ export class App {
     const [name, arg] = id?.split(/:(.*)/) ?? []
     if (name === 'wave') offers.find((o) => o.id === arg)?.run(wave!)
     else if (name === 'take') await this.take(figure!, arg as 'clipboard' | 'file')
+    else if (name === 'caption') this.editor.run(cmd.diagramCaption(figure!.pos))
     else if (name) this.run(name, arg || undefined)
   }
 }

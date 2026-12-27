@@ -7,7 +7,8 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { equationsOf } from './equation-numbers'
 import { linesOf, withoutBrackets } from './equations'
-import { figuresAt, inlineOptions, type LiveContext } from './live'
+import { figuresIn, numbersShown } from './figure-numbers'
+import { inlineOptions, type LiveContext } from './live'
 import { liveKey } from './live-key'
 import { followed } from './link-keeper'
 import { collectMentions, type NumberedKind, type Stale } from './mentions'
@@ -39,8 +40,8 @@ const loud = (list: Kept[]) => (list.some((x) => x.quiet) ? list.filter((x) => !
 
 function countedIn(state: EditorState): Counted[] {
   return [
-    ...figuresAt(state).map((pos, i): Counted => ({ kind: 'figure', number: String(i + 1), pos, row: 0 })),
-    // Those written with `\tag` as well: `link-keeper.ts` keeps them in order.
+    // Those written below a diagram, or with `\tag`, as well: `link-keeper.ts` keeps them in order.
+    ...figuresIn(state).list.flatMap(({ pos, number, line }): Counted[] => (line ? line.says && [line.says.number] : numbersShown(state) ? [String(number)] : [])?.map((x) => ({ kind: 'figure', number: x, pos, row: 0 })) ?? []),
     ...linesOf(equationsOf(state)).flatMap(({ pos, index, shown }): Counted[] => (shown ? [{ kind: 'formula', number: withoutBrackets(shown), pos, row: index }] : []))
   ]
 }
@@ -111,7 +112,8 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
       apply(tr, prev, old, state) {
         // Counted in another way since a setting has changed: nothing has been put in.
         if (tr.getMeta(liveKey) === 'all') return prev.list.length ? { ...prev, list: [] } : prev
-        if (!tr.docChanged) return prev
+        // A caption counts once the caret has left it.
+        if (!tr.docChanged && figuresIn(old) === figuresIn(state)) return prev
         const steps = !!tr.getMeta('history$')
         // An undo of what has been put right brings the old numbers back, and with them what they mean. A number that nothing had
         // may have fitted a figure for a while; after the undo it has to mean nothing again.

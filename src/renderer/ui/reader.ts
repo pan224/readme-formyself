@@ -200,11 +200,11 @@ export class Reader {
     const { editor } = this.host
     const { ctrlKey, altKey, shiftKey, key } = e
     if (this.figure.isOpen && (key === 'Escape' || !ctrlKey && !altKey && [' ', 'Enter', 'PageDown', 'PageUp'].includes(key))) { if (key === 'Escape') this.figure.back(); else this.figure.close(); return true }
-    if (ctrlKey && !altKey && !shiftKey && key.toLowerCase() === 'a') { getSelection()!.selectAllChildren(editor.view.dom); return true }
+    if (ctrlKey && !altKey && !shiftKey && key.toLowerCase() === 'a') { editor.selectAll(); return true }
     if (altKey && !ctrlKey && key === 'ArrowLeft' || !altKey && !ctrlKey && key === 'Backspace') { this.back(); return true }
     if (ctrlKey || altKey || e.metaKey) return false
     if (key === 'Escape') {
-      if (!getSelection()!.isCollapsed) { getSelection()!.removeAllRanges(); return true }
+      if (!getSelection()!.isCollapsed) { editor.selectNone(); return true }
       this.host.leave()
       return true
     }

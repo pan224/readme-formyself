@@ -12,7 +12,8 @@ import { collectEquations, equationId, tagsOf, texOf, withRefs } from '../render
 import { collectHeadings } from '../renderer/editor/headings'
 import { parseAttrs, parseInline, type InlineNode, type InlineOptions, type LinkRef } from '../renderer/editor/inline'
 import { leadTo, linkIssues, nameFigures } from '../renderer/editor/figure-links'
-import { collectNumbered, mentionIssues } from '../renderer/editor/mentions'
+import { figuresOf } from '../renderer/editor/figures'
+import { captionIssues, collectNumbered, mentionIssues, righted } from '../renderer/editor/mentions'
 import { linkDefs, parseMarkdown } from '../renderer/editor/parse'
 import { captionOf, onlyPicture } from '../renderer/editor/picture'
 import { proofread } from '../renderer/editor/proof'
@@ -240,8 +241,10 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
   const labels = new Set<string>()
   for (const { pos: p, plan } of equations.list) for (const label of plan.rows.flatMap((r) => r.labels)) { if (labels.has(label)) say('error', lineAt(p + 1), `\\label{${label}} 用了两次，引用只会指向第一个`); labels.add(label) }
   for (const [label, p] of notes) if (!cited.has(label)) say('warn', lineAt(p), `脚注 [^${label}] 没有在正文里引用`)
-  for (const x of mentionIssues(doc, opts, numbered)) say('warn', lineAt(x.from), `文中提到“${x.text}”，${x.why}`)
-  for (const x of linkIssues(doc, opts, headings, named)) say('warn', lineAt(x.from), `链接写的是“${x.text}”，指向的是“${x.now}”`)
+  const figures = figuresOf(doc, opts)
+  for (const x of captionIssues(doc, opts, figures)) say('warn', lineAt(x.from), `图注写的是“${x.text}”，${x.why}`)
+  for (const x of mentionIssues(doc, opts, righted(numbered, figures))) say('warn', lineAt(x.from), `文中提到“${x.text}”，${x.why}`)
+  for (const x of linkIssues(doc, opts, headings, righted(named, figures))) say('warn', lineAt(x.from), `链接写的是“${x.text}”，指向的是“${x.now}”`)
   const tops = headings.filter((x) => x.level === 1)
   if (tops.length > 1) say('hint', lineAt(tops[1].pos + 1), '一级标题只用一个，作为文档的题目，章节从 ## 开始')
   headings.forEach((x, i) => { if (i && x.level > headings[i - 1].level + 1) say('hint', lineAt(x.pos + 1), `标题从 ${headings[i - 1].level} 级跳到了 ${x.level} 级`) })

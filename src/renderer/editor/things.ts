@@ -4,6 +4,7 @@ import { tr } from '../../shared/i18n'
 import { DIAGRAMS } from './diagrams'
 import { aboutWave } from './wave-source'
 import { firstLine, numbersOf, type Equation, type Equations } from './equations'
+import { figuresOf, type Figures } from './figures'
 import { langOf } from './highlight'
 import { inlineText, parseAttrs, parseInline, type InlineNode, type InlineOptions } from './inline'
 import { perBlock } from './per-block'
@@ -19,7 +20,7 @@ export interface Thing {
   pos: number
   /** Start of its line in the Markdown; known in source mode only. */
   offset?: number
-  /** Where the paragraph above a table is that is its title. */
+  /** Where the paragraph above a table is that is its title, or the one below a diagram that is its caption. */
   title?: number
   /** The number has been counted here and is not written in the text. */
   counted?: boolean
@@ -45,7 +46,7 @@ export function byChapter(things: readonly Thing[], kind: ThingKind, headings: r
     return [{ thing, index, chapter, nth }]
   })
 }
-export interface ThingOptions { captions: boolean; diagrams: ReadonlySet<string>; equations: Equations }
+export interface ThingOptions { captions: boolean; diagrams: ReadonlySet<string>; equations: Equations; /** If somebody knows them already. */ figures?: Figures }
 
 type Found = Omit<Thing, 'pos' | 'number' | 'captioned'> & { at: number; numbered?: boolean; /** Its language. */ diagram?: string }
 
@@ -109,7 +110,7 @@ const headOf = (table: PMNode, opts: InlineOptions): string =>
 
 export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions): Thing[] {
   const out: Thing[] = []
-  let figures = 0
+  const figures = new Map((o.figures ?? figuresOf(doc, opts)).list.map((x) => [x.pos, x]))
   let before: PMNode | null = null
   const { list } = o.equations
   let next = 0
@@ -125,8 +126,14 @@ export function collectThings(doc: PMNode, opts: InlineOptions, o: ThingOptions)
       formulas(pos + at)
       const above = x.kind === 'table' && !at ? titleOf(before, opts) : ''
       if (above) x.text = above
-      const own = OWN_NUMBER.exec(x.text)
-      out.push({ ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(o.captions && numbered && { counted: true }), ...(numbered !== undefined && { captioned: true }), ...(above ? { title: pos - before!.nodeSize } : title !== undefined && { title: pos + title }), pos: pos + at, text: own ? own[2] ?? '' : x.text, number: o.captions && numbered ? `${figureWord()} ${++figures}` : own?.[1] ?? '' })
+      const figure = x.kind === 'figure' ? figures.get(pos + at) : undefined
+      const [says, counted] = [figure?.line?.says, o.captions && numbered && !!figure]
+      const own = says ? [says.written, says.written, says.text || x.text] : OWN_NUMBER.exec(x.text)
+      const under = figure?.line?.pos ?? (above ? pos - before!.nodeSize : title === undefined ? undefined : pos + title)
+      out.push({
+        ...x, ...(diagram === 'wavedrom' && { wave: true }), ...(counted && { counted: true }), ...((numbered !== undefined || figure?.line) && { captioned: true }), ...(under !== undefined && { title: under }),
+        pos: pos + at, text: own ? own[2] ?? '' : x.text, number: counted ? `${figureWord()} ${figure!.number}` : own?.[1] ?? ''
+      })
     }
     before = block
   })

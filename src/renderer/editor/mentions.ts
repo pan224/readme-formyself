@@ -7,6 +7,7 @@ import type { Node as PMNode } from 'prosemirror-model'
 import { tr } from '../../shared/i18n'
 import { linesOf, withoutBrackets, type Equations } from './equations'
 import { parseInline, type InlineNode, type InlineOptions } from './inline'
+import { figuresOf, lineBelow, LONGEST, NUMBER, OWN, PARTS, plainNumber, SENTENCE, wordsOf, wrongNumbers, type Figures } from './figures'
 import { perBlock } from './per-block'
 import { context, proseOf, type Issue, type Prose } from './proof'
 import { n } from './schema'
@@ -53,8 +54,6 @@ const LED = /(?:[如见与和及在由从对按将把看参考照查据于是的
 const COUNTED = '个张幅种次倍行列页年月日天位条项步级层路秒分轮遍组类套份台只块点人款处根支段帧篇'
 /** Words that begin like one of them: 图 3 只画了一半, 图 3 根据实测数据. */
 const WORDS = '列[出举了]|位[于置]|分[别为成析]|根据|类似|只[有画是给能标]|天线|组成|幅[度值]|点出|层次|级联|步骤|行为|条件|项目|人工|处[理于]|段落|支[持撑]|路[径由]|日志|页面|次[要序]|秒级'
-const NUMBER = '\\d+(?:[-.]\\d+)*'
-const PARTS = '(?:[a-z](?![A-Za-z0-9])|\\s?[(（][a-z][)）])?'
 const FIGURE = new RegExp(`(?<![A-Za-z0-9])(附?)([图表])\\s?(${NUMBER})${PARTS}(?![A-Za-z0-9%°℃]|\\s?(?:(?!${WORDS})[${COUNTED}]|小时|毫|微|千|万|[-–~～至到]\\s?\\d))`, 'gu')
 const FORMULA = new RegExp(`(?:公式|方程式?|(?<![A-Za-z0-9])式)\\s?[(（]\\s?(${NUMBER})\\s?[)）]`, 'gu')
 const ENGLISH = new RegExp(`(?<![A-Za-z])(?:(Figure|Fig\\.|Table)\\s?(${NUMBER})${PARTS}|(?:Equation|Eq\\.)\\s?\\((${NUMBER})\\))(?![A-Za-z0-9%])`, 'g')
@@ -63,17 +62,11 @@ const OTHERS = /《[^》]*》|§|手册|文献|论文|原文|原书|教材|白�
 /** Places in this document as well as in another one: what has such a number here may be meant, but nobody can say that one is missing. */
 const MAYBE_OTHERS = /附录|第\s?[\d.]+\s?[节章页]/
 
-/** The number at the beginning of a caption, with what follows it. */
-const OWN = new RegExp(`^[\\s\\ufffc]*(附?)(图|表|figure|fig\\.|table)\\s*(${NUMBER})${PARTS}(?![A-Za-z0-9%–~～]|-\\d)(.*)$`, 'iu')
-/** After a number at the beginning of a line: it is a sentence and no caption. */
-const SENTENCE = /^\s?(?:的|是|中|里|所|给出|说明|展示|显示|表示|列|画|和|与|及|到|可|为|对应|就|也|都|则|这|那|[，,、]|(?:shows|is|and|gives|lists)\b)|[。；：:;，,]\s*$/
-
 const kindOf = (word: string): NumberedKind => (/^(?:图|fig)/i.test(word) ? 'figure' : /^(?:表|table)/i.test(word) ? 'table' : 'formula')
-const plainNumber = (extra: string, digits: string) => (extra ? '附' : '') + digits
 
 interface Caption { kind: NumberedKind; number: string; written: string; text: string; at: number }
 const captionOf = (m: RegExpExecArray, at: number): Caption => ({
-  kind: kindOf(m[2]), number: plainNumber(m[1], m[3]), written: `${m[1]}${m[2]} ${m[3]}`, text: m[4].replace(/^[\s:：.、—-]+/, '').replaceAll('\ufffc', '').trim(), at
+  kind: kindOf(m[2]), number: plainNumber(m[1], m[3]), written: `${m[1]}${m[2]} ${m[3]}`, text: wordsOf(m[4]), at
 })
 interface Found { mentions: Mention[]; /** Numbers at the beginning of a line, as captions have them. */ captions: Caption[] }
 
@@ -85,7 +78,7 @@ function linksOf(nodes: InlineNode[], out: InlineNode[] = []): InlineNode[] {
 /** All in one top-level block, counted from its start. */
 const inBlock = perBlock((block, opts): Found => {
   const out: Found = { mentions: [], captions: [] }
-  const look = (node: PMNode, at: number, parent: PMNode | null, next: PMNode | null) => {
+  const look = (node: PMNode, at: number, parent: PMNode | null, next: PMNode | null, before: PMNode | null = null) => {
     if (node.type === n.html_block) {
       // A caption written in HTML. Nothing in it is looked for, but its number is there.
       for (const line of node.textContent.replace(/<[^>]*>/g, '\n').split('\n')) { const m = OWN.exec(line); if (m) out.captions.push(captionOf(m, at)) }
@@ -103,7 +96,7 @@ const inBlock = perBlock((block, opts): Found => {
       // A heading may have a number of its own before it.
       const title = node.type === n.heading ? line.replace(/^\s*\d+(?:\.\d+)*[.、]?\s+/, '') : line
       const m = OWN.exec(title)
-      if (m && line.trim().length <= 80 && !SENTENCE.test(m[4]) && parent?.type !== n.list_item) {
+      if (m && line.trim().length <= LONGEST && !SENTENCE.test(m[4]) && (parent?.type !== n.list_item || before && lineBelow(before, node, opts))) {
         out.captions.push(captionOf(m, at))
         taken.add(start + line.length - title.length + title.search(/[^\s\ufffc]/))
       }
@@ -131,7 +124,7 @@ const inBlock = perBlock((block, opts): Found => {
     for (const m of prose.text.matchAll(ENGLISH)) put(kindOf(m[1] ?? 'eq'), plainNumber('', m[2] ?? m[3]), m.index, m[0].length, m.index + m[0].search(/\d/), (m[2] ?? m[3]).length)
   }
   look(block, 0, null, null)
-  if (!block.isTextblock) block.descendants((node, pos, parent, i) => { look(node, pos + 1, parent, parent!.maybeChild(i + 1)); return !node.isTextblock })
+  if (!block.isTextblock) block.descendants((node, pos, parent, i) => { look(node, pos + 1, parent, parent!.maybeChild(i + 1), i ? parent!.child(i - 1) : null); return !node.isTextblock })
   return out
 })
 /** Whether a paragraph is the title of the table below it, by `things.ts`, however it goes on: “表 1 与实测值的比较”. The number it begins with is that of the table. */
@@ -201,6 +194,26 @@ export interface Stale { from: number; to: number; text: string; kind: NumberedK
 
 type Place = Pick<Mention, 'from' | 'to' | 'text' | 'before' | 'after' | 'loose'>
 export const numberIssue = (m: Place, more: Pick<Issue, 'edits' | 'now' | 'why'>): Issue => ({ ...(m.loose && { unsure: true }), rule: 'number', from: m.from, to: m.to, text: m.text, before: m.before, after: m.after, id: `number|${m.before.slice(-4)}|${m.text}|${m.after.slice(0, 4)}|${more.now}`, ...more })
+
+/** Numbers below diagrams that are not the ones they have by counting: beside the pictures they would be there twice, or left out. */
+export function captionIssues(doc: PMNode, opts: InlineOptions, figures: Figures = figuresOf(doc, opts)): Issue[] {
+  return wrongNumbers(figures).map(({ from, to, text, figure: { line } }) => {
+    const at = line!.pos + 1
+    const node = doc.nodeAt(line!.pos)!
+    const [raw, prose] = [node.textContent, proseOf(node.textContent, parseInline(node.textContent, opts))]
+    const [a, b] = [raw.search(/[^\s*_~]/), to - at]
+    const [before, after] = context(prose, 0, prose.end.findLastIndex((x) => x <= b) + 1)
+    return numberIssue({ from: at + a, to, text: raw.slice(a, b), before, after, loose: false }, {
+      edits: [{ from, to, text }], now: raw.slice(a, from - at) + text, why: tr(`从头数过来，这是第 ${text} 张图`, `Counted from the beginning this is figure ${text}`)
+    })
+  })
+}
+
+/** With the numbers that the figures have once those are put right, so that links and sentences are compared with these. */
+export function righted<T extends Numbered>(list: readonly T[], figures: Figures): readonly T[] {
+  const wrong = new Map(wrongNumbers(figures).map((x) => [x.figure.pos, x.text]))
+  return wrong.size ? list.map((x) => { const number = x.kind === 'figure' ? wrong.get(x.pos) : undefined; return number ? { ...x, number, written: x.written.replace(/\d+/, number) } : x }) : list
+}
 
 /** What is not right about them. */
 export function mentionIssues(doc: PMNode, opts: InlineOptions, numbered: readonly Numbered[], stale: readonly Stale[] = []): Issue[] {

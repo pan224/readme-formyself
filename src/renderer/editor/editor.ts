@@ -30,16 +30,18 @@ import { filesIn, looseEnds, type Address, type Lost } from './loose-ends'
 import { mentionKeeper, staleMentions } from './mention-keeper'
 import { collectReferences, leadTo, linkIssues, linkMentions, nameFigures, spellOut, type Named, type Reference } from './figure-links'
 import { followed, followNow, linkKeeper, originFollowed, type LinkHost, type Places } from './link-keeper'
-import { collectNumbered, findNumbered, mentionAt, mentionIssues, type Mention, type Numbered } from './mentions'
+import type { Figures } from './figures'
+import { figureNumbers, figuresIn } from './figure-numbers'
+import { captionIssues, collectNumbered, findNumbered, mentionAt, mentionIssues, righted, type Mention, type Numbered } from './mentions'
 import { hasMarks, markIssues, proofMarks } from './proof-marks'
 import { drawnBy } from './diagrams'
 import { collectThings, type Thing } from './things'
 import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, formulaLines, markdownInputRules, refreshCaret, refreshLive } from './input'
-import { ancestor } from './commands'
+import { ancestor, selectAll } from './commands'
 import { behindPicked, pickedPicture } from './picked'
-import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
+import { focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
 import { knownGround } from './paper'
 import { parseMarkdown } from './parse'
@@ -876,14 +878,15 @@ export class Editor implements LiveContext {
   private numberIssues(): Issue[] {
     const { state } = this.view
     const { headings, named } = this.placesIn(state)
-    return [...mentionIssues(state.doc, this.inlineOptions(), this.numbered(), staleMentions(state)), ...linkIssues(state.doc, this.inlineOptions(), headings, named)]
+    const [opts, figures] = [this.inlineOptions(), figuresIn(state)]
+    return [...captionIssues(state.doc, opts, figures), ...mentionIssues(state.doc, opts, righted(this.numbered(), figures), staleMentions(state)), ...linkIssues(state.doc, opts, headings, righted(named, figures))]
   }
   /** What a link with `#` can lead to. */
-  private placesIn(state: EditorState): Places { return this.placesOf(state.doc, equationsOf(state), inlineOptions(state, this)) }
-  private placesOf(doc: PMNode, equations: Equations, opts = this.inlineOptions()): Places {
+  private placesIn(state: EditorState): Places { return this.placesOf(state.doc, equationsOf(state), inlineOptions(state, this), figuresIn(state)) }
+  private placesOf(doc: PMNode, equations: Equations, opts = this.inlineOptions(), figures?: Figures): Places {
     const { pictureCaptions } = this.host.settings()
     const headings = collectHeadings(doc, opts)
-    const things = collectThings(doc, opts, { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations })
+    const things = collectThings(doc, opts, { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations, figures })
     return { headings, named: nameFigures(things, collectNumbered(doc, opts, things, equations, true), headings) }
   }
   /** What the figure, table or formula at a place is called: 图 2 复位时序. */
@@ -1028,8 +1031,9 @@ export class Editor implements LiveContext {
   things(): Thing[] {
     const { pictureCaptions, numberAllMath } = this.host.settings()
     const doc = this.source && this.sourceDoc || this.view.state.doc
-    const equations = doc === this.view.state.doc ? equationsOf(this.view.state) : collectEquations(doc, numberAllMath)
-    const things = collectThings(doc, this.inlineOptions(), { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations })
+    const shown = doc === this.view.state.doc
+    const equations = shown ? equationsOf(this.view.state) : collectEquations(doc, numberAllMath)
+    const things = collectThings(doc, this.inlineOptions(), { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations, figures: shown ? figuresIn(this.view.state) : undefined })
     return this.source && this.sourceOrigin ? this.withOffsets(things, this.sourceOrigin) : things
   }
   showThing(i: number): void {
@@ -1336,6 +1340,17 @@ export class Editor implements LiveContext {
   }
 
   /** Runs a command as an undo step of its own, or with `joined` as part of the one just before. */
+  /** Everything on the page. Where nothing can be written the library takes over what the browser has selected, but loses a table, a list or code at the end by that; so it is told as well. */
+  selectAll(): boolean {
+    if (!this.view.editable) getSelection()!.selectAllChildren(this.view.dom)
+    return this.run(selectAll)
+  }
+  /** Nothing is selected any more, on a page that is only read. */
+  selectNone(): void {
+    const { state } = this.view
+    if (!state.selection.empty) this.view.dispatch(state.tr.setSelection(Selection.near(state.selection.$from)))
+    getSelection()!.removeAllRanges()
+  }
   run(cmd: Command, joined = false): boolean {
     const ok = cmd(this.view.state, (tr) => {
       if (joined || !tr.docChanged) { this.view.dispatch(tr); return }
