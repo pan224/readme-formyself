@@ -110,11 +110,11 @@ await suite('margin', { open: 'a.md', files: { 'a.md': MD } }, {
   'begin where the caret is': async (t) => {
     await t.load('甲乙丙`丁戊`己\n\n第二段\n\n第三段\n')
     await t.caret('丁戊', 1)
-    await t.press('Control+Alt+m')
+    await t.press('Shift+F2')
     await t.type('里面')
     // At the start of a line, HTML would begin with it.
     await t.caret('第二段', 0)
-    await t.cmd('remark')
+    await t.press('Control+Alt+m')
     await t.type('后面')
     await t.press('Enter', 'Enter')
     await t.cmd('remark')

@@ -88,7 +88,13 @@ await suite('captions', {}, {
     await drawings(t, 2)
     await t.page.locator('#write p', { hasText: '下面' }).dblclick()
     const at = () => t.page.evaluate(() => document.querySelectorAll('#write .md-image')[1].closest('p').style.getPropertyValue('--figure') + document.querySelectorAll('p.md-figcaption').length)
-    for (const c of '图 7 复位') { await t.page.keyboard.type(c); assert.equal(await at(), '20') }
+    for (const c of '图 7 复位') {
+      await t.page.keyboard.type(c)
+      assert.equal(await at(), '20')
+      // The page may be drawn anew at any moment.
+      await t.page.evaluate(() => window.__app.editor.refresh())
+      assert.equal(await at(), '20')
+    }
     await t.page.locator('#write p', { hasText: '末尾' }).click()
     await until(t, '图 2 复位')
     assert.equal(await at(), '31')

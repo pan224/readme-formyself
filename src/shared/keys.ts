@@ -67,7 +67,8 @@ export const defaultKeys: Record<string, string> = {
   link: 'Ctrl+K',
   image: 'Ctrl+Shift+I',
   clearFormat: 'Ctrl+\\',
-  remark: 'Ctrl+Alt+M',
+  // As in Excel. Ctrl+Alt+M, as in Word, works as well (`ui/shortcuts.ts`), but NVIDIA's overlay takes it from every program.
+  remark: 'Shift+F2',
 
   toggleSidebar: 'Ctrl+Shift+L',
   toggleToolbox: 'Ctrl+Shift+B',

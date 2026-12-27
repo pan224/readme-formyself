@@ -47,7 +47,6 @@ export function figureNumbers(ctx: LiveContext): Plugin<Numbering> {
       init: (_c, state) => fresh(state),
       apply(tr, prev, _old, state) {
         const meta = tr.getMeta(liveKey) as 'all' | 'block' | undefined
-        if (meta === 'all') return fresh(state)
         const pos = caretIn(state)
         if (!tr.docChanged && !meta && prev.held?.pos === (pos ?? undefined)) return prev
         // An input method is not disturbed.
@@ -63,6 +62,8 @@ export function figureNumbers(ctx: LiveContext): Plugin<Numbering> {
         const [first] = prev.figures.list
         const was = first?.line ? tr.mapping.mapResult(first.pos, 1) : null
         const figures = figuresOf(state.doc, inlineOptions(state, ctx), held, prev.figures.list.length ? { base: prev.figures.base, first: was && !was.deletedAfter ? was.pos : null } : null)
+        // Drawn anew at any moment, when a setting has changed or a font has come; a line that is being written stays what it was.
+        if (meta === 'all') { const { captions: shown } = ctx.pictures(); return { figures, shown, held: held ?? arrive(state, figures), deco: draw(state, figures, shown) } }
         const { list } = figures
         const before = prev.figures.list
         const at = (x: number) => tr.mapping.map(x, 1)

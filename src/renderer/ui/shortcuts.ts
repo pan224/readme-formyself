@@ -20,6 +20,8 @@ export function normalize(accelerator: string): string {
     { arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right', escape: 'esc', plus: '+' }[key] ?? key].filter(Boolean).join('+')
 }
 
+/** Second shortcuts, which no menu shows. */
+const ALSO: Record<string, string> = { 'ctrl+alt+m': 'remark' }
 export function keyTable(keys: Record<string, string>): Map<string, string> {
-  return new Map(Object.entries(keys).filter(([, k]) => k).map(([id, k]) => [normalize(k), id]))
+  return new Map([...Object.entries(ALSO), ...Object.entries(keys).filter(([, k]) => k).map(([id, k]): [string, string] => [normalize(k), id])])
 }
