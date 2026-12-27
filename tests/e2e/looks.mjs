@@ -73,7 +73,8 @@ await suite('looks', { files: { 'diagrams.md': diagrams, 'math.md': '行内 $a_1
   'formulas are no emphasis in source mode': async (t) => {
     await open(t, 'math.md')
     await t.cmd('sourceMode')
-    await until(t, () => document.querySelectorAll('.source-mode .cm-em').length >= 3)
+    // The colours come piece by piece.
+    await until(t, () => [...document.querySelectorAll('.source-mode .cm-em')].some((x) => x.textContent.includes('最后')))
     const italic = await t.page.evaluate(() => [...document.querySelectorAll('.source-mode .cm-em')].map((x) => x.textContent).join(''))
     assert.equal(italic.replace(/[*_]/g, ''), '斜体引用最后')
     await t.cmd('sourceMode')

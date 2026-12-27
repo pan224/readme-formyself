@@ -160,7 +160,11 @@ const step = async (id, work) => {
 /** The app for one part, ended in any case. */
 const using = async (what, options, work) => {
   let t
-  try { t = await start({ limit: 240_000, ...options }); await work(t, await tools(t)); if (t.errors.length) troubles.push(`${what}: ${t.errors[0].slice(0, 200)}`) } catch (e) { troubles.push(`${what}: ${String(e.message).split('\n')[0].slice(0, 200)}`) } finally { await t?.close() }
+  try { t = await start({ limit: 240_000, ...options }); await work(t, await tools(t)); if (t.errors.length) troubles.push(`${what}: ${t.errors[0].slice(0, 200)}`) } catch (e) {
+    // Somebody may have put the window away: it hardly draws then, and whatever waits for a frame gives up.
+    const away = await t?.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isMinimized())).catch(() => false)
+    troubles.push(`${what}: ${away ? 'the window was minimized; ' : ''}${[String(e.message).split('\n')[0], ...t?.errors ?? []].join('; ').slice(0, 300)}`)
+  } finally { await t?.close() }
 }
 
 /** From the start of the process to the frame with the text in it. The first start of a profile fills caches, and does not count. */

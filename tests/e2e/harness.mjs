@@ -44,7 +44,11 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
   app.on('window', watch)
   await app.evaluate(({ app: a, clipboard, dialog, BrowserWindow }) => {
     // The pointer of the computer may lie where the windows are. When one of them comes to cover another, the page would hear that the mouse has left.
-    const alone = (w) => w.setIgnoreMouseEvents(true)
+    const alone = (w) => {
+      w.setIgnoreMouseEvents(true)
+      // Whoever sits at the computer may put all windows away. This one would hardly draw then, and steps would wait for a frame in vain.
+      w.on('minimize', () => { console.error('the window was minimized, and is put back'); setTimeout(() => { if (!w.isDestroyed()) w.showInactive() }, 200) })
+    }
     BrowserWindow.getAllWindows().forEach(alone)
     a.on('browser-window-created', (_e, w) => alone(w))
     // The clipboard of the computer belongs to whoever sits at it, and is shared with the suites beside this one.
@@ -64,7 +68,7 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
     dialog.showOpenDialog = async (_w, o) => { cancel(o); return { canceled: true, filePaths: [] } }
     dialog.showErrorBox = (title, text) => { console.error('unexpected dialog: ' + title + ' ' + text) }
   })
-  child.stderr.on('data', (d) => { if (/renderer gone|unexpected dialog|FATAL|Check failed/.test(d)) console.log('        ' + String(d).trim().slice(0, 600)) })
+  child.stderr.on('data', (d) => { if (/renderer gone|unexpected dialog|was minimized|FATAL|Check failed/.test(d)) console.log('        ' + String(d).trim().slice(0, 600)) })
   const page = await app.firstWindow()
   watch(page)
   page.setDefaultTimeout(10_000)
@@ -127,7 +131,9 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
       clearTimeout(watchdog)
       // Skip the unsaved-changes prompt: end the process this harness started.
       const gone = new Promise((r) => child.once('exit', r))
-      app.evaluate(({ app: a }) => a.exit(0)).catch(() => {})
+      // Not at once: what comes through the inspector may interrupt the program anywhere, even within the timers of Node,
+      // and quitting clears one of ours. If that one is just about to run, Node reports an error nobody else can get.
+      app.evaluate(({ app: a }) => { setImmediate(() => a.exit(0)) }).catch(() => {})
       await Promise.race([gone, new Promise((r) => setTimeout(r, 2000))])
       child.kill()
       if (keep) return
