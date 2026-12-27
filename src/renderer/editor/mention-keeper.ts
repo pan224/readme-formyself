@@ -63,7 +63,8 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
     // Another chapter, or another way to count.
     const anew = before.length === now.length && before.some((x, i) => x.auto && now[i].auto && x.number !== now[i].number)
     // A number that somebody is writing says nothing yet.
-    if (!followed(tr) && !anew && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
+    const renumbered = before.length !== now.length || before.some((x, i) => x.number !== now[i].number)
+    if (!(followed(tr) && renumbered) && !anew && before.length === now.length && before.every((x, i) => x.kind === now[i].kind && place(x.pos) === now[i].pos && x.row === now[i].row)) {
       const list = prev.list.flatMap((x): Kept[] => { const at = follow(x); return at ? [{ ...x, ...at, pos: place(x.pos), spot: place(x.spot) }] : [] })
       // Unless it is that of another one, too: from here on nobody could tell which of them a sentence means.
       const twice = now.filter((x, i) => x.number !== before[i].number && now.some((y) => y !== x && y.kind === x.kind && y.number === x.number))
@@ -80,7 +81,9 @@ export function mentionKeeper(ctx: LiveContext, tell: (count: number, loose: num
     // Which of today's is which of those before: by its place, or, when it was moved or comes back, by what it reads.
     const taken = new Set<Counted>()
     const claim = (x: Counted | undefined) => { if (x) taken.add(x); return x }
-    const stands = (x: { kind: NumberedKind; row: number }, pos: number | null) => (pos === null ? undefined : claim(now.find((y) => !taken.has(y) && y.kind === x.kind && y.row === x.row && y.pos === pos)))
+    const spotOf = (kind: NumberedKind, row: number, pos: number) => `${kind} ${row} ${pos}`
+    const bySpot = new Map(now.map((x) => [spotOf(x.kind, x.row, x.pos), x]))
+    const stands = (x: { kind: NumberedKind; row: number }, pos: number | null) => { const y = pos === null ? undefined : bySpot.get(spotOf(x.kind, x.row, pos)); return y && !taken.has(y) ? claim(y) : undefined }
     const reads = (x: { kind: NumberedKind; row: number }, words: string) => claim(now.find((y) => !taken.has(y) && y.kind === x.kind && y.row === x.row && wordsAt(state.doc, y.pos) === words))
     const heirs = new Map<Counted, Counted | undefined>(before.map((x) => [x, stands(x, place(x.pos))]))
     // Some that were gone already may be back as well.

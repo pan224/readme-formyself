@@ -89,7 +89,7 @@ What Markdown has no signs for is HTML, always with the rest of the author's tag
 
 ### Work once per block
 
-`schema.ts` replaces `cut` of ProseMirror's text nodes: the library copies every piece it cuts off, and the view cuts a paragraph at each sign, so a long paragraph cost its length times its signs. `tests/unit/cut.test.ts` notices when an update of the library brings that back.
+`schema.ts` replaces `cut` of ProseMirror's text nodes: the library copies every piece it cuts off, and the view cuts a paragraph at each sign, so a long paragraph cost its length times its signs. `tests/unit/cut.test.ts` notices when an update of the library brings that back. `block-decorations.ts` does the same for `forChild` of `DecorationSet`, which looked through the decorations of all blocks for each block: a third of every letter in a document with a thousand captions.
 
 Blocks never change, so what was found out about one is remembered with the node: `inlineTree`, `made` in `live.ts` (decorations), `perBlock` (word count, headings). A new thing that has to look at the whole document at every edit should do the same. Following a change through a `DecorationSet` costs time for every block, so when more than `MANY` blocks change at once `live.ts` decorates anew, with `eachBlock` instead of `DecorationSet.create`, which is quadratic.
 

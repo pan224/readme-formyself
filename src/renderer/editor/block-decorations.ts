@@ -17,3 +17,23 @@ export function eachBlock(doc: PMNode, make: (block: PMNode, offset: number) => 
   const Raw = DecorationSet as unknown as new (local: Decoration[], children: (number | DecorationSet)[]) => DecorationSet
   return children.length ? new Raw([], children) : DecorationSet.empty
 }
+
+/**
+ * When the view goes from a block to the next it asks each set for what lies inside, and the library looks through all
+ * decorations of whole blocks for that, although only one of a part of a text can reach into a block. With a thousand
+ * captions and numbers in a document that was a third of the time of every letter. Sets without such parts are
+ * therefore asked by a copy that has only what lies inside.
+ */
+interface RawSet { local: { inline: boolean }[]; children: (number | DecorationSet)[]; forChild(offset: number, node: PMNode): unknown }
+const setProto = DecorationSet.prototype as unknown as RawSet
+const slowForChild = setProto.forChild
+const insides = new WeakMap<RawSet, RawSet>()
+setProto.forChild = function (this: RawSet, offset, node) {
+  if (this.local.length < 8) return slowForChild.call(this, offset, node)
+  let inside = insides.get(this)
+  if (!inside) {
+    const Raw = DecorationSet as unknown as new (local: Decoration[], children: (number | DecorationSet)[]) => RawSet
+    insides.set(this, inside = this.local.some((x) => x.inline) ? this : new Raw([], this.children))
+  }
+  return slowForChild.call(inside, offset, node)
+}
