@@ -116,7 +116,7 @@ export class ImageActions {
         const own = r.original?.replace(/[[\]]/g, '')
         out.push(`![${own && alt.endsWith('-' + own) ? own : alt}](${r.src})`)
       }
-    } finally { put(out.join(' ')) }
+    } finally { put(out) }
   }
 
   insertPaths(paths: string[], pos?: number): Promise<void> {

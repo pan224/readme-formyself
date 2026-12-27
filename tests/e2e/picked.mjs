@@ -1,5 +1,5 @@
 /** A picture that is chosen as a whole, and reading: what keys, commands and clicks do there, and what they leave alone. */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, suite } from './harness.mjs'
 
@@ -126,5 +126,54 @@ await suite('picked', { files: { 'a.md': '# A\n\nalpha\n', 'b.md': `# B\n\nbravo
     const now = await t.text()
     assert.equal(now, '## My System结构\n\n见[My System结构](#my-system结构)和[文件](My%20System.md)，My System。\n')
     await t.press('Escape')
+  },
+  'several pictures dropped together have a paragraph each where nothing else stands': async (t) => {
+    const cdp = await t.page.context().newCDPSession(t.page)
+    const drop = async (md, find) => {
+      await t.load(md)
+      const at = await t.page.evaluate((find) => { const b = [...document.querySelectorAll('#write p')].find((p) => p.textContent.trim() === find).getBoundingClientRect(); return { x: b.right - 5, y: b.y + b.height / 2 } }, find)
+      const files = ['甲.svg', '乙.svg'].map((n) => { writeFileSync(join(t.dir, n), svg(200 + n.charCodeAt(0) % 50)); return join(t.dir, n) })
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, ...at, data: { items: [], files, dragOperationsMask: 1 } })
+      await t.page.waitForFunction(() => /甲.*\n*.*乙/.test(window.__app.editor.getText()))
+      await settle(t)
+      return (await t.text()).replace(/\]\([^)]*\)/g, ']()')
+    }
+    // An empty paragraph is only there while one writes.
+    await show(t, 'a.md')
+    assert.equal(await drop('# A\n\n一句话\n', '一句话'), '# A\n\n一句话![甲]() ![乙]()\n')
+    await t.load('# A\n\n一句话\n')
+    await t.page.evaluate(() => window.__app.editor.jumpToPos(window.__app.editor.view.state.doc.content.size))
+    await t.press('End', 'Enter')
+    await t.page.evaluate((files) => window.__app.images.insertPaths(files), ['甲.svg', '乙.svg'].map((n) => join(t.dir, n)))
+    await settle(t)
+    assert.equal((await t.text()).replace(/\]\([^)]*\)/g, ']()'), '# A\n\n一句话\n\n![甲]()\n\n![乙]()\n')
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('#write .md-image[data-caption]')].map((x) => x.dataset.caption)), ['甲', '乙'])
+    await t.press('Control+z')
+    assert.equal((await t.text()).trim(), '# A\n\n一句话')
+  },
+  'the scope of a chosen picture is the picture': async (t) => {
+    await pick(t, `甲\n\n${CAT}\n\n乙\n`)
+    await t.cmd('deleteScope')
+    assert.doesNotMatch(await t.text(), /猫/)
+  },
+  'links open and are copied from source mode, and everything can be selected while reading': async (t) => {
+    await t.load('见 [first](https://first.example) 处\n\n和 [second](https://second.example "题") 处\n\n```\n[code](https://code.example)\n```\n')
+    await t.press('Control+/')
+    await t.page.waitForFunction(() => window.__app.editor.source)
+    const copied = async (word) => {
+      await t.app.evaluate(({ clipboard, ClipboardItem }) => clipboard.write([new ClipboardItem({ 'text/plain': 'nothing' })]))
+      await t.page.evaluate((w) => { const s = window.__app.editor.source; s.dispatch({ selection: { anchor: s.state.doc.toString().indexOf(w) + 2 } }) }, word)
+      await t.cmd('copyLink')
+      await settle(t)
+      return t.app.evaluate(({ clipboard }) => clipboard.readText())
+    }
+    assert.deepEqual([await copied('second]'), await copied('first]'), await copied('处'), await copied('code]')], ['https://second.example', 'https://first.example', 'nothing', 'nothing'])
+    await t.press('Control+/', 'F6')
+    await reading(t, true)
+    await t.cmd('selectAll')
+    assert.match(await t.page.evaluate(() => getSelection().toString()), /first[^]*second[^]*code/)
+    // First what is selected, then the mode.
+    await t.press('Escape', 'Escape')
+    await reading(t, false)
   }
 })

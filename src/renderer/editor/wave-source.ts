@@ -104,6 +104,13 @@ export function waveIssues(w: Wave, timed = false): WaveIssue[] {
     const long = data.findIndex((d, i) => typeof d === 'string' && boxes[i] && wide(d.replace(/<[^>]*>/g, '')) * SMALLEST > boxes[i] * room)
     if (long >= 0) out.push({ level: 'warn', near: wave, text: `“${String(data[long])}”比它的格子宽，写不下：config 里加大 hscale，或在 wave 里用 . 把这一格拉长` })
   }
+  const bounds = Array.isArray(w.config?.hbounds) ? w.config.hbounds.map(Number) : []
+  // In real time signals go on to the edge by themselves.
+  const cells = timed ? 0 : Math.ceil(Math.max(0, ...lanesOf(w.signal).map(({ lane }) => (typeof lane.wave === 'string' ? lane.wave.replace(/[<>]/g, '').length * (Number(lane.period ?? 1) || 1) - (Number(lane.phase ?? 0) || 0) : 0))))
+  const near = 'hbounds'
+  if (bounds.length && !(bounds[1] > bounds[0])) out.push({ level: 'error', near, text: 'hbounds 要写成 [从第几格, 到第几格]，后一个要大一些' })
+  else if (cells && bounds[0] >= cells) out.push({ level: 'error', near, text: `hbounds 从第 ${bounds[0]} 格画起，波形一共只有 ${cells} 格，图上什么也没有` })
+  else if (cells && bounds[1] > cells) out.push({ level: 'warn', near, text: `hbounds 画到第 ${bounds[1]} 格，波形一共只有 ${cells} 格，后面是空的` })
   for (const e of w.edge ?? []) {
     const arrow = typeof e === 'string' ? e.trim().split(/\s+/)[0] : ''
     const lost = [arrow.at(0), arrow.at(-1)].find((c) => c && !nodes.has(c))

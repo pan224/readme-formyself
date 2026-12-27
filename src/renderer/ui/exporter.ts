@@ -75,6 +75,28 @@ const WORD_TEXT = 560
 const WORD_PAGE = 853
 
 /** HTML for Pandoc. It reads only the attributes for the size of a picture, so what a style says goes there. */
+const VECTOR = /\.svg(?:[?#]|$)|^data:image\/svg/i
+/** Which of these pictures have no size of their own, as drawings in SVG with nothing but a `viewBox`: they are as wide as there is room. */
+async function withoutSize(urls: string[]): Promise<Set<string>> {
+  const box = document.createElement('div')
+  box.style.cssText = 'position:fixed;left:0;top:0;width:600px;visibility:hidden;pointer-events:none'
+  const made = [...new Set(urls)].filter((u) => VECTOR.test(u)).map((url) => {
+    const [frame, img] = [document.createElement('span'), new Image()]
+    frame.style.cssText = 'display:inline-block;max-width:100%'
+    img.style.maxWidth = '100%'
+    img.src = url
+    frame.append(img)
+    return { url, frame, ready: img.decode().then(() => true, () => false) }
+  })
+  if (!made.length) return new Set()
+  box.append(...made.map((x) => x.frame))
+  document.body.append(box)
+  try {
+    const there = await Promise.all(made.map((x) => Promise.race([x.ready, new Promise<boolean>((r) => setTimeout(() => r(false), 5000))])))
+    return new Set(made.filter((x, i) => there[i] && !x.frame.offsetWidth).map((x) => x.url))
+  } finally { box.remove() }
+}
+
 export async function buildForPandoc(editor: Editor, settings: Settings, format: ExportFormat): Promise<{ html: string; toc: boolean }> {
   const { doc } = editor.view.state
   // LaTeX counts them itself.
@@ -110,6 +132,12 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
     p.append(img)
     page.body.append(p)
   }
+  if (['docx', 'odt', 'rtf'].includes(format)) {
+    const free = [...page.querySelectorAll<HTMLImageElement>('img:not([width], [height])')].filter((img) => !img.style.width && !img.style.height)
+    const url = (img: HTMLImageElement) => editor.src(img.getAttribute('src') ?? '')
+    const whole = await withoutSize(free.map(url))
+    for (const img of free) if (whole.has(url(img))) img.setAttribute('width', String(WORD_TEXT))
+  }
   await Promise.all([...page.querySelectorAll<HTMLImageElement>(format === 'docx' ? 'img' : 'img:is([style], [width], [height])')].map(async (img) => {
     const load = async () => {
       const real = new Image()
@@ -138,6 +166,11 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
       const width = Math.min(WORD_TEXT, w || (h ? h / shape : naturalWidth * 96 / 72))
       if (width * shape > WORD_PAGE) { size.width = String(Math.max(1, Math.floor(WORD_PAGE / shape))); size.height = '' }
     }
+    // Pandoc divides by the width that a drawing says of itself, which can be “100%”, and Word does not open what comes of it.
+    if (['docx', 'odt', 'rtf'].includes(format) && VECTOR.test(img.getAttribute('src') ?? '') && /^[\d.]+(?:px)?$/.test(size.width) && !size.height) {
+      const { naturalWidth, naturalHeight } = await load()
+      if (naturalWidth) size.height = String(Math.max(1, Math.round(parseFloat(size.width) * naturalHeight / naturalWidth)))
+    }
     for (const k of ['width', 'height'] as const) if (/^[\d.]+(?:%|[a-z]*)$/i.test(size[k])) img.setAttribute(k, size[k]); else img.removeAttribute(k)
   }))
   return { html: page.body.innerHTML, toc: doc.children.some((c) => c.type === n.toc) }
@@ -155,7 +188,8 @@ export async function buildHtml(editor: Editor, settings: Settings, title: strin
   const onPaper = settings.picturesOnPaper && !plain && !(format === 'pdf' && !dark)
   const url = (src: string) => editor.src(src)
   if (onPaper) await Promise.race([Promise.all(editor.imageRefs().map((r) => (isPicture(r) ? groundOf(url(r.src)) : null))), new Promise((r) => setTimeout(r, 10_000))])
-  const pictures = plain ? undefined : { captions: settings.pictureCaptions, numbers: true, ground: (src: string) => (onPaper ? knownGround(url(src)) ?? null : null) }
+  const whole = plain ? null : await withoutSize(editor.imageRefs().map((r) => url(r.src)))
+  const pictures = plain ? undefined : { captions: settings.pictureCaptions, numbers: true, whole: (src: string) => !!whole?.has(url(src)), ground: (src: string) => (onPaper ? knownGround(url(src)) ?? null : null) }
   const body = await docToHtml(editor.view.state.doc, { ...options, columns: !plain, pictures })
   const heading = editor.frontMatter('title') ?? title
   const head = `<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(heading)}</title>`

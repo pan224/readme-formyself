@@ -4,6 +4,7 @@ import { crc32, deflateSync } from 'node:zlib'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import iconv from 'iconv-lite'
+import { readZip, unpack } from '../../src/main/docx.ts'
 import { assert, output, root, start, suite } from './harness.mjs'
 
 const hasPandoc = !spawnSync('pandoc', ['--version'], { windowsHide: true }).error
@@ -380,7 +381,7 @@ ${line}
       assert.deepEqual(widths, Object.values(sizes))
     },
     'Word gets the looks of a template, and diagrams as pictures': async (t) => {
-      const { readZip, unpack, writeZip } = await import('../../src/main/docx.ts')
+      const { writeZip } = await import('../../src/main/docx.ts')
       const inside = (file) => Object.fromEntries(readZip(readFileSync(file)).map((e) => [e.name.toString(), unpack(e)]))
       // As an office would hand it out: the text indented, lines of a fixed height, and none of Pandoc's own styles.
       const template = join(t.work, '模板 1.docx')
@@ -575,6 +576,35 @@ Ende
       assert.doesNotMatch(text, /开始/)
       await wait(t, () => document.querySelector('#write .md-image img')?.naturalWidth > 0)
       assert.match(await importFrom(t, 'data.csv'), /张三/)
+    },
+    'of a web page the text comes in, and nothing of what was only there for its looks': async (t) => {
+      writeFileSync(join(t.work, 'blog.html'), '<!DOCTYPE html><html><head><meta charset="utf-8"><title>调试笔记 | 某站</title></head><body><div id="page"><main><div class="post"><h1 id="t">调试笔记 <a class="anchor" href="#t">#</a></h1>' +
+        '<p>先看<span class="hl">片选</span>，按 <kbd>F5</kbd>，<span style="color:#d0402b">红</span>，见<a href="#two">后面</a><sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>。</p>' +
+        '<div class="highlight"><pre class="chroma"><code class="language-verilog"><span class="k">assign</span> cs = 0;\n</code></pre></div><div class="highlight highlight-source-python"><pre>print(1)</pre></div>' +
+        '<div align="center"><p>居中</p></div><h2 id="two">第二 节</h2><p>完。</p><section class="footnotes"><ol><li id="fn1"><p>脚注。<a href="#fnref1">↩︎</a></p></li></ol></section></div></main></div></body></html>')
+      assert.equal((await importFrom(t, 'blog.html')).trim(), '# 调试笔记\n\n先看片选，按 <kbd>F5</kbd>，<span style="color:#d0402b">红</span>，见[后面](#第二-节)[^1]。\n\n``` verilog\nassign cs = 0;\n```\n\n``` python\nprint(1)\n```\n\n<div align="center">\n\n居中\n\n</div>\n\n## 第二 节\n\n完。\n\n[^1]: 脚注。')
+    },
+    'a book has real formulas, and its links lead to other chapters; it comes back as it went': async (t) => {
+      writeFileSync(join(t.work, 'line.png'), png(40, 20))
+      writeFileSync(join(t.work, 'book.md'), '# 第一章\n\n![误差曲线](line.png)\n\n$$\nG = \\frac{a}{b} \\tag{1}\n$$\n\n# 第二章\n\n增益 $\\frac{V_o}{V_i}$，见[图 1](#误差曲线)、[式 (1)](#eq-1)、[章](#第一章)。\n')
+      await open(t, 'book.md')
+      const pages = readZip(readFileSync(await exportTo(t, 'epub', 'book.epub'))).filter((e) => /ch\d+\.xhtml$/.test(e.name.toString())).map((e) => unpack(e).toString())
+      assert.equal(pages.length, 2)
+      assert.ok(pages.every((p) => p.includes('<math')) && !/\\frac(?![^<]*<\/annotation>)/.test(pages.join('')), 'formulas are MathML')
+      for (const id of ['误差曲线', 'eq-1', '第一章']) assert.ok(pages[0].includes(`id="${id}"`) && pages[1].includes(`href="ch001.xhtml#${id}"`), id)
+      const text = await importFrom(t, 'book.epub')
+      assert.match(text, /!\[误差曲线\]\(/)
+      assert.match(text, /\n\$\$\nG = \\frac\{a\}\{b\} \\tag\{1\}\n\$\$\n/)
+      assert.match(text, /增益 \$\\frac\{V_o\}\{V_i\}\$，见\[图 1\]\(#误差曲线\)、\[式 \(1\)\]\(#eq-1\)、\[章\]\(#第一章\)。/)
+      assert.doesNotMatch(text, /<div|<span/)
+    },
+    'a drawing without a size of its own is as wide as the text in Word, and Word can open it': async (t) => {
+      for (const [name, size] of [['all', 'width="100%" viewBox="0 0 640 200"'], ['box', 'viewBox="0 0 640 200"']]) writeFileSync(join(t.work, name + '.svg'), `<svg xmlns="http://www.w3.org/2000/svg" ${size}><path d="M0 0h640v200H0z"/></svg>`)
+      writeFileSync(join(t.work, 'drawings.md'), '![甲](all.svg)\n\n![乙](box.svg)\n\n<img src="all.svg" alt="丙" width="50%" />\n')
+      await open(t, 'drawings.md')
+      const xml = unpack(readZip(readFileSync(await exportTo(t, 'docx', 'drawings.docx'))).find((e) => e.name.toString() === 'word/document.xml')).toString()
+      const sizes = [...xml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)].map((m) => [Number(m[1]), Number((m[2] / m[1]).toFixed(2))])
+      assert.deepEqual(sizes, [[5334000, .31], [5334000, .31], [2667000, .31]])
     }
   } : {})
 })

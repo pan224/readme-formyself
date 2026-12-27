@@ -40,10 +40,10 @@ describe('What a timing diagram says at a moment', () => {
   it('counts as the numbers above it do', () => {
     const p = plan({ signal: [{ wave: 'p........' }, { wave: '01.0.1...' }], config: { hbounds: [2, 7], hscale: 2 }, head: { tick: '0 5' } })
     expect([p.from, p.cell]).toEqual([2, 80])
-    expect(momentAt(p.count, 3.5, p.from, 0.02)).toBe('17.5')
+    expect(momentAt(p.count, 3.5, 0.02)).toBe('17.5')
     expect(between(p, 3, 5.5, 0.02)).toBe('Δ 12.5')
-    expect(momentAt(countOf(1, 0), 2, 0, 0.02)).toBe('3')
-    expect(momentAt(countOf(undefined, 2), 4.5, 2, 0.02)).toBe('2.5 格')
+    expect(momentAt(countOf(1, 0), 2, 0.02)).toBe('3')
+    expect(momentAt(countOf(undefined, 2), 4.5, 0.02)).toBe('2.5 格')
   })
   it('is in doubt between the earliest and the latest edge', () => {
     const p = plan({ signal: [{ name: 'q', wave: '=.=.', shift: ['1ns', '3ns'], data: ['A', 'B'] }], config: { cycle: '5ns' } })
@@ -54,8 +54,8 @@ describe('What a timing diagram says at a moment', () => {
   })
   it('has no more places than can be seen, but edges are exact', () => {
     const c = countOf(undefined, 0, 5, 'ns')
-    expect(momentAt(c, rounded(c, 2.91234, 0.0135), 0, 0.0135)).toBe('14.6 ns')
-    expect(momentAt(c, 1 / 3, 0, 0.0135)).toBe('1.667 ns')
+    expect(momentAt(c, rounded(c, 2.91234, 0.0135), 0.0135)).toBe('14.6 ns')
+    expect(momentAt(c, 1 / 3, 0.0135)).toBe('1.667 ns')
   })
   it('is not measured where time has been left out', () => {
     const p = plan({ signal: [{ wave: 'p..|...' }, { wave: '0.1|.0.' }] })

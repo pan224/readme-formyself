@@ -14,6 +14,11 @@ const disk: Disk = { exists: (p) => ['图/a.png', '别的.md'].includes(p), read
 const said = (text: string, proof = false) => check(text, disk, proof).map((f) => `${f.line} ${f.level} ${f.text}`)
 
 describe('the checker for documents', () => {
+  it('sees a formula that is none because of a blank', () => {
+    const warns = (text: string) => said(text).length
+    for (const bad of ['设 $ x $ 为输入。', '设 $x $ 为输入。', '由 $ a_1 $ 可知。', '由 $ y = kx $ 可知。', '由 $ \\alpha $ 可知。']) expect([bad, warns(bad)]).toEqual([bad, 1])
+    for (const good of ['设 $x$ 为输入。', '单价 $ 5，运费 $ 6。', '改 `$ x $` 那一行。', '变量 $ 和 $ 都不算。', '从 $5 到 $ 9 不等。', '环境变量 $HOME 和 $PATH 都要设。', '一个月 $5，密钥在 `$API_KEY` 里。']) expect([good, warns(good)]).toEqual([good, 0])
+  })
   it('says nothing about what is right', () => {
     expect(said([
       '---', 'title: 对', '---', '', '# 对', '', '[toc]', '', '见式 \\eqref{eq:a} 和注[^一]，精度约 3~5 m，常温~高温、低温~常温，10^3 个，电压 $U_{\\text{输出}}$ 和 $电压=5$，`$ x $`，花了 $5 和 $10。来源[3][4]。', '',

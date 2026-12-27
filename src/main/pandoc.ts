@@ -11,6 +11,7 @@ import { mapSources } from '../shared/sources'
 import type { ExportRequest } from '../shared/types'
 import { finishContents, finishWord, readZip } from './docx'
 import { decode, lookFor, noAnswer } from './files'
+import { eachPart, titleFromHeading, withLanguages, withoutWrappers, wordsIn, type Doc } from './from-html'
 import { localPath } from './images'
 import { serverOf } from './protocol'
 import { settings } from './store'
@@ -141,7 +142,7 @@ export async function convertTo(format: string, r: ExportRequest, path: string):
 async function convert(format: string, r: ExportRequest, path: string, more: string[] = []): Promise<string | undefined> {
   let left: string[] = []
   const dir = r.sourcePath ? dirname(r.sourcePath) : undefined
-  await pandoc(['-f', 'html', '-t', format, '--standalone', '-o', path, ...more, ...(dir ? ['--resource-path', dir] : []), ...(r.toc ? ['--toc', '--metadata', `toc-title=${tr('目录', 'Contents')}`] : []),
+  await pandoc(['-f', 'html', '-t', format, '--standalone', '-o', path, ...more, ...(format === 'epub' ? ['--mathml'] : []), ...(dir ? ['--resource-path', dir] : []), ...(r.toc ? ['--toc', '--metadata', `toc-title=${tr('目录', 'Contents')}`] : []),
     ...Object.entries(r.meta ?? {}).flatMap(([k, v]) => ['--metadata', `${k}=${v}`])], EXPORT_FILTER, guarded(r.html, r.sourcePath), dir, (what) => { left = what })
   const formulas = left.flatMap((x) => /Could not convert TeX math ([^]*?), rendering as TeX/.exec(x)?.[1].trim().replace(/\s+/g, ' ') ?? [])
   const pictures = left.flatMap((x) => /(?:Could not fetch resource|Could not find image) '?(.*?)'?(?::|,|\n|$)/.exec(x)?.[1] ?? [])
@@ -166,6 +167,14 @@ local function only_picture(blocks)
   end
   return true
 end
+-- The number, which this app has written beside the formula for programs that know none.
+local function numbered(tex)
+  for _, gap in ipairs { '\\\\qquad', '\\\\quad%s*\\\\quad' } do
+    local at, _, k = tex:find('%s*' .. gap .. '%s*\\\\text{(%b())}%s*$')
+    if at then return tex:sub(1, at - 1) .. ' \\\\tag{' .. k:sub(2, -2) .. '}' end
+  end
+  return tex
+end
 -- A formula of its own stands in a block of its own here, or it would have no number and no name to refer to.
 local function apart(p)
   local out, part, found = pandoc.List {}, pandoc.List {}, false
@@ -179,7 +188,7 @@ local function apart(p)
     if x.t == 'Math' and x.mathtype == 'DisplayMath' then
       found = true
       close()
-      out:insert(pandoc.RawBlock('markdown', '$$\\n' .. x.text:gsub('\\n%s*\\n', '\\n'):gsub('^%s+', ''):gsub('%s+$', '') .. '\\n$$'))
+      out:insert(pandoc.RawBlock('markdown', '$$\\n' .. numbered(x.text:gsub('\\n%s*\\n', '\\n')):gsub('^%s+', ''):gsub('%s+$', '') .. '\\n$$'))
     else part:insert(x) end
   end
   close()
@@ -192,6 +201,13 @@ return {
       f.content:walk { Image = function(i) images[#images + 1] = i end }
       if #images == 1 and only_picture(f.content) then
         local caption = pandoc.utils.blocks_to_inlines(f.caption.long)
+        -- The number that this app has put before it, and will again.
+        local x = caption[3]
+        if x and (caption[1].text == '图' or caption[1].text == 'Figure') and x.t == 'Str' and x.text:match '^%d+　' then
+          x.text = x.text:gsub('^%d+　', '')
+          caption:remove(1)
+          caption:remove(1)
+        end
         if #caption > 0 then images[1].caption = caption end
         return pandoc.Para { images[1] }
       end
@@ -210,7 +226,7 @@ return {
       end
       local first = doc.blocks[1]
       local title = doc.meta.title and pandoc.utils.stringify(doc.meta.title)
-      if not (first and first.t == 'Header' and pandoc.utils.stringify(first) == title) then add(doc.meta.title, function(x) return pandoc.Header(1, x) end) end
+      if first and first.t == 'Header' and pandoc.utils.stringify(first) == title then top:insert(doc.blocks:remove(1)) else add(doc.meta.title, function(x) return pandoc.Header(1, x) end) end
       for _, k in ipairs { 'subtitle', 'author', 'date' } do add(doc.meta[k], pandoc.Para) end
       top:extend(doc.blocks)
       return pandoc.Pandoc(top)
@@ -276,23 +292,13 @@ async function withParts(text: string, from: string, dir: string, depth = 0): Pr
   return text
 }
 
-/** A part of a document as Pandoc writes it in JSON: a kind and what is in it. */
-interface Part { t: string; c: any }
-function eachPart(x: unknown, visit: (part: Part, inTable: boolean) => void, inTable = false): void {
-  if (Array.isArray(x)) { for (const y of x) eachPart(y, visit, inTable); return }
-  if (!x || typeof x !== 'object') return
-  const part = x as Part
-  if (typeof part.t === 'string') visit(part, inTable)
-  for (const y of Object.values(x)) eachPart(y, visit, inTable || part.t === 'Table')
-}
 /** References to formulas are the same here. Those to chapters become links, the others the number that Pandoc has found. Pictures get the ending that LaTeX looks for by itself. */
 function asInLatex(doc: unknown, text: string, file: string): void {
   const formulas = new Set<string>()
   const chapters = new Map<string, string>()
-  const words = (x: unknown): string => { let s = ''; eachPart(x, ({ t, c }) => { s += t === 'Str' ? c : t === 'Space' || t === 'SoftBreak' ? ' ' : t === 'Math' || t === 'Code' ? c[1] : '' }); return s }
   eachPart(doc, ({ t, c }) => {
     if (t === 'Math') for (const m of (c[1] as string).matchAll(/\\label\s*\{([^{}]*)\}/g)) formulas.add(m[1].trim())
-    else if (t === 'Header') chapters.set(c[1][0], words(c[2]))
+    else if (t === 'Header') chapters.set(c[1][0], wordsIn(c[2]))
   })
   const folders = ['', ...(/\\graphicspath\s*\{((?:\s*\{[^{}]*\})+)\s*\}/.exec(text)?.[1].match(/[^{}\s][^{}]*/g) ?? [])]
   eachPart(doc, (part) => {
@@ -331,7 +337,7 @@ export async function convertFrom(file: string, media: string): Promise<string> 
     const text = decode(buf, named && !/^utf-?8$/i.test(named) ? named : undefined).content.replace(/<iframe\b[\s\S]*?(?:<\/iframe>|$)/gi, '')
     // Asking for a file on another computer sends the Windows login there, and there are more ways to name one than can be
     // found in the text. So it is read without touching anything, and only then the pictures are looked for.
-    const whole = await withParts(text, from, dir)
+    const whole = from === 'html' ? withLanguages(text) : await withParts(text, from, dir)
     doc = await run(['-f', from, '--sandbox'], whole)
     if (from === 'latex') asInLatex(doc, whole, file)
     let pictures = false
@@ -366,6 +372,8 @@ export async function convertFrom(file: string, media: string): Promise<string> 
       part.c[2] = [path.toLowerCase().startsWith(own + '/') ? percent(path, /[\s()<>#%"']/g) : percent(/^data:/i.test(src) ? src : path, /[\s()<>]/g), title]
     } else if (inTable && (part.t === 'Code' || part.t === 'Math')) part.c[1] = part.c[1].replaceAll('|', BAR)
   })
+  if (from === 'html' || from === 'epub') withoutWrappers(doc as Doc)
+  if (from === 'html') titleFromHeading(doc as Doc)
   // `$`x`$` and math code blocks are how GitHub writes formulas; older versions do not know the switch for it.
   const write = (to: string) => pandoc(['-f', 'json', '-t', to, '--wrap=none', '--sandbox'], IMPORT_FILTER, JSON.stringify(doc), dir)
   const text = await write('gfm+tex_math_dollars-tex_math_gfm').catch((e: Error) => (/extension/i.test(e.message) ? write('gfm+tex_math_dollars') : Promise.reject(e)))

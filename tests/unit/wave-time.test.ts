@@ -67,6 +67,21 @@ describe('signals in real time', () => {
     expect(t.lanes[0].changes.map((c) => c.text)).toEqual([undefined, 'A', 'B', undefined])
     expect(Object.fromEntries([...t.nodes].map(([k, p]) => [k, [Number(p.x.toFixed(4)), p.lane]]))).toEqual({ a: [0.6, 0], b: [1.6, 0], c: [2.1, 0], d: [2, 1], e: [0, 2] })
   })
+  it('mean the same edge whatever part is shown', () => {
+    const at = (bounds: string) => read(`{ signal: [{ name: "C", wave: "p......." }], timing: [{ from: "C rise 5", to: "C rise 6" }], config: { cycle: "10ns"${bounds} } }`).spans.map((s) => [s.from.x, s.to.x])
+    expect(at('')).toEqual([[4, 5]])
+    expect(at(', hbounds: [3, 7]')).toEqual([[4, 5]])
+    expect(at(', hbounds: [2.5, 4.5]')).toEqual([[4, 5]])
+  })
+  it('show every change, also one that is moved over the end', () => {
+    const t = read('{ signal: [{ wave: "0..1", shift: "12ns" }], config: { cycle: "10ns" } }')
+    expect(t.lanes[0].changes.at(-1)).toMatchObject({ at: 4.2, state: '1' })
+    expect(t.to).toBe(5)
+  })
+  it('take clocks of half a cell and the like, which WaveDrom makes as fast as others', () => {
+    const timed = (period: number, hscale = 1) => isTimed(readWave(`{ signal: [{ wave: "p...", period: ${period} }], config: { hscale: ${hscale} } }`))
+    expect([timed(0.5), timed(1.5), timed(2), timed(0.5, 2)]).toEqual([true, true, false, false])
+  })
   it('end where the window does', () => {
     const t = read('{ signal: [{ wave: "0101=x", data: "A" }], config: { cycle: "10ns", hbounds: [2.5, 5] } }')
     expect([t.from, t.to]).toEqual([2.5, 5])
@@ -142,6 +157,16 @@ describe('what is wrong in it', () => {
     const src = '{ signal: [{ name: "C", wave: "p..", time: [1] }], timing: [{ name: "t1", from: "C rise 1", to: "C rise 2", min: 6, maximum: 3 }], config: { cycle: "5ns" } }'
     expect(waveIssues(readWave(src), true).map((x) => x.text)).toEqual(['signal 里没有 time 这个字段，写了不起作用', 'timing 里没有 maximum 这个字段，写了不起作用'])
     expect(timingIssues(readWave(src))).toEqual([{ level: 'warn', near: 't1', text: 't1：图上是 5 ns，小于最小值 6 ns' }])
+  })
+  it('is said when nothing can be seen of what was asked for', () => {
+    const say = (rest: string, config = '') => timingIssues(readWave(`{ signal: [{ name: "C", wave: "p.....", node: "a....b" }, { name: "D", wave: "01", times: [1], node: "..c" }], config: { cycle: "5ns"${config} }${rest} }`)).map((x) => `${x.level} ${x.near}`)
+    expect(say(', edge: ["a~>b"]')).toEqual([])
+    // With times there is a letter for each change.
+    expect(say(', edge: ["a~>c x"]')).toEqual(['error a~>c'])
+    expect(say(', timing: [{ name: "t1", from: "C rise 1", to: "C rise 2" }, { name: "t2", from: "C rise 1", to: "C rise 5" }]', ', hbounds: [3, 5]')).toEqual(['warn t1'])
+    expect(say('', ', hbounds: [8, 9]')).toEqual(['error hbounds'])
+    // A clock of its own goes on for ever.
+    expect(timingIssues(readWave('{ signal: [{ wave: "p", freq: "50MHz" }, { wave: "01" }], config: { cycle: "5ns", hbounds: [8, 16] } }'))).toEqual([])
   })
   it('is nothing in the example to begin with', () => {
     const w = readWave(starters().timing[1])

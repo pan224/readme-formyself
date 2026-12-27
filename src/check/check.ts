@@ -157,6 +157,7 @@ export function check(source: string, disk: Disk | null, proof = true): Finding[
     each(/(?<=[\w)\p{Script=Han}])\^[^^\s，。|]{1,8}\^/gu, 'warn', () => '^上标^ 默认关闭，写 <sup>…</sup> 或用公式')
     each(/\n[ \t]*:[ \t]+\S/g, 'warn', () => '没有定义列表这种语法，用表格或加粗的列表')
     each(/(?<!\$)\$[ \t]+[^$\n]*\\[a-zA-Z]+[^$\n]*\$|(?<!\$)\$(?=\S)[^$\n]*\\[a-zA-Z]+[^$\n]*[ \t]+\$/g, 'error', () => '行内公式的 $ 内侧不能有空格')
+    each(/(?<![\\$\w])\$(?=[ \t]|[^$\n]*[ \t]\$)[ \t]*(?:[A-Za-z]|(?=[^$\n]*[=^_])(?!\d)[^$\n\\`\p{Script=Han}]{2,40}?)[ \t]*\$(?![\w$])/gu, 'warn', (m) => `${m[0]} 不是公式：$ 内侧不能有空格`)
     each(/\\\([^\n]+?\\\)|\\\[[^]+?\\\]/g, 'error', () => '\\(…\\) 和 \\[…\\] 不是公式，用 $…$ 和 $$', raw.includes('\\(') || raw.includes('\\[') ? blankCode(raw, nodes) : '')
     if (/^\$\$/.test(raw) && (raw.match(/\$\$/g)!.length % 2)) say('error', line(0), '公式块没有结束，或 $$ 后面还有别的字')
     if (node.type === n.paragraph && raw.split('\n').filter((l) => /^\s*\|.*\|/.test(l)).length > 1) say('error', line(0), '表格没有被认出来：表头下面要有一行 | --- | --- |，格数和表头相同')

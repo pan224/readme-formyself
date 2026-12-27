@@ -58,11 +58,11 @@ export function rounded(count: Count, t: number, grain: number): number {
 }
 const written = (v: number, places: number) => String(Number(v.toFixed(Math.min(12, places + 2)))).replace('-', '−')
 
-export function momentAt(count: Count, t: number, first: number, grain: number): string {
+export function momentAt(count: Count, t: number, grain: number): string {
   const { cycle, unit, start, step, shown } = count
   const places = placesFor(count, grain)
   if (cycle) return `${written(t * cycle, places)} ${unit}`
-  const at = start + Math.floor(first) + (t - first)
+  const at = start + t
   return shown ? written(at * (step ?? 1), places) : tr(`${written(at, places)} 格`, `${written(at, places)} cells`)
 }
 /** From one moment to another. Where some of the time has been left out nobody can tell. */

@@ -11,14 +11,15 @@ import { tr } from '../shared/i18n'
 import { readable } from '../shared/outline'
 import * as cmd from './editor/commands'
 import { pickedKey } from './editor/live-key'
+import { deletePicked } from './editor/picked'
 import { pasteMarkdown, selectionMarkdown, selectionPlain } from './editor/clipboard'
 import { Editor, type InView, type Place, type Sheet } from './editor/editor'
 import { formatAt, setAlign, setTextStyle } from './editor/format'
 import { equationsOf } from './editor/equation-numbers'
 import { docToHtml, forOtherPrograms, renderInline } from './editor/html'
-import { nodesAt, type InlineNode, type InlineType } from './editor/inline'
+import { nodesAt, parseInline, type InlineNode, type InlineType } from './editor/inline'
 import { codeOfDrawing, refreshTocs, relayScrolling } from './editor/nodeviews'
-import { parseMarkdown, setAlertsEnabled } from './editor/parse'
+import { lineKinds, parseMarkdown, setAlertsEnabled } from './editor/parse'
 import { escapeHtml } from './editor/entities'
 import { insertAsk, insertRemark, NEW_REMARK } from './editor/margin'
 import { collectRefs } from './editor/live'
@@ -191,7 +192,7 @@ export class App {
       folder: () => this.sidebar.folder,
       moved: (from, to) => this.mend(from, to, this.file.path)
     })
-    this.find = new FindBar($('main'), this.editor, () => (this.editor.source ? [] : this.images.ownPlaces()))
+    this.find = new FindBar($('main'), this.editor, () => (this.editor.source ? [] : this.images.ownPlaces()), this.key)
     const drawer = h('section', { id: 'history', ariaLabel: tr('历史版本', 'Version history') })
     this.history = new HistoryPanel(drawer, $('version-bar'), {
       show: (entry) => void this.showVersion(entry),
@@ -1478,12 +1479,12 @@ export class App {
       else pasteMarkdown(view, text)
     })()),
     // Code blocks select their own text first, then the document.
-    selectAll: () => (this.inSource() ? false : this.editor.run(cmd.selectAll)),
+    selectAll: () => { if (this.reader.on) { getSelection()!.selectAllChildren(this.editor.view.dom); return } return this.inSource() ? false : this.editor.run(cmd.selectAll) },
     selectLine: this.pm(cmd.selectLine),
     selectWord: this.pm(cmd.selectWord),
     selectScope: () => !this.editor.source && this.editor.run(cmd.selectScope(this.editor)),
     deleteWord: this.pm(cmd.deleteAfter(cmd.selectWord)),
-    deleteScope: () => this.pm(cmd.deleteAfter(cmd.selectScope(this.editor)))(),
+    deleteScope: () => this.pm((state, dispatch, view) => { const tr = deletePicked(state); if (tr) dispatch?.(tr); return !!tr || cmd.deleteAfter(cmd.selectScope(this.editor))(state, dispatch, view) })(),
     deleteBlock: this.pm(cmd.deleteBlock),
     jumpTop: () => { if (this.editor.source) return false; this.editor.jumpToPos(0) },
     jumpBottom: () => { if (this.editor.source) return false; this.editor.jumpToPos(this.editor.view.state.doc.content.size) },
@@ -1564,8 +1565,8 @@ export class App {
     textSize: (v) => this.textStyle('font-size', v),
     align: (v) => !this.editor.source && this.editor.run(setAlign(this.editor, v as Align)),
     link: () => this.hold(this.insertLink()),
-    openLink: () => { const l = this.linkAtCaret(); if (l) this.openLink(l.href!) },
-    copyLink: () => { const l = this.linkAtCaret(); if (l) window.cinnabar.writeClipboard({ text: l.href }) },
+    openLink: () => this.withLink((href) => this.openLink(href)),
+    copyLink: () => this.withLink((href) => window.cinnabar.writeClipboard({ text: href })),
     image: () => this.hold(this.insertImage()),
     localImage: () => this.hold(this.images.pick()),
     imageWidth: this.visual((percent) => this.images.resize(Number(percent))),
@@ -1692,7 +1693,18 @@ export class App {
     else this.editor.focus()
   }
 
+  private withLink(use: (href: string) => void): void {
+    const link = this.linkAtCaret()
+    if (link) use(link.href!); else toast(tr('光标不在链接上', 'The caret is not in a link'))
+  }
   private linkAtCaret(): InlineNode | undefined {
+    const cm = this.editor.source
+    if (cm) {
+      const { doc, selection: { main } } = cm.state
+      const line = doc.lineAt(main.from)
+      if (lineKinds(doc.toString()).get(line.number - 1) === 'none') return
+      return nodesAt(parseInline(line.text, this.editor.inlineOptions()), main.from - line.from, Math.min(main.to - line.from, line.length)).find((x) => x.href && x.type !== 'image')
+    }
     const at = cmd.inlineContext(this.editor.view.state, this.editor)
     return at ? nodesAt(at.tree, at.from, at.to).find((x) => x.href && x.type !== 'image') : undefined
   }
@@ -1869,7 +1881,7 @@ const WHILE_READING = new Set(['requestClose', 'new', 'close', 'nextTab', 'prevT
   'outline', 'fileList', 'fileTree', 'searchFiles', 'focusMode', 'typewriterMode', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 /** What is still done while the document is only being read, and what ends that. */
 const WHILE_READER = new Set(['readingMode', 'requestClose', 'close', 'nextTab', 'prevTab', 'showDoc', 'saveTabs', 'setFolder', 'forgetPlaces', 'notice', 'skillsBehind', 'updateCard', 'folderChanged', 'pathChanged', 'filesMoved', 'mendLinks', 'quickOpen', 'revealFile',
-  'save', 'saveAs', 'reopenEncoding', 'lineEnding', 'deleteFile', 'export', 'print', 'copyMarkdown', 'copyPlain', 'copyHtml', 'jumpTop', 'jumpBottom', 'find', 'findNext', 'findPrev', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
+  'save', 'saveAs', 'reopenEncoding', 'lineEnding', 'deleteFile', 'export', 'print', 'copyMarkdown', 'copyPlain', 'copyHtml', 'selectAll', 'jumpTop', 'jumpBottom', 'find', 'findNext', 'findPrev', 'toggleStatusBar', 'wordCount', 'textWidth', 'themePanel', 'quickStart', 'markdownReference', 'skills'])
 const ENDS_READER = new Set(['new', 'import', 'history', 'revealInSidebar', 'toggleSidebar', 'toggleToolbox', 'foldToolbox', 'outline', 'fileList', 'fileTree', 'searchFiles', 'proofread', 'sourceMode', 'focusMode', 'typewriterMode', 'replace'])
 const ABOUT_TABS = new Set(['new', 'close', 'nextTab', 'prevTab'])
 /** When these do not apply, the key goes on to the editor or an embedded code block. */

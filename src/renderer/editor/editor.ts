@@ -37,6 +37,7 @@ import { collectThings, type Thing } from './things'
 import { readable } from '../../shared/outline'
 import { docToHtml, forOtherPrograms, renderDoc, renderInline, type HtmlOptions } from './html'
 import { appendParagraph, autoPair, clickHandling, editorKeymaps, formulaLines, markdownInputRules, refreshCaret, refreshLive } from './input'
+import { ancestor } from './commands'
 import { behindPicked, pickedPicture } from './picked'
 import { figureNumbers, focusMarks, inlineOptions, livePreview, tableColumns, type LiveContext } from './live'
 import { lockSourceBlocks, refreshSourceBlocks, refreshTocs, renumber, SourceBlockView, TocView, type NodeViewContext } from './nodeviews'
@@ -1325,11 +1326,11 @@ export class Editor implements LiveContext {
     for (const p of this.places) [p.from, p.to] = [map(p.from), map(p.to)]
   }
   /** Notes where something belongs that is not there yet. The function returned puts it there, whatever has been typed or selected meanwhile. */
-  reserve(pos?: number): (text: string) => void {
+  reserve(pos?: number): (text: string | string[]) => void {
     const put = this.reserved(pos)
-    return (text) => this.fromOutside(() => put(text))
+    return (text) => this.fromOutside(() => put([text].flat()))
   }
-  private reserved(pos?: number): (text: string) => void {
+  private reserved(pos?: number): (text: string[]) => void {
     const selection = () => { const { from, to } = this.source ? this.source.state.selection.main : this.view.state.selection; return { from, to, lost: false } }
     const caret = selection()
     const place = pos === undefined ? caret : { from: pos, to: pos, lost: false }
@@ -1337,27 +1338,41 @@ export class Editor implements LiveContext {
     return (text) => {
       this.places.delete(caret)
       this.places.delete(place)
-      if (!text) return
+      if (!text.join('')) return
       const now = selection()
       if (!caret.lost && now.from === caret.from && now.to === caret.to) { this.insertAt(text, pos === undefined ? undefined : place.to); return }
       // The caret is with something else by now, and stays there. Between page and source mode nothing tells where the place was.
       const to = place.lost ? now.to : place.to
-      if (this.source) { this.source.dispatch({ changes: { from: to, insert: text } }); return }
+      if (this.source) { this.source.dispatch({ changes: { from: to, insert: this.lined(this.source, to, text) } }); return }
       const { state } = this.view
       const { tr } = state
       const $to = state.doc.resolve(to)
-      const inText = $to.parent.isTextblock && !isSourceBlock($to.parent)
-      const at = inText || !$to.depth ? to : $to.after(1)
-      if (inText) tr.insertText(text, at)
-      else tr.insert(at, n.paragraph.create(null, schema.text(text)))
+      if ($to.parent.isTextblock && !isSourceBlock($to.parent)) this.fill(tr, to, text)
+      else {
+        const at = $to.depth ? $to.after(1) : to
+        this.fill(tr.insert(at, n.paragraph.create()), at + 1, text)
+      }
       this.view.dispatch(closeHistory(tr.setSelection(state.selection.map(tr.doc, tr.mapping))))
       this.view.dispatch(closeHistory(this.view.state.tr))
     }
   }
 
-  insertAt(text: string, pos?: number): void {
+  /** Puts a text at a place. Several, as pictures are that come together, get a paragraph each where nothing else stands, or none of them would have a caption. Returns the end. */
+  private fill(tr: Transaction, at: number, text: string[]): number {
+    const $at = tr.doc.resolve(at)
+    const alone = $at.parent.type === n.paragraph && !$at.parent.content.size && !ancestor($at, (x) => x.type === n.list_item)
+    const [first, ...more] = alone ? text : [text.join(' ')]
+    tr.insertText(first, at)
+    if (more.length) tr.insert(at + first.length + 1, more.map((x) => n.paragraph.create(null, schema.text(x))))
+    return at + first.length + more.reduce((sum, x) => sum + x.length + 2, 0)
+  }
+  /** The same in source mode. */
+  private lined(cm: CM, at: number, text: string[]): string { return text.join(cm.state.doc.lineAt(at).text.trim() ? ' ' : '\n\n') }
+
+  insertAt(text: string | string[], pos?: number): void {
+    const parts = [text].flat()
     if (!this.source && pos === undefined) behindPicked(this.view)
-    if (this.source) { this.source.dispatch(this.source.state.replaceSelection(text)); this.source.focus(); return }
+    if (this.source) { this.source.dispatch(this.source.state.replaceSelection(this.lined(this.source, this.source.state.selection.main.from, parts))); this.source.focus(); return }
     const { state } = this.view
     let tr = state.tr
     let at = Math.min(pos ?? state.selection.from, state.doc.content.size)
@@ -1367,8 +1382,8 @@ export class Editor implements LiveContext {
       tr = tr.insert(at, n.paragraph.create())
       at++
     } else if (pos === undefined) tr = tr.deleteSelection()
-    tr.insertText(text, at)
-    this.view.dispatch(closeHistory(tr.setSelection(TextSelection.create(tr.doc, at + text.length)).scrollIntoView()))
+    const end = this.fill(tr, at, parts)
+    this.view.dispatch(closeHistory(tr.setSelection(TextSelection.create(tr.doc, end)).scrollIntoView()))
     this.view.dispatch(closeHistory(this.view.state.tr))
     this.view.focus()
   }

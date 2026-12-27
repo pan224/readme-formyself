@@ -36,7 +36,7 @@ export interface HtmlOptions {
   /** The target is LaTeX, which counts formulas itself. */
   latex?: boolean
   /** Pictures get captions, with `numbers` or as the program that reads them numbers them, and `ground` says which ones are printed on the paper. */
-  pictures?: { captions: boolean; numbers: boolean; ground?(src: string): Ground | null }
+  pictures?: { captions: boolean; numbers: boolean; ground?(src: string): Ground | null; /** Has no size of its own and is as wide as the text. */ whole?(src: string): boolean }
 }
 
 /** Word knows neither numbers of formulas nor lines that shall have none. Pandoc drops the first, and leaves a formula with the others as it is. */
@@ -94,7 +94,8 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
     const caption = ctx.caption && escapeHtml(ctx.caption)
     if (o.convert) return caption ? `<figure>${html}<figcaption>${caption}</figcaption></figure>` : html
     const ground = saysHow(style) ? null : o.pictures?.ground?.(src) ?? null
-    return caption || ground ? framed(html, ground, caption) : html
+    const whole = !!o.pictures?.whole?.(src)
+    return caption || ground || whole ? framed(html, ground, caption, whole) : html
   }
   const { labels } = o.equations ?? NO_EQUATIONS
   // A link cannot contain another one: browsers would split them.
@@ -157,7 +158,7 @@ export function renderInline(text: string, o: HtmlOptions, ctx: InlineContext = 
 }
 
 /** A picture in the frame that it has in the editor as well. */
-function framed(html: string, ground: Ground | null, caption?: string | null): string {
+function framed(html: string, ground: Ground | null, caption?: string | null, whole = false): string {
   const box = document.createElement('template')
   box.innerHTML = html
   const img = box.content.querySelector('img')
@@ -165,6 +166,8 @@ function framed(html: string, ground: Ground | null, caption?: string | null): s
   const frame = document.createElement('span')
   frame.className = 'md-image'
   placeImage(frame, img, Object.fromEntries([...img.attributes].map((a) => [a.name, a.value])))
+  // It would take its width from the frame, and the frame from it: there would be none. The editor does the same.
+  if (whole && !frame.style.width && !['width', 'height'].some((k) => img.hasAttribute(k) || img.style.getPropertyValue(k))) frame.style.width = '100%'
   printOn(frame, ground)
   frame.append(img)
   if (caption) frame.insertAdjacentHTML('beforeend', `<span class="md-caption">${caption}</span>`)
@@ -301,9 +304,9 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
     const put = (s: string) => s.replace(/^\s*<[a-z][\w-]*/i, (tag) => `${tag} id="${escapeHtml(id)}"`)
     const aside = /^<span data-keep="(\d+)"/.exec(html)
     if (aside) { kept[Number(aside[1])] = put(kept[Number(aside[1])]); return html }
-    // It has a name of its own. Pandoc forgets that of a paragraph.
+    // It has a name of its own. Pandoc forgets that of a paragraph, and in a book with chapters that of a figure.
     if (node.type === n.heading) return html.replace('>', `><span id="${escapeHtml(id)}"></span>`)
-    if (o.convert && !/^<(?:figure|table)\b/.test(html)) return `<div id="${escapeHtml(id)}">${html}</div>\n`
+    if (o.convert && !/^<table\b/.test(html)) return `<div id="${escapeHtml(id)}">${html}</div>\n`
     return /^\s*<(?:p|figure|table|div|pre)\b/.test(html) ? put(html) : `<span id="${escapeHtml(id)}">${html}</span>`
   }
   const made = (node: PMNode): string => {

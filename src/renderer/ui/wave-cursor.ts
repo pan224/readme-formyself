@@ -134,7 +134,7 @@ export class WaveCursor {
         make('text', { x: x + w / 2, y: plan.rows[i] + size * 0.36, 'text-anchor': 'middle', style: `fill: var(--w-ink); font-size: ${size}px` }, v))
     })
 
-    const says = (t: number) => momentAt(plan.count, t, plan.from, grain)
+    const says = (t: number) => momentAt(plan.count, t, grain)
     const main = label(shown, says(shown) + (measured ? '\u2002' + between(plan, pin, at, grain) : ''))
     if (measured) { const other = label(pin, says(pin)); if (other[1] < main[0] - 2 || other[0] > main[1] + 2) out.push(...other[2]) }
     out.push(...main[2])

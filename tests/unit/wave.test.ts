@@ -34,6 +34,13 @@ describe('the source of a timing diagram', () => {
     expect(issues('{ signal: [{ name: "a", wave: "01", node: "a" }], edge: ["a->c"] }')).toEqual([expect.stringMatching(/^error 箭头 a->c 用到的点 c/)])
     expect(issues('{ signal: [{ name: "a", wave: "01", node: "ab" }], edge: ["a=>b"] }')).toEqual([expect.stringMatching(/^warn 没有 => 这种箭头/)])
   })
+  it('has something in the part that is shown', () => {
+    const part = (hbounds: string, wave = 'p...') => issues(`{ signal: [{ name: "clk", wave: "${wave}" }, { wave: "01", period: 2 }], config: { hbounds: ${hbounds} } }`)
+    expect(part('[1, 4]')).toEqual([])
+    expect(part('[9, 12]')).toEqual(['error hbounds 从第 9 格画起，波形一共只有 4 格，图上什么也没有'])
+    expect(part('[2, 12]')).toEqual(['warn hbounds 画到第 12 格，波形一共只有 4 格，后面是空的'])
+    expect(part('[3, 1]')).toEqual(['error hbounds 要写成 [从第几格, 到第几格]，后一个要大一些'])
+  })
   it('says in a few words what it is about', () => {
     expect(aboutWave('{ signal: [{ name: "clk", wave: "p" }, ["组", { name: "a<sub>1</sub>" }], {}], head: { tick: 0 } }')).toBe('clk、a1')
     expect(aboutWave('{ signal: [{ name: "clk", wave: "p" }], head: { text: ["tspan", "写", ["tspan", { class: "h1" }, "时序"]] } }')).toBe('写时序')

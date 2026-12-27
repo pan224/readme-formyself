@@ -22,6 +22,11 @@ describe('inline parser', () => {
     ['a $5，then $x^2$ is', 'math(x^2)'],
     ['$a $b$', 'math(b)'],
     ['$5 or $6 or $7', ''],
+    // Code comes first, and what is in it ends no formula.
+    ['一个月 $5，密钥在 `$API_KEY` 里', 'code($API_KEY)'],
+    ['$a$ 和 `$b` 和 $c$', 'math(a) code($b) math(c)'],
+    ['`$$` 是一行，$$x$$ 也是', 'code($$) math(x)'],
+    ['$\\text{``a``}$', 'math(\\text{``a``})'],
     ['$\\$5$', 'math(\\$5)'],
     ['electron@38.1.0 vue@3.4.21 a@b.c1 me.you@mail.example.org.', 'url(me.you@mail.example.org)'],
     ['<tt>*x*</tt> <strike>**y**</strike>', 'html(em(x)|*x*) html(strong(y)|**y**)'],

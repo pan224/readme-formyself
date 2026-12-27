@@ -16,7 +16,7 @@ export class FindBar {
   private replaceRow: HTMLElement
 
   /** `keepOut`: places where nothing may be replaced. */
-  constructor(host: HTMLElement, private editor: Editor, private keepOut: () => { from: number; to: number }[]) {
+  constructor(host: HTMLElement, private editor: Editor, private keepOut: () => { from: number; to: number }[], key: (id: string) => string) {
     const flag = (id: keyof FindBar['flags'], text: string, title: string) => h('button', {
       className: 'find-flag', title, type: 'button',
       onclick: (e: Event) => { this.flags[id] = !this.flags[id]; (e.currentTarget as HTMLElement).classList.toggle('on', this.flags[id]); this.apply(); this.input.focus() }
@@ -31,8 +31,8 @@ export class FindBar {
       h('div', { className: 'find-row' }, this.input,
         flag('caseSensitive', 'Aa', tr('区分大小写', 'Match Case')), flag('wholeWord', 'W', tr('全字匹配', 'Whole Word')), flag('regexp', '.*', tr('正则表达式', 'Regular Expression')),
         this.count,
-        h('button', { type: 'button', title: tr('上一个 (Shift+F3)', 'Previous (Shift+F3)'), onclick: () => this.step(-1) }, icon('up')),
-        h('button', { type: 'button', title: tr('下一个 (F3)', 'Next (F3)'), onclick: () => this.step(1) }, icon('down')),
+        h('button', { type: 'button', title: tr('上一个', 'Previous') + key('findPrev'), onclick: () => this.step(-1) }, icon('up')),
+        h('button', { type: 'button', title: tr('下一个', 'Next') + key('findNext'), onclick: () => this.step(1) }, icon('down')),
         h('button', { type: 'button', title: tr('关闭 (Esc)', 'Close (Esc)'), onclick: () => this.close() }, icon('close'))),
       this.replaceRow)
     // From what is looked for to what comes instead, as everywhere, and round again: Esc leads out.

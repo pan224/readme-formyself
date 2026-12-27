@@ -396,5 +396,25 @@ await suite('waves', {}, {
       return { dark: dark / data.length * 4, yellow: yellow / data.length * 4, corner: [...data.subarray(0, 4)].join() }
     }, 'data:image/png;base64,' + picture.toString('base64'))
     assert.ok(seen.dark > .005 && seen.yellow > .005 && seen.corner === '255,255,255,255', JSON.stringify(seen))
+  },
+  'a part of a diagram ends at its edges, arrows, lines and numbers as well': async (t) => {
+    const part = (config) => fence(JSON.stringify({ signal: [
+      { name: 'CLK', wave: 'p........', node: '.a...b..c' }, { name: 'REQ', wave: '0.1...0..', node: '..d...e..', over: '..2...0' }, { name: 'DATA', wave: 'x.3..4..x', data: ['ADDR', 'D0'], node: '..f..g..h' }
+    ], edge: ['d->g 进来', 'e-~>h 出去', 'a~>d 外面', 'c~>h 后面'], head: { tick: 0 }, config }))
+    const list = [{ hbounds: [3, 7] }, { hbounds: [3, 7], hscale: 2 }, { hbounds: [3, 7], cycle: '5ns' }, { hbounds: [2.5, 7], cycle: '5ns' }]
+    await t.load(list.map(part).join('\n'))
+    await wait(t, () => [...document.querySelectorAll('#write svg.md-wave')].filter((x) => x.textContent.includes('进来')).length === 4)
+    const seen = await t.page.evaluate(() => [...document.querySelectorAll('#write svg.md-wave')].map((svg) => {
+      const texts = [...svg.querySelectorAll('text')].map((x) => ({ text: x.textContent, at: x.getBoundingClientRect() }))
+      const middle = (text) => { const x = texts.find((y) => y.text === text); return x && x.at.left + x.at.width / 2 }
+      const [from, to] = [middle('3'), middle('7')]
+      const cell = (to - from) / 4
+      // Its box on the page would be that of all that is in it, seen or not.
+      const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width
+      const cut = [...svg.querySelectorAll('svg')].every((x) => x.width.baseVal.value * scale < 4.5 * cell && getComputedStyle(x).overflow !== 'visible')
+      return { ticks: texts.map((x) => x.text).filter((x) => /^\d$/.test(x)).join(''), words: ['进来', '出去', '外面', '后面'].filter((x) => texts.some((y) => y.text === x)).join(), inside: ['进来', '出去'].every((x) => middle(x) > from - cell / 2 && middle(x) < to), clips: svg.querySelectorAll('svg').length > 0, cut }
+    }))
+    for (const [i, x] of seen.entries()) assert.deepEqual(x, { ticks: '34567', words: '进来,出去', inside: true, clips: true, cut: true }, JSON.stringify(list[i]))
+    await t.shot('waves-part')
   }
 })

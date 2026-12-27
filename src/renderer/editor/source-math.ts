@@ -1,5 +1,6 @@
 /** Formulas for the colours of source mode. Without this the highlighter takes `_` and `*` in TeX for emphasis. */
 import type { MarkdownConfig } from '@lezer/markdown'
+import { dollars } from './inline'
 
 const DOLLAR = 36
 const opens = (text: string) => /^\s*\$\$/.test(text)
@@ -32,8 +33,11 @@ export const sourceMath: MarkdownConfig = {
     before: 'Emphasis',
     parse(cx, next, pos) {
       if (next !== DOLLAR) return -1
-      const m = /^(?:\$\$(?:[^$\\]|\\[^])+\$\$|\$(?![\s$])(?:[^$\\\n]|\\[^])*?(?<!\s)\$(?!\d))/.exec(cx.slice(pos, cx.end))
-      return m ? cx.addElement(cx.elt('InlineMath', pos, pos + m[0].length)) : -1
+      const text = cx.slice(pos, cx.end)
+      const count = text[1] === '$' ? 2 : 1
+      const end = dollars(text, count, count)
+      if (end <= count || count === 1 && (/\s/.test(text[1]) || /\s/.test(text[end - 1]) || /\d/.test(text[end + 1] ?? ''))) return -1
+      return cx.addElement(cx.elt('InlineMath', pos, pos + end + count))
     }
   }]
 }

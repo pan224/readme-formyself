@@ -53,7 +53,8 @@ function colour(value: unknown, table = TONES): string {
   const v = String(value).trim().toLowerCase()
   const rgb = /^rgb\((\d+), ?(\d+), ?(\d+)\)$/.exec(v)
   const hex = rgb ? '#' + rgb.slice(1).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : v
-  return Object.hasOwn(table, hex) ? tone(table[hex]) : String(value)
+  // An address would be asked for.
+  return Object.hasOwn(table, hex) ? tone(table[hex]) : /url|[\\@]/.test(v) ? tone('ink') : String(value)
 }
 const rulesOf = (css: string) => css.split(';').flatMap((r) => { const m = /^\s*([\w-]+)\s*:\s*(.+?)\s*$/s.exec(r); return m ? [[m[1].toLowerCase(), m[2]] as const] : [] })
 
@@ -191,6 +192,21 @@ export function scaleOf(value: unknown, count: number, first = 0, every = 1): st
     return at % every ? '' : words ? list[at] ?? '' : step === undefined ? String(at) : (step * at).toFixed(list[1].split('.')[1]?.length ?? 0)
   })
 }
+
+/** What leads out of the part that is shown ends at its edge. An element of its own does that without an id, of which a page with several diagrams would have the same one twice. */
+export const clipped = (x: number, y: number, width: number, height: number, content: Tag[]): Tag => ['svg', { x: round(x), y: round(y), width: round(width), height: round(height), viewBox: [x, y, width, height].map(round).join(' ') }, ...content]
+/** Where the words of an arrow stand if one of its ends, or both, are not shown: in the middle of what is, on the way from the one to the other. Null if nothing is. */
+export function halfway([x1, y1]: Dot, [x2, y2]: Dot, from: number, to: number): Dot | null {
+  const [a, b] = [Math.max(from, Math.min(x1, x2)), Math.min(to, Math.max(x1, x2))]
+  if (a > b) return null
+  const x = (a + b) / 2
+  return [x, x1 === x2 ? (y1 + y2) / 2 : y1 + (y2 - y1) * (x - x1) / (x2 - x1)]
+}
+
+/** Colours of the lines above and below a signal, from 1 on. */
+const RAILS = ['ink', 'red', 'green', 'blue', 'pink', 'amber', 'cyan', 'purple']
+/** Such a line, `y` being the middle of the signal. */
+export const railOf = (colour: string, above: boolean, a: number, b: number, y: number): Tag => ['path', { style: `fill:none;stroke:${tone(RAILS[Number(colour) - 1] ?? 'ink')};stroke-width:3`, d: `M${round(a + 3)} ${round(y + (above ? -13 : 13))}H${round(b - 3)}` }]
 
 /** How many colours there are for what belongs together, `w-tie1` and so on in content.css. Red is left out: it says that something is wrong. */
 const TIES = 5

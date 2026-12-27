@@ -217,6 +217,23 @@ function pairHtml(nodes: InlineNode[]): InlineNode[] {
   return out
 }
 
+/** Where the next `count` dollar signs are that could end a formula, or -1. Code comes first: `$PATH` in it ends none. */
+export function dollars(text: string, from: number, count: 1 | 2): number {
+  for (let j = from; j < text.length; j++) {
+    if (text[j] === '\\' && count === 1) j++
+    else if (text[j] === '$' && (count === 1 || text[j + 1] === '$')) return j
+    else if (text[j] === '`') {
+      const run = /`+/y
+      run.lastIndex = j
+      const n = run.exec(text)![0].length
+      const end = new RegExp('(?<!`)`{' + n + '}(?!`)', 'g')
+      end.lastIndex = j + n
+      j = (end.exec(text)?.index ?? j) + n - 1
+    }
+  }
+  return -1
+}
+
 export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
   const parts: Part[] = []
   const len = text.length
@@ -251,7 +268,7 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
       case '$': {
         if (!opts.math) break
         if (text[i + 1] === '$') {
-          const end = text.indexOf('$$', i + 2)
+          const end = dollars(text, i + 2, 2)
           if (end > i + 2) {
             parts.push(node('math', i, end + 2, i + 2, end, { display: true }))
             i = end + 2
@@ -261,13 +278,9 @@ export function parseInline(text: string, opts: InlineOptions): InlineNode[] {
           continue
         }
         if (/\s/.test(text[i + 1] ?? ' ')) break
-        let j = i + 1
-        for (; j < len; j++) {
-          if (text[j] === '\\') { j++; continue }
-          if (text[j] === '$') break
-        }
+        const j = dollars(text, i + 1, 1)
         // A dollar sign behind a blank opens another formula. This one was a price.
-        if (j < len && !/\s/.test(text[j - 1]) && !/[0-9]/.test(text[j + 1] ?? '')) {
+        if (j > 0 && !/\s/.test(text[j - 1]) && !/[0-9]/.test(text[j + 1] ?? '')) {
           const ref = REF_IN_MATH.exec(text.slice(i + 1, j))
           parts.push(ref ? node('ref', i, j + 1, j + 1, j + 1, { value: ref[2].trim(), display: !!ref[1] }) : node('math', i, j + 1, i + 1, j))
           i = j + 1
