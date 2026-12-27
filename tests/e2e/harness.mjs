@@ -140,11 +140,13 @@ export async function start({ files = {}, open, settings = {}, env = {}, drafts 
 
 const CLIP = { 'Control+c': 'copy', 'Control+x': 'cut', 'Control+v': 'paste' }
 
-/** Runs named steps in one app instance; each reports separately. */
+/** Runs named steps in one app instance; each reports separately. With `2/3` on the command line only the second third of them, which stand beside each other. */
 export async function suite(name, options, steps) {
+  const [part, parts] = /^\d+\/\d+$/.test(process.argv[2] ?? '') ? process.argv[2].split('/').map(Number) : [1, 1]
+  const all = Object.entries(steps)
   const t = await start(options)
   let failed = 0
-  for (const [label, fn] of Object.entries(steps)) {
+  for (const [label, fn] of all.slice(Math.round((part - 1) * all.length / parts), Math.round(part * all.length / parts))) {
     try {
       await fn(t)
       assert.deepEqual(t.errors.splice(0), [], 'renderer errors')

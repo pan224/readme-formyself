@@ -205,6 +205,12 @@ describe('a diagram of it', () => {
     const w = readWave(code)
     expect([...waveIssues(w, true), ...timingIssues(w), timeline(w).to]).toEqual([8])
   })
+  it('calls the values of a state by their names', () => {
+    const names = new Map([[0, new Map([['0', 'IDLE'], ['2', 'READ "x"']])]])
+    const code = waveFrom({ from: 0, step: 10, cells: 8, second: 1e-9, clock: -1, until: null, moments: [], traces: [trace(0, 2, '0', [20, '10'], [40, '11'], [60, 'x']), trace(1, 2, '0', [20, '10'])] }, 'hex', '', undefined, names)
+    // One that has none keeps its number, and only the signal that was meant has any.
+    expect(timeline(readWave(code)).lanes.map((l) => l.changes.map((c) => c.text ?? ''))).toEqual([['IDLE', 'READ "x"', '3', ''], ['0', '2']])
+  })
   const one = (t: ReturnType<typeof trace>, cells = 8, second = 1e-12, step = 100_000) => waveFrom({ from: 0, step, cells, second, clock: -1, until: null, moments: [], traces: [t] }, 'hex')
   it('leaves nothing out, however short it was', () => {
     // A bus settles 50 ps after the edge: what comes after that still stands in its own cell.

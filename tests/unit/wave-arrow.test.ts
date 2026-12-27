@@ -60,7 +60,7 @@ describe('Arrows in a timing diagram', () => {
       // Level at the end, with a head that is seen beside the letter.
       const [tip, side, notch, other] = dots(over.head)
       expect(tip[1], what).toBeCloseTo(notch[1], 1)
-      expect(tip[0], what).toBeCloseTo(to * 4 - (letters === 'ab' ? 6 : 0), 0)
+      expect(tip[0], what).toBeCloseTo(to * 4, 0)
       expect(tip[0] - side[0], what).toBeGreaterThan(4)
       expect(side[0], what).toBeCloseTo(other[0], 1)
       expect(dots(over.line)[0], what).toEqual(b)
@@ -87,6 +87,6 @@ describe('Arrows in a timing diagram', () => {
   it('have it in the drawings of WaveDrom too, with their words, but not the letters of the nodes', () => {
     const svg = drawWave('{ signal: [{ name: "a", wave: "01..", node: ".a.d" }, { name: "b", wave: "0.1.", node: "..b" }], edge: ["a~>b 说明", "b~>d"] }')
     expect(arrows(svg).map((x) => x.more)).toEqual(['w-tie1', 'w-tie2'])
-    expect([...svg.matchAll(/class="w-label([^"]*)"[^>]*>\s*<text[^>]*>(?:<tspan[^>]*>)?([^<]*)/g)].map((m) => [m[1].trim(), m[2]])).toEqual([['w-tie1', '说明'], ['', 'a'], ['', 'd'], ['', 'b']])
+    expect([...svg.matchAll(/class="w-label([^"]*)"[^>]*>\s*<text[^>]*>(?:<tspan[^>]*>)?([^<]*)/g)].map((m) => [m[1].trim(), m[2]])).toEqual([['w-free', 'a'], ['w-free', 'd'], ['w-free', 'b'], ['w-free w-tie1', '说明']])
   })
 })

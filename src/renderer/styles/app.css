@@ -533,6 +533,10 @@ body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { paddin
 .md-dialog .md-dialog-buttons label { gap: 7px; margin: 0 8px 0 0; }
 .vcd .md-dialog-buttons label span { flex: none; }
 .vcd-fields select { max-width: 134px; }
+.vcd-code { position: relative; width: 176px; height: 30px; }
+/* Large enough for a piece of code as long as somebody writes there, without pushing anything aside. */
+.vcd-states { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 5px 7px; resize: none; overflow: hidden; white-space: pre; font: 12px/1.5 var(--monospace, Consolas, monospace); color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
+.vcd-states:focus { z-index: 1; width: 340px; height: 132px; overflow: auto; }
 .vcd select { padding: 5px 6px; font: inherit; color: inherit; background: var(--bg-color); border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; }
 .vcd-jump button { width: 28px; height: 28px; padding: 0; font: inherit; font-size: 16px; line-height: 1; color: inherit; background: none; border: 1px solid rgba(128, 128, 128, .45); border-radius: 4px; cursor: pointer; }
 .vcd-jump button:hover { background: var(--item-hover-bg-color); }
@@ -544,5 +548,5 @@ body:not(.fullscreen) #titlebar:not([hidden], .menu-open) ~ #reader-bar { paddin
 .md-dialog-buttons .primary { color: var(--on-primary-color); background: var(--primary-color); border-color: transparent; }
 
 /* Fields whose border shows the focus have `outline: 0`, which wins. */
-:where(button, input, select):where(:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+:where(button, input, select, textarea):where(:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

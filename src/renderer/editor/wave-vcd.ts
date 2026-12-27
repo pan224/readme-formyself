@@ -46,9 +46,9 @@ function clockIn(t: VcdTrace, from: number, to: number): { period: number; rise:
 
 /**
  * `remark` says where it comes from, in a line of its own that is not drawn. With `second` 0 nobody knows how long a unit of time is,
- * and cells are counted. `mark` is a moment that gets a line.
+ * and cells are counted. `mark` is a moment that gets a line. `names`: for each signal that is a state what its values are called, by the value in decimal.
  */
-export function waveFrom({ from, step, second, traces, clock, cells, moments }: VcdView, radix: Radix, remark = '', mark: number | null = null): string {
+export function waveFrom({ from, step, second, traces, clock, cells, moments }: VcdView, radix: Radix, remark = '', mark: number | null = null, names?: ReadonlyMap<number, ReadonlyMap<string, string>>): string {
   const cycle = spell(step * second)
   const size = UNITS.find(([u]) => u === cycle.unit)![1]
   const inUnit = (ticks: number, places?: number) => clean(second ? ticks * second / size : ticks / step, places)
@@ -97,17 +97,18 @@ export function waveFrom({ from, step, second, traces, clock, cells, moments }: 
       const times = [7, 15].map((places) => late.map((x) => inUnit(x * step, places))).find((list) => list.every((x, i) => x > (list[i - 1] ?? 0)))
       say(states.map((s) => s.state).join(''), `times: [${times!.join(', ')}]`)
     }
-    const data = states.filter((s) => s.state === '=').map((s) => valueText(s.value, t.width, radix, t.real))
+    const called = names?.get(t.id)
+    const data = states.filter((s) => s.state === '=').map((s) => (called && /^[01]+$/.test(s.value) && called.get(String(BigInt('0b' + s.value)))) || valueText(s.value, t.width, radix, t.real))
     if (data.length) parts.push(`data: ${JSON.stringify(data).replaceAll('","', '", "')}`)
     return { t, parts }
   })
   rows.sort((a, b) => Number(b.t.id === clock) - Number(a.t.id === clock))
-  const names = rows.map(({ t }) => JSON.stringify(t.name) + ',')
-  const wide = Math.max(...names.map((n) => n.length))
+  const titles = rows.map(({ t }) => JSON.stringify(t.name) + ',')
+  const wide = Math.max(...titles.map((n) => n.length))
   // How long it is can be seen from a signal with a letter for each cell, unless one with times goes on for longer.
   const has = (key: string) => (row: { parts: string[] }) => row.parts[1]?.startsWith(key) ?? false
   const bounds = rows.some(has('times')) || rows.every(has('freq')) ? `hbounds: [0, ${cells}]` : ''
   const config = [second && `cycle: "${cycle.value}${cycle.unit}"`, bounds].filter(Boolean).join(', ')
   const lines = [...moments.map(({ at, kind }) => `{ from: ${long(at - from)}, text: "${kind === 'trigger' ? tr('触发', 'Trigger') : tr('不连续', 'Pause')}" }`), ...(mark === null ? [] : [`{ from: ${(mark - from) / step * (second ? cycle.value : 1)} }`])]
-  return `${remark && `// ${remark}\n`}{ signal: [\n${rows.map(({ parts }, i) => `  { name: ${names[i].padEnd(wide)} ${parts.join(', ')} }`).join(',\n')}\n]${lines.length ? `, highlight: [${lines.join(', ')}]` : ''}${config && `, config: { ${config} }`}, head: { ${second ? 'time: true' : 'tick: 0'} } }`
+  return `${remark && `// ${remark}\n`}{ signal: [\n${rows.map(({ parts }, i) => `  { name: ${titles[i].padEnd(wide)} ${parts.join(', ')} }`).join(',\n')}\n]${lines.length ? `, highlight: [${lines.join(', ')}]` : ''}${config && `, config: { ${config} }`}, head: { ${second ? 'time: true' : 'tick: 0'} } }`
 }

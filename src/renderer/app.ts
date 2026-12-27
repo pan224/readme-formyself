@@ -53,7 +53,11 @@ import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { chooseSkills, skillsBehind } from './ui/skills'
 import { importVcd } from './ui/vcd'
-import { watchWaves, type WaveCursor } from './ui/wave-cursor'
+import { type Measured, type Offer, watchWaves, type WaveCursor } from './ui/wave-cursor'
+import { addTo, setField } from './editor/wave-edit'
+import { spanFor, zoomFor } from './editor/wave-read'
+import { readWave } from './editor/wave-source'
+import { namesOf, timeline } from './editor/wave-time'
 import { openThemePanel, type ThemePanel } from './ui/themes'
 
 interface SaveOptions { as?: boolean; quiet?: boolean; force?: boolean; /** Completes the save just made. */ amends?: boolean; /** Brings its images into the folder of the document. */ gather?: boolean }
@@ -267,13 +271,14 @@ export class App {
       focusEditor: () => this.editor.focus(),
       fold: () => this.run('foldToolbox')
     })
-    this.waves = watchWaves($('content'), codeOfDrawing, () => !this.reader.on, toast)
+    this.waves = watchWaves($('content'), codeOfDrawing, () => !this.reader.on, toast, () => this.waveOffers())
     this.reader = new Reader($('main'), $('content'), {
       editor: this.editor,
       key: init.keys.readingMode ? ` (${init.keys.readingMode} / Esc)` : '',
       name: () => this.name,
       speed: () => this.settings.readingSpeed,
       theme: () => document.getElementById('theme')!.dataset.id!,
+      offers: () => this.waveOffers(),
       leave: () => this.run('readingMode'),
       follow: (address) => this.openLink(address),
       here: () => ({ tab: this.tab.id, place: this.editor.place }),
@@ -452,6 +457,7 @@ export class App {
     $('content').addEventListener('compositionend', () => document.body.classList.remove('composing'))
 
     window.addEventListener('keydown', (e) => this.onKey(e), true)
+    window.addEventListener('copy', (e) => this.onCopy(e), true)
     // When a field goes away with the focus in it, typing would lead nowhere: the text takes it.
     window.addEventListener('focusout', () => setTimeout(() => {
       if (document.activeElement === document.body && document.hasFocus() && !document.querySelector('dialog[open], .menu-panel')) this.editor.focus()
@@ -506,6 +512,34 @@ export class App {
       }
     })
     relayScrolling($('content'))
+  }
+
+  /** What can be done with a time that has been measured on a timing diagram. Its source is only at hand while one writes. */
+  private waveOffers(): Offer[] {
+    const copy: Offer = { id: 'copy', label: tr('复制', 'Copy'), run: (m) => { window.cinnabar.writeClipboard({ text: m.text }); toast(tr('已复制：', 'Copied: ') + m.text) } }
+    if (this.reader.on || this.version) return [copy]
+    const change = (m: Measured, how: (code: string) => string) => {
+      const done = this.editor.changeSource(m.svg, (code) => { const next = how(code); return next !== code && readable(next) ? next : code })
+      if (!done) toast(tr('源码的写法比较特别，没有改动', 'The source is written in an unusual way; nothing was changed'))
+    }
+    const readable = (code: string) => { try { const w = readWave(code); timeline(w); return !!w } catch { return false } }
+    return [
+      { id: 'zoom', label: tr('放大这一段', 'Enlarge this'), run: (m) => { if (m.to) change(m, (code) => setField(code, 'zoom', zoomFor(m.plan, m.from.t, m.to!.t))) } },
+      { id: 'span', label: tr('标成尺寸线', 'Mark it'), run: (m) => { if (m.to) change(m, (code) => addTo(code, 'timing', spanFor(m.plan, m.from, m.to!, m.grain, namesOf(readWave(code))))) } },
+      copy
+    ]
+  }
+  private measuredWave(svg?: Element | null): Measured | null { return this.reader.measured ?? (this.reader.on ? null : this.waves.measured(svg)) }
+  /** Ctrl+C with nothing selected takes along what has been measured on a diagram in view. */
+  private onCopy(e: ClipboardEvent): void {
+    const target = e.target as HTMLElement
+    if (!getSelection()!.isCollapsed || target.closest?.('input,textarea,select,dialog') || !this.reader.on && !this.editor.source && !this.editor.view.state.selection.empty) return
+    const m = this.editor.source || pickedKey.getState(this.editor.view.state) ? null : this.measuredWave()
+    if (!m) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    e.clipboardData!.setData('text/plain', m.text)
+    toast(tr('已复制：', 'Copied: ') + m.text)
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -1817,6 +1851,9 @@ export class App {
     if (this.reader.on) { if (await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy'), enabled: !getSelection()!.isCollapsed }, { separator: true }, { id: 'readingMode', label: tr('回到编辑', 'Back to Writing') }])) this.leaveReader(); return }
     if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
+    const drawing = (e.target as HTMLElement).closest('.md-preview')?.querySelector('svg.md-wave')
+    const wave = drawing && this.measuredWave(drawing)
+    const offers = wave ? this.waveOffers() : []
     const image = (e.target as HTMLElement).closest<HTMLElement>('.md-image')
     if (image) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(image, 0))).setMeta(pickedKey, true))
     const sel = view.state.selection
@@ -1829,6 +1866,7 @@ export class App {
     const onPaper = image && this.images.onPaper()
     const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
+      ...(wave ? [...offers.filter((o) => o.id === 'copy' || wave.to).map((o) => ({ id: `wave:${o.id}`, label: o.id === 'copy' ? tr(`复制“${wave.text}”`, `Copy “${wave.text}”`) : o.label })).reverse(), { separator: true }] : []),
       ...(image ? [
         { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
         ...alignItems, { separator: true },
@@ -1855,7 +1893,8 @@ export class App {
     ]
     const id = await window.cinnabar.popupMenu(items)
     const [name, arg] = id?.split(/:(.*)/) ?? []
-    if (name) this.run(name, arg || undefined)
+    if (name === 'wave') offers.find((o) => o.id === arg)?.run(wave!)
+    else if (name) this.run(name, arg || undefined)
   }
 }
 

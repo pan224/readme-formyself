@@ -10,6 +10,7 @@ import type { Heading } from '../editor/headings'
 import { codeOfDrawing } from '../editor/nodeviews'
 import { $, h, icon } from './dom'
 import { FigureView } from './figure'
+import type { Measured, Offer } from './wave-cursor'
 import { wordsOf } from './stats'
 
 /** How much larger the text is. */
@@ -25,6 +26,8 @@ export interface ReaderHost {
   /** Words a minute. */
   speed(): number
   theme(): string
+  /** What can be done with something measured on a timing diagram. */
+  offers(): Offer[]
   leave(): void
   follow(address: string): void
   here(): Spot
@@ -62,7 +65,7 @@ export class Reader {
   private now = -1
 
   constructor(main: HTMLElement, private content: HTMLElement, private host: ReaderHost) {
-    this.figure = new FigureView(() => host.theme())
+    this.figure = new FigureView(() => host.theme(), () => host.offers())
     this.bar = h('header', { id: 'reader-bar', hidden: true, onmousedown: (e: Event) => e.preventDefault() },
       h('button', { type: 'button', title: tr('回到编辑', 'Back to writing') + (host.key || ' (Esc)'), onclick: () => host.leave() }, icon('reader')),
       this.returns, h('div', { className: 'reader-where' }, this.name, this.chapter), this.progress)
@@ -191,6 +194,8 @@ export class Reader {
   }
 
   /** Whether a key means something here. */
+  /** On the diagram that is enlarged. */
+  get measured(): Measured | null { return this.figure.measured }
   key(e: KeyboardEvent): boolean {
     const { editor } = this.host
     const { ctrlKey, altKey, shiftKey, key } = e

@@ -21,6 +21,12 @@ const DDR = `{ signal: [ { name: "CK", wave: "p......." }, ["写操作", { name:
 const REG = '{ reg: [ { bits: 4, name: "EN", type: 4 }, { bits: 4 } ] }'
 const LOGIC = '{ assign: [["out", ["&", "a", ["~", "b"]]]] }'
 
+/** What a simulator would write: a clock, a bus and two signals of a module within. */
+const simulated = () => {
+  const body = ['#0', '0!', 'b0 "', '0#', '0$']
+  for (let k = 1; k < 400; k++) body.push('#' + k * 5, (k % 2) + '!', ...(k % 40 === 1 ? ['b' + (k >> 1).toString(2) + ' "'] : []), ...(k === 201 ? ['1#'] : k === 205 ? ['0#'] : []))
+  return '$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$var wire 8 " data [7:0] $end\n$scope module uut $end\n$var wire 1 # valid $end\n$var wire 1 $ idle $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n' + body.join('\n') + '\n'
+}
 const wait = (t, fn, arg) => t.page.waitForFunction(fn, arg, { timeout: 5000 })
 const drawn = (t, n) => wait(t, (n) => document.querySelectorAll('#write svg.md-wave').length === n, n)
 const loaded = (t) => t.page.evaluate(() => performance.getEntriesByType('resource').map((x) => x.name.split('/').pop()).filter((x) => /^(wave-(?!source)|mermaid)/.test(x)))
@@ -56,11 +62,11 @@ await suite('waves', {}, {
     assert.ok(widths['一个相当长的中文信号名'] > 130)
   },
   'it takes the colours of the page, without being drawn again': async (t) => {
-    const look = () => t.page.evaluate(() => { const svg = document.querySelector('#write svg.md-wave'); return { ink: getComputedStyle(svg.querySelector('.w-line')).stroke, text: getComputedStyle(document.getElementById('write')).color, box: getComputedStyle(svg.querySelector('path[style*=box3]')).fill } })
+    const look = () => t.page.evaluate(() => { const svg = document.querySelector('#write svg.md-wave'); return { ink: getComputedStyle(svg.querySelector('.w-line:not(.w-arrow *)')).stroke, text: getComputedStyle(document.getElementById('write')).color, box: getComputedStyle(svg.querySelector('path[style*=box3]')).fill } })
     const day = await look()
     await t.page.evaluate(() => { document.querySelector('#write svg.md-wave').dataset.same = '1' })
     await set(t, { colorMode: 'dark' })
-    await wait(t, (c) => getComputedStyle(document.querySelector('#write svg.md-wave .w-line')).stroke !== c, day.ink)
+    await wait(t, (c) => getComputedStyle(document.querySelector('#write svg.md-wave .w-line:not(.w-arrow *)')).stroke !== c, day.ink)
     await t.page.waitForTimeout(400)
     const night = await look()
     for (const x of [day, night]) assert.equal(x.ink, x.text)
@@ -139,9 +145,7 @@ await suite('waves', {}, {
   },
   'the signals of a simulation become a diagram': async (t) => {
     const choose = (name) => t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: p ? [p] : [] }) }, name && join(t.work, name))
-    const body = ['#0', '0!', 'b0 "', '0#', '0$']
-    for (let k = 1; k < 400; k++) body.push('#' + k * 5, (k % 2) + '!', ...(k % 40 === 1 ? ['b' + (k >> 1).toString(2) + ' "'] : []), ...(k === 201 ? ['1#'] : k === 205 ? ['0#'] : []))
-    writeFileSync(join(t.work, 'tb.vcd'), '$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$var wire 8 " data [7:0] $end\n$scope module uut $end\n$var wire 1 # valid $end\n$var wire 1 $ idle $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n' + body.join('\n') + '\n')
+    writeFileSync(join(t.work, 'tb.vcd'), simulated())
     writeFileSync(join(t.work, 'no.vcd'), 'nothing')
     await t.load('前\n')
     await t.press('Control+End')
@@ -192,6 +196,38 @@ await suite('waves', {}, {
     await wait(t, () => !document.querySelector('.vcd'))
     assert.equal(await t.text(), text)
   },
+  'the states of a simulation get their names': async (t) => {
+    const body = ['#0', '0!', 'b0 "', 'b0 #', '0$']
+    for (let k = 1; k < 24; k++) body.push('#' + k * 5, (k % 2) + '!', ...(k === 5 ? ['b1 "', '1$'] : k === 11 ? ['b10 "', 'b101 #'] : k === 17 ? ['b0 "', '0$'] : []))
+    writeFileSync(join(t.work, 'fsm.vcd'), '$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$var reg 2 " state [1:0] $end\n$var wire 3 # count [2:0] $end\n$var wire 1 $ busy $end\n$upscope $end\n$enddefinitions $end\n' + body.join('\n') + '\n#120\n')
+    await t.app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, join(t.work, 'fsm.vcd'))
+    await t.load('前\n')
+    await t.press('Control+End')
+    void t.cmd('importVcd')
+    await t.page.locator('.vcd-drawing svg').waitFor()
+    const shown = (words) => wait(t, (words) => { const all = [...document.querySelectorAll('.vcd-drawing text')].map((x) => x.textContent); return words.every((w) => all.includes(w)) }, words)
+    // Those that were chosen last time may be remembered.
+    for (const name of ['state', 'count']) { await t.page.locator('.vcd-names label', { hasText: name }).locator('input').check() }
+    const field = t.page.locator('.vcd-states')
+    const chosen = t.page.getByLabel('状态名用在')
+    assert.equal(await chosen.isVisible(), false)
+    await field.fill('随便写的')
+    await wait(t, () => /没有认出状态名/.test(document.querySelector('.vcd').textContent))
+    await field.fill("localparam IDLE = 2'd0, READ = 2'd1,\n  DONE = 2'd2;")
+    await t.page.locator('.vcd-start').fill('0'); await t.page.locator('.vcd-fields [type=number]').fill('12')
+    await shown(['IDLE', 'READ', 'DONE'])
+    assert.match(await chosen.evaluate((x) => x.selectedOptions[0].textContent), /自动（state/)
+    await t.shot('waves-states')
+    // Somebody may mean another signal.
+    await chosen.selectOption({ label: 'count[2:0]' })
+    await wait(t, () => { const all = [...document.querySelectorAll('.vcd-drawing text')].map((x) => x.textContent); return !all.includes('READ') && all.includes('IDLE') })
+    await chosen.selectOption({ index: 0 })
+    await shown(['IDLE', 'READ', 'DONE'])
+    await t.page.locator('.vcd .primary').click()
+    await drawn(t, 1)
+    assert.match(await t.text(), /name: "state\[1:0\]", +wave: "[=.]+", data: \["IDLE", "READ", "DONE", "IDLE"\]/)
+    assert.match(await t.text(), /name: "count\[2:0\]", +wave: "[=.]+", data: \["0", "5"\]/)
+  },
   'the file of a simulation stays with the document': async (t) => {
     const kept = (...at) => join(t.work, ...at)
     const insert = async (name, way) => {
@@ -205,6 +241,7 @@ await suite('waves', {}, {
     }
     const named = async () => [...(await t.text()).matchAll(/^\/\/ (.*)$/gm)].map((m) => m[1])
     mkdirSync(kept('sub'), { recursive: true })
+    writeFileSync(kept('tb.vcd'), simulated())
     writeFileSync(kept('留底.md'), '# 留底\n')
     await t.page.evaluate((p) => window.__app.openPath(p), kept('留底.md'))
     await wait(t, () => /留底\.md$/.test(window.__app.file.path ?? ''))
@@ -325,7 +362,9 @@ await suite('waves', {}, {
     let s = await spot(0, 'DIN', 16.05 / 25)
     await go(s.x, s.y)
     await wait(t, () => document.querySelector('.w-cursor text'))
-    assert.deepEqual(await said(0), ['1', 'D1 → X', 'Q1 / Q2', '0', '16.2 ns'])
+    // What can be read in the drawing is only pointed at: levels and edges by dots, boxes by frames.
+    const signs = () => t.page.evaluate(() => ['circle', 'rect[rx="3"][height="20"]'].map((x) => document.querySelectorAll(`#write .w-cursor ${x}`).length))
+    assert.deepEqual([await said(0), await signs()], [['16.2 ns'], [4, 0]])
     // A click leaves it there and does not open the source.
     await t.page.mouse.down(); await t.page.mouse.up()
     assert.equal(await t.page.locator('.md-fences.md-editing').count(), 0)
@@ -352,6 +391,71 @@ await suite('waves', {}, {
     await t.page.mouse.move(5, 300)
     assert.equal(await t.page.locator('.w-cursor').count(), 0)
     assert.equal(await t.text(), text)
+  },
+  'what is measured can be taken along, written into the diagram, or enlarged': async (t) => {
+    const source = fence(TIMED).replace('{ signal', '// 我的注释\n{ signal')
+    // Not in the block of the step before, whose drawing would stay for a moment.
+    await t.load('甲'); await t.load('甲\n\n' + source + '\n乙')
+    await drawn(t, 1)
+    const text = await t.text()
+    const spot = (name, share) => t.page.evaluate(([name, share]) => {
+      const svg = document.querySelector('#write svg.md-wave')
+      svg.scrollIntoView({ block: 'center' })
+      const row = [...svg.querySelectorAll('text')].find((x) => x.textContent === name).getBoundingClientRect()
+      const grid = svg.querySelector('.w-grid').getBoundingClientRect()
+      return { x: grid.left + grid.width * share, y: (row.top + row.bottom) / 2 }
+    }, [name, share])
+    const click = async (name, share) => {
+      const { x, y } = await spot(name, share)
+      await t.page.mouse.move(x + 9, y); await t.page.mouse.move(x, y); await t.page.waitForTimeout(40); await t.page.mouse.move(x, y + 1)
+      // What reads the diagram is loaded at the first touch.
+      await t.page.locator('#write .w-cursor').waitFor({ state: 'attached' })
+      await t.page.mouse.down(); await t.page.mouse.up()
+      await t.page.waitForTimeout(450)
+    }
+    const measure = async () => { await click('DIN', 3 / 25); await click('CLK', 5 / 25) }
+    const press = async (id) => { const b = await t.page.locator(`#write [data-do=${id}]`).boundingBox(); await t.page.mouse.click(b.x + b.width / 2, b.y + b.height / 2) }
+    const clipboard = () => t.app.evaluate(async ({ clipboard }) => { const [x] = await clipboard.read(); return (await x.getType('text/plain')).text() })
+    await measure()
+    assert.deepEqual(await t.page.locator('#write [data-do] text').allTextContents(), ['放大这一段', '标成尺寸线', '复制'])
+    await t.press('Control+c')
+    assert.equal(await clipboard(), 'DIN D0 → CLK ↑：2 ns')
+    // What is selected in the text goes first.
+    await t.page.evaluate(() => window.__app.editor.view.dispatch(window.__app.editor.view.state.tr.setSelection(window.__app.editor.view.state.selection.constructor.create(window.__app.editor.view.state.doc, 1, 2))))
+    await t.press('Control+c')
+    assert.equal((await clipboard()).trim(), '甲')
+    await t.caret('甲')
+    await press('span')
+    await wait(t, () => !document.querySelector('.w-cursor'))
+    assert.equal(await t.text(), text.replace('typ: 5 } ]', 'typ: 5 }, { from: "DIN edge 1", to: "CLK rise 2" } ]'))
+    const marked = (is) => wait(t, (is) => [...document.querySelectorAll('#write svg.md-wave text')].some((x) => x.textContent === '2 ns') === is, is)
+    await marked(true)
+    await t.press('Control+z')
+    assert.equal(await t.text(), text)
+    await marked(false)
+    await measure()
+    await press('zoom')
+    await wait(t, () => document.querySelector('#write .w-frame'))
+    assert.equal(await t.text(), text.replace('time: true } }', 'time: true },\n  zoom: ["2.9ns", "5.1ns"] }'))
+    // The enlarged part is measured as well, more finely.
+    const below = await t.page.evaluate(() => { const rows = [...document.querySelectorAll('#write svg.md-wave text')].filter((x) => x.textContent === 'CLK').map((x) => x.getBoundingClientRect()); const g = document.querySelectorAll('#write .w-grid')[1].getBoundingClientRect(); return { x: g.left + g.width * .314, y: rows[1].top + rows[1].height / 2 } })
+    await t.page.mouse.move(below.x + 5, below.y); await t.page.mouse.move(below.x, below.y)
+    await wait(t, () => /^\d\.\d\d+ ns$/.test(document.querySelector('.w-cursor text')?.textContent ?? ''))
+    await t.shot('waves-zoom')
+    await t.press('Control+z')
+    assert.equal(await t.text(), text)
+    // In the reading mode it can only be copied, and there from the figure by itself.
+    await t.cmd('readingMode')
+    await t.page.locator('#write svg.md-wave').click()
+    await wait(t, () => !document.getElementById('figure').hidden && document.querySelector('.figure-place').shadowRoot.querySelector('svg'))
+    const large = (name, share) => t.page.evaluate(([name, share]) => { const svg = document.querySelector('.figure-place').shadowRoot.querySelector('svg'); const row = [...svg.querySelectorAll('text')].find((x) => x.textContent === name).getBoundingClientRect(); const grid = svg.querySelector('.w-grid').getBoundingClientRect(); return { x: grid.left + grid.width * share, y: (row.top + row.bottom) / 2 } }, [name, share])
+    for (const [name, share] of [['DIN', 3 / 25], ['CLK', 5 / 25]]) { const { x, y } = await large(name, share); await t.page.mouse.move(x + 9, y); await t.page.mouse.move(x, y); await t.page.waitForTimeout(40); await t.page.mouse.move(x, y + 1); await t.page.mouse.down(); await t.page.mouse.up(); await t.page.waitForTimeout(100) }
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelector('.figure-place').shadowRoot.querySelectorAll('[data-do] text')].map((x) => x.textContent)), ['复制'])
+    await t.app.evaluate(({ clipboard, ClipboardItem }) => clipboard.write([new ClipboardItem({ 'text/plain': '-' })]))
+    await t.press('Control+c')
+    assert.equal(await clipboard(), 'DIN D0 → CLK ↑：2 ns')
+    assert.equal(await t.text(), text)
+    await t.press('Escape'); await t.press('Escape'); await t.press('Escape')
   },
   'it can be switched off, and is code then': async (t) => {
     await t.load(fence(WAVE) + '\n' + fence('graph LR\n  A --> B', 'mermaid'))

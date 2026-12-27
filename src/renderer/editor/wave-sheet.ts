@@ -2,10 +2,12 @@
 import tspan from 'tspan'
 import { tr } from '../../shared/i18n'
 import { clean } from '../../shared/time'
+import { drawArrows, type Mark, marksOf, pairFor } from './wave-arrows'
 import { countOf, type Plan } from './wave-read'
-import { arrow, aside, type Attrs, type Brick, clipped, type Drawing, dress, fitted, halfway, pairOf, plain, railOf, round, scaleOf, type Tag, tiesOf, isTag, tone, widthOf, write } from './wave-parts'
+import { aside, type Attrs, type Brick, type Drawing, dress, fitted, isCount, isCut, plain, railOf, round, scaleOf, type Tag, tiesOf, isTag, tone, widthOf, write } from './wave-parts'
+import { boxAt, holdLanes, Room, WEIGHTS, wordsIn } from './wave-room'
 import { lanesOf, type Wave } from './wave-source'
-import { type Change, isShown, type Point, type Span, type TimedLane, type Timeline, timeline } from './wave-time'
+import { type Band, type Change, isShown, type Point, realOf, type Span, type TimedLane, type Timeline, timeline, wordsOf } from './wave-time'
 
 /** A row, and where high, the middle and low are in it. Spans have rows of their own below the signal. */
 const [ROW, HIGH, MIDDLE, LOW, SPAN] = [30, 5, 15, 25, 21]
@@ -35,7 +37,7 @@ function hatch(shape: Spot[]): string {
 }
 
 /** The waves of one signal, from its changes. */
-function laneOf({ changes, gaps }: TimedLane, end: number, X: (t: number) => number, y: number, gap: Brick[]): Tag[] {
+function laneOf({ changes, gaps }: TimedLane, end: number, X: (t: number) => number, y: number, gap: Brick[], torn: number[]): Tag[] {
   const paths: Record<string, string> = { doubt: '', hatch: '', dash: '', line: '', ink: '' }
   const fills = new Map<string, string>()
   const words: Tag[] = []
@@ -76,7 +78,10 @@ function laneOf({ changes, gaps }: TimedLane, end: number, X: (t: number) => num
     const shape: Spot[] = [...tip(before, a, -s), [a + s, high], [b - e, high], ...tip(after, b, e), [b - e, low], [a + s, low]]
     if (p.state === 'x') paths.hatch += hatch(shape)
     else { const fill = tone(p.state === '=' ? 'paper' : 'box' + p.state); fills.set(fill, (fills.get(fill) ?? '') + line(...shape) + 'Z') }
-    if (p.text !== undefined && b - a > 6) words.push(fitted(['text', { x: round((a + b) / 2), y: middle + 5, 'text-anchor': 'middle', 'xml:space': 'preserve' }, ...said(p.text)], b - a - 6))
+    if (p.text === undefined) return
+    const at = wordsIn(a, b, widthOf(wordsOf(p.text)), [...torn, ...gaps].map(X))
+    if (p.begin && isCut(p.text, at.room - 6)) (p.begin as Change).cut = true
+    if (at.room > 6) words.push(fitted(['text', { x: round(at.middle), y: middle + 5, 'text-anchor': 'middle', 'xml:space': 'preserve' }, ...said(p.text)], at.room - 6))
   })
   return [
     ...[...fills].map(([fill, d]): Tag => ['path', { style: `fill:${fill}`, d }]),
@@ -104,37 +109,51 @@ const fits = (row: Held[] | undefined, own: Held[]) => !row?.some(([c, d, r]) =>
 const rowFor = (rows: Held[][], own: Held[]) => { const i = rows.findIndex((r) => fits(r, own)); return i < 0 ? rows.length : i }
 const hold = (rows: Held[][], own: Held[], i = rowFor(rows, own)) => { (rows[i] ??= []).push(...own); return i }
 
-/** The time at each line of the cells: as it is if a cell is a round length of time, otherwise to a thousandth of a cell. */
-function momentsOf({ cycle }: Timeline, from: number, count: number): string[] {
-  const places = Math.max(...[cycle, from * cycle].map((v) => String(clean(v, 12)).split('.')[1]?.length ?? 0))
-  const kept = places <= 4 ? places : Math.min(places, Math.max(0, 3 - Math.floor(Math.log10(cycle))))
-  return Array.from({ length: count }, (_v, i) => String(Number(((from + i) * cycle).toFixed(kept))))
+const decimals = (v: number): number => String(clean(v, 12)).split('.')[1]?.length ?? 0
+/** The time at some places: as it is if a cell is a round length of time, otherwise to a thousandth of a cell. `step`: how far they are from each other if that is less than a cell. */
+function momentsOf({ cycle, breaks }: Timeline, places: number[], step = 1): string[] {
+  const real = places.map((t) => realOf(breaks, t) * cycle)
+  const digits = Math.max(0, ...[cycle, ...real.slice(0, 1), ...breaks.map((b) => b.skip * cycle)].map(decimals))
+  const kept = Math.max(step < 1 ? decimals(step * cycle) : 0, digits <= 4 ? digits : Math.min(digits, Math.max(0, 3 - Math.floor(Math.log10(cycle)))))
+  return real.map((v) => String(Number(v.toFixed(kept))))
 }
 
-const SHAPES: Record<string, (dx: number, dy: number) => string> = {
-  '~': (x, y) => `c${0.7 * x} 0 ${0.3 * x} ${y} ${x} ${y}`, '-~': (x, y) => `c${0.7 * x} 0 ${x} ${y} ${x} ${y}`, '~-': (x, y) => `c0 0 ${0.3 * x} ${y} ${x} ${y}`,
-  '-|': (x, y) => `l${x} 0 0 ${y}`, '|-': (x, y) => `l0 ${y} ${x} 0`, '-|-': (x, y) => `l${x / 2} 0 0 ${y} ${x / 2} 0`
-}
+/** Half of the room between the two lines where time has been left out. */
+const TORN = 4.5
+/** Of the lines that lead from the whole to its enlarged part. */
+const LEAD = 26
+
+/** One view of the signals: all of them, or a part once more, enlarged. */
+interface View { t: Timeline; cell: number; /** Where it begins. */ x: number; spans: Span[]; marks: Mark[]; bands: Band[]; /** Which signals are in it. */ shown: number[]; /** What of it is enlarged below. */ frame: [number, number] | null }
+interface Placed { plan: Plan; top: number; bottom: number; frame: [number, number] | null }
 
 export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; plan: Plan } {
   const t = timeline(w)
+  const near = t.zoom && timeline(w, t.zoom)
   const config = w.config ?? {}
-  kept = { parts, step: 0, label: 0, named: new Set([...t.nodes.keys()].filter((c) => c === c.toLowerCase())) }
-  const cells = t.to - t.from
-  const shown = t.spans.filter((s) => isShown(s, t))
-  // The first line between two cells, which the part that is shown need not begin with.
-  const first = Math.ceil(t.from - 1e-9)
-  const lines = Math.floor(t.to - first + 1e-9) + 1
+  kept = { parts, step: 0, label: 0 }
+  const letters = [...t.nodes].filter(([c]) => c === c.toLowerCase())
+  const marks = marksOf(w.edge, t.nodes)
   const narrow = { narrow: 0.5, narrower: 0.25, narrowerer: 0.125 }[String(config.skin)] ?? 1
-  // Unless somebody says how wide, a few cells take the room there is, many of them share it, and what is short gets enough to be seen.
-  const least = Math.max(16, Math.min(40, 760 / cells))
-  const needed = Math.max(least, Math.min(110, 400 / cells), ...t.lanes.map(({ changes }) => {
-    const lengths = changes.slice(1, -1).map((c, i) => [changes[i + 2].at - c.at, c.text === undefined ? 9 : 30])
-    return Math.max(0, ...lengths.map(([long, room]) => (long > 0 ? room / long : 0)))
-  }), Math.min(620 / cells, 44 / Math.min(...shown.map((s) => Math.abs(s.to.x - s.from.x)).filter((x) => x > 0.02))))
-  const cell = Number(config.hscale) > 0 ? 40 * narrow * Math.min(100, Number(config.hscale)) : narrow * Math.max(least, Math.min(needed, 1400 / cells))
-  const X = (at: number) => (at - t.from) * cell
-  const width = X(t.to)
+  // What is measured inside the enlarged part is measured there.
+  const isNear = (x: { from: Point; to: Point }) => !!near && [x.from.x, x.to.x].every((at) => at >= near.from - 1e-9 && at <= near.to + 1e-9)
+  const [spans, arrows, bands] = [t.spans.filter((s) => isShown(s, t)), marks.filter((m) => isShown(m, t)), t.bands].map((list) => [list.filter((x) => !isNear({ from: x.from, to: x.to ?? x.from })), list.filter((x) => isNear({ from: x.from, to: x.to ?? x.from }))]) as [[Span[], Span[]], [Mark[], Mark[]], [Band[], Band[]]]
+  const listed = [...spans[0], ...spans[1]]
+  // An arrow and a span from and to the same edges speak of the same, and have the same colour.
+  const tie = tiesOf([...listed, ...arrows[0], ...arrows[1]].map(pairFor))
+
+  /** Unless somebody says how wide, a few cells take the room there is, many of them share it, and what is short gets enough to be seen. */
+  const cellFor = (t: Timeline, own: Span[]) => {
+    const cells = t.to - t.from
+    const least = Math.max(16, Math.min(40, 760 / cells))
+    const needed = Math.max(least, Math.min(110, 400 / cells), ...t.lanes.map(({ changes }) => {
+      const lengths = changes.slice(1, -1).map((c, i) => [changes[i + 2].at - c.at, c.text === undefined ? 9 : 30])
+      return Math.max(0, ...lengths.map(([long, room]) => (long > 0 ? room / long : 0)))
+    }), Math.min(620 / cells, 44 / Math.min(...own.map((s) => Math.abs(s.to.x - s.from.x)).filter((x) => x > 0.02))))
+    return Math.max(least, Math.min(needed, 1400 / cells))
+  }
+  const cell = narrow * (Number(config.hscale) > 0 ? 40 * Math.min(100, Number(config.hscale)) : cellFor(t, spans[0]))
+  const width = (t.to - t.from) * cell
   let [left, right] = [-4, width + 4]
   const see = (a: number, b: number) => { left = Math.min(left, a); right = Math.max(right, b) }
 
@@ -149,164 +168,218 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
     out.push(text(width / 2, y + 17, said(words), { 'text-anchor': 'middle', class: up ? 'w-title' : 'w-foot' }))
     y += up ? 28 : 24
   }
-  const scale = (side: Wave['head'], up: boolean) => {
-    if (!side) return
-    const all: Tag[] = []
-    const put = (labels: string[], shift: number, every = 1) => labels.forEach((l, i) => { const at = i + shift; if (l && at >= t.from - 1e-9 && at <= t.to + 1e-9 && i % every === 0) { all.push(text(X(at), y + 12, escaped(l), { 'text-anchor': 'middle' })); see(X(at) - widthOf(l) / 2, X(at) + widthOf(l) / 2) } })
-    const every = Math.max(1, Math.round(Number(side.every) || 1))
-    if (side.time && t.cycle) {
-      const count = lines - 1
-      const labels = momentsOf(t, first, lines)
-      const widest = Math.max(...labels.map((l) => l.length))
-      const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((n) => n * cell >= widthOf('0'.repeat(widest)) + 14) ?? 1000
-      put(labels.map((l, i) => l + (i + step > count ? ' ' + t.unit : '')), first, step)
-    } else put(scaleOf(side.tick, lines, first, every), first)
-    const between = Math.floor(t.from)
-    put(scaleOf(side.tock, Math.ceil(t.to) - between, between, every), between + 0.5)
-    if (!all.length) return
-    out.push(['g', { class: 'muted' }, ...all])
-    y += up ? 18 : 20
-  }
-  caption(w.head?.text, true)
-  scale(w.head, true)
 
-  // What is marked has its words above the signals.
-  const above: Held[][] = []
-  const marked = t.bands.map((b) => {
-    const [a, z] = [X(Math.min(b.from.x, b.to?.x ?? b.from.x)), X(Math.max(b.from.x, b.to?.x ?? b.from.x))]
-    const half = widthOf(b.text, SMALL) / 2
-    const row = b.text ? hold(above, [[(a + z) / 2 - half, (a + z) / 2 + half, 8]]) : 0
-    if (b.text) see((a + z) / 2 - half, (a + z) / 2 + half)
-    return { ...b, a, z, row }
-  })
-  const labels = y
-  y += above.length * 17
-  const top = y
+  const panel = ({ t, cell, x: start, spans: own, marks, bands, shown, frame }: View, sides: { side: Wave['head']; up: boolean }[]): Placed => {
+    const X = (at: number) => start + (at - t.from) * cell
+    const end = X(t.to)
+    const torn = t.breaks.filter((b) => b.at > t.from && b.at < t.to)
+    const isTorn = (a: number, b: number) => torn.some((x) => X(x.at) + TORN + 2 > a && X(x.at) - TORN - 2 < b)
+    // The first line between two cells, which the part that is shown need not begin with.
+    const first = Math.ceil(t.from - 1e-9)
+    const lines = Array.from({ length: Math.max(0, Math.floor(t.to - first + 1e-9) + 1) }, (_v, i) => first + i)
+    let grid = lines
+    const scale = (side: Wave['head'], up: boolean) => {
+      if (!side) return
+      const all: Tag[] = []
+      const put = (at: number, words: string) => {
+        const half = widthOf(words) / 2
+        if (!words || at < t.from - 1e-9 || at > t.to + 1e-9 || isTorn(X(at) - half, X(at) + half)) return
+        all.push(text(X(at), y + 12, escaped(words), { 'text-anchor': 'middle' }))
+        see(X(at) - half, X(at) + half)
+      }
+      const every = Math.max(1, Math.round(Number(side.every) || 1))
+      if (side.time && t.cycle) {
+        // Of less than two cells the time in between is what one wants to know.
+        const wide = (list: string[]) => widthOf('0'.repeat(Math.max(1, ...list.map((l) => l.length)))) + 14
+        let fine = 1
+        if (lines.length < 3 && frame === null && t.to - t.from < 3) {
+          const least = wide(momentsOf(t, [t.from, t.to]).map((l) => l.slice(0, 7))) * 1.4 / cell * t.cycle
+          const ten = 10 ** Math.floor(Math.log10(least))
+          const step = [1, 2, 5, 10].map((n) => n * ten).find((s) => s >= least)! / t.cycle
+          fine = step
+          grid = Array.from({ length: Math.floor(t.to / step + 1e-9) - Math.ceil(t.from / step - 1e-9) + 1 }, (_v, i) => (Math.ceil(t.from / step - 1e-9) + i) * step)
+        }
+        const labels = momentsOf(t, grid, fine)
+        const step = grid === lines ? [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((n) => n * cell >= wide(labels)) ?? 1000 : 1
+        labels.forEach((l, i) => { if (i % step === 0) put(grid[i], l + (i + step > labels.length - 1 ? ' ' + t.unit : '')) })
+      } else {
+        // Numbers go on after what has been left out, words do not.
+        const label = (value: unknown, at: number) => scaleOf(value, 1, isCount(value) ? Math.round(realOf(t.breaks, at) * 1e6) / 1e6 : at, every)[0] ?? ''
+        for (const at of lines) put(at, label(side.tick, at))
+        for (let at = Math.floor(t.from); at < t.to; at++) put(at + 0.5, label(side.tock, at))
+      }
+      if (!all.length) return
+      out.push(['g', { class: 'muted' }, ...all])
+      y += up ? 18 : 20
+    }
+    const begin = y
+    for (const { side, up } of sides) if (up) scale(side, true)
 
-  // Where each signal stands, with the rows for spans that end at it.
-  const below = t.lanes.map((): Held[][] => [])
-  const spans = shown.map((s, _i, all) => {
-    const own = Math.max(s.from.lane ?? -1, s.to.lane ?? -1)
-    const lane = own < 0 ? t.lanes.length - 1 : own
-    const ends = [X(s.from.x), X(s.to.x)].sort((p, q) => p - q)
-    const [a, b] = [Math.max(0, ends[0]), Math.min(width, ends[1])]
-    // Where it goes on out of the part that is shown it has no tip.
-    const open = [a - ends[0] > 0.01, ends[1] - b > 0.01]
-    const words = label(s, config.table !== false)
-    const wide = long(words, SMALL)
-    const inside = b - a >= wide + 30
-    const tight = b - a < 17
-    const past = tight ? 17 : 5
-    // Two that meet at an edge may share a row. The words go to the side on which they need no row more.
-    const ways = (inside ? [(a + b) / 2] : [b + past + wide / 2, a - past - wide / 2]).map((middle) => {
-      const own: Held[] = [[a, b, -0.5], [middle - wide / 2, middle + wide / 2, inside ? -0.5 : 5], ...(tight ? [[a - 14, a, 3], [b, b + 14, 3]] as Held[] : [])]
-      // Setup and hold meet at the clock, and each is named on its own side.
-      const other = middle > b && all.some((o) => o !== s && Math.abs(X(Math.min(o.from.x, o.to.x)) - b) < 1)
-      return { middle, own, other, row: rowFor(below[lane], own), out: middle + wide / 2 > width + 4 || middle - wide / 2 < 0 }
+    // What is marked has its words above the signals, and so has the time that is left out if no scale tells it.
+    const above: Held[][] = []
+    const over = (words: string, a: number, z: number) => {
+      const half = widthOf(words, SMALL) / 2
+      if (words) see((a + z) / 2 - half, (a + z) / 2 + half)
+      return words ? hold(above, [[(a + z) / 2 - half, (a + z) / 2 + half, 8]]) : 0
+    }
+    const told = sides.some(({ side }) => side && (side.time && t.cycle || isCount(side.tick) && torn.every((b) => Number.isInteger(b.skip))))
+    const gone = torn.map((b) => ({ ...b, row: told ? 0 : over(b.text, X(b.at), X(b.at)) }))
+    const marked = bands.map((b) => {
+      const [a, z] = [X(Math.min(b.from.x, b.to?.x ?? b.from.x)), X(Math.max(b.from.x, b.to?.x ?? b.from.x))]
+      return { ...b, a, z, row: over(b.text, a, z) }
     })
-    const way = ways.toSorted((p, q) => p.row - q.row || Number(p.out) - Number(q.out) || Number(p.other) - Number(q.other))[0]
-    hold(below[lane], way.own, way.row)
-    for (const [p, q] of way.own) see(p, q)
-    return { s, a, b, open, words, middle: way.middle, tight, lane, row: way.row }
-  })
-  const rows = t.lanes.map((_l, i) => { const at = y; y += ROW + (below[i].length ? below[i].length * SPAN + 4 : 0); return at })
-  const bottom = y
-  if (config.marks !== false) back.push(['path', { class: 'w-grid', d: Array.from({ length: lines }, (_v, i) => line([X(first + i), top], [X(first + i), bottom])).join('') }])
-  for (const m of marked) {
-    if (m.to) back.unshift(['rect', { class: 'w-band', x: round(m.a), y: top, width: round(Math.max(1, m.z - m.a)), height: bottom - top, ...(m.colour && { style: `fill:${tone('box' + m.colour)}` }) }])
-    else back.push(['path', { class: 'w-moment', d: line([m.a, top - 2], [m.a, bottom]) }])
-    if (m.text) front.push(text((m.a + m.z) / 2, labels + m.row * 17 + 12, escaped(m.text), { 'text-anchor': 'middle', class: 'w-note' }))
+    const labels = y
+    y += above.length * 17
+    const top = y
+
+    // Where each signal stands, with the rows for spans that end at it.
+    const place = new Map(shown.map((lane, i) => [lane, i]))
+    const below = shown.map((): Held[][] => [])
+    const measured = own.map((s) => {
+      const last = Math.max(place.get(s.from.lane ?? -1) ?? -1, place.get(s.to.lane ?? -1) ?? -1)
+      const lane = last < 0 ? shown.length - 1 : last
+      const ends = [X(s.from.x), X(s.to.x)].sort((p, q) => p - q)
+      const [a, b] = [Math.max(start, ends[0]), Math.min(end, ends[1])]
+      // Where it goes on out of the part that is shown it has no tip.
+      const open = [a - ends[0] > 0.01, ends[1] - b > 0.01]
+      const words = label(s, config.table !== false)
+      const wide = long(words, SMALL)
+      const inside = b - a >= wide + 30
+      const tight = b - a < 17
+      const past = tight ? 17 : 5
+      // In the middle, unless time has been left out there.
+      const middles = [0.5, ...[0.1, 0.2, 0.3, 0.4].flatMap((d) => [0.5 - d, 0.5 + d])].map((share) => a + (b - a) * share).filter((m) => m - wide / 2 > a + 12 && m + wide / 2 < b - 12)
+      const middle = middles.find((m) => !isTorn(m - wide / 2, m + wide / 2)) ?? (a + b) / 2
+      // Two that meet at an edge may share a row. The words go to the side on which they need no row more.
+      const ways = (inside ? [middle] : [b + past + wide / 2, a - past - wide / 2]).map((middle) => {
+        const held: Held[] = [[a, b, -0.5], [middle - wide / 2, middle + wide / 2, inside ? -0.5 : 5], ...(tight ? [[a - 14, a, 3], [b, b + 14, 3]] as Held[] : [])]
+        // Setup and hold meet at the clock, and each is named on its own side.
+        const other = middle > b && own.some((o) => o !== s && Math.abs(X(Math.min(o.from.x, o.to.x)) - b) < 1)
+        return { middle, held, other, row: rowFor(below[lane], held), out: middle + wide / 2 > end + 4 || middle - wide / 2 < start || !inside && isTorn(middle - wide / 2, middle + wide / 2) }
+      })
+      const way = ways.toSorted((p, q) => p.row - q.row || Number(p.out) - Number(q.out) || Number(p.other) - Number(q.other))[0]
+      hold(below[lane], way.held, way.row)
+      for (const [p, q] of way.held) see(p, q)
+      return { s, a, b, open, words, middle: way.middle, tight, lane, row: way.row }
+    })
+    const rows = shown.map((_l, i) => { const at = y; y += ROW + (below[i].length ? below[i].length * SPAN + 4 : 0); return at })
+    const bottom = y
+    const rowOf = (lane: number) => rows[place.get(lane)!]
+    if (config.marks !== false) back.push(['path', { class: 'w-grid', d: grid.map((at) => line([X(at), top], [X(at), bottom])).join('') }])
+    for (const m of marked) {
+      if (m.to) back.unshift(['rect', { class: 'w-band', x: round(m.a), y: top, width: round(Math.max(1, m.z - m.a)), height: bottom - top, ...(m.colour && { style: `fill:${tone('box' + m.colour)}` }) }])
+      else back.push(['path', { class: 'w-moment', d: line([m.a, top - 2], [m.a, bottom]) }])
+      if (m.text) front.push(text((m.a + m.z) / 2, labels + m.row * 17 + 12, escaped(m.text), { 'text-anchor': 'middle', class: 'w-note' }))
+    }
+    if (frame) back.unshift(['rect', { class: 'w-frame', x: round(X(frame[0])), y: top - 3, width: round(Math.max(2, X(frame[1]) - X(frame[0]))), height: bottom - top + 6 }])
+
+    const gap = torn.length ? [] : parts.get('gap') ?? []
+    shown.forEach((lane, i) => {
+      const l = t.lanes[lane]
+      if (l.changes[0].state) out.push(['g', {}, ...laneOf(l, t.to, X, rows[i], gap, torn.map((b) => b.at))])
+      for (const r of l.rails) out.push(railOf(r.colour, r.above, X(r.from), X(r.to), rows[i] + MIDDLE))
+    })
+
+    // From an edge down to the span that is measured from it.
+    const room = new Room()
+    const lanes = shown.map((lane) => t.lanes[lane])
+    holdLanes(room, lanes, rows.map((r) => r + MIDDLE), X, t.to, torn.map((b) => b.at))
+    const foot = ({ x, lane }: Point, to: number) => {
+      if (x < t.from - 1e-9 || x > t.to + 1e-9) return ''
+      const upright = lane !== null && t.lanes[lane].changes.some((c) => Math.abs(c.at - x) < 1e-9 && c.sharp)
+      const from = lane === null || !place.has(lane) ? to - 12 : rowOf(lane) + (upright ? LOW : MIDDLE)
+      room.hold([X(x) - 1, from, X(x) + 1, to + 5], WEIGHTS.line)
+      return line([X(x), from], [X(x), to + 5])
+    }
+    const tip = (x: number, at: number, way: 1 | -1) => line([x, at], [x - 7 * way, at - 3], [x - 7 * way, at + 3]) + 'Z'
+    const levelOf = ({ lane, row }: { lane: number; row: number }) => rows[lane] + ROW + row * SPAN + SPAN / 2 + 1
+    // Behind the signals, so that they cross no words. Where two spans have one in common, the shorter part is on top, in its own colour.
+    for (const x of measured.toSorted((p, q) => levelOf(q) - levelOf(p))) {
+      const { s } = x
+      const at = levelOf(x)
+      back.push(['g', { class: ((s.wrong ? 'w-wrong' : '') + tie(pairFor(s))).trim() }, ['path', { class: 'w-foot-line', d: foot(s.from, at) + foot(s.to, at) }]])
+    }
+    for (const { s, a, b, open: [before, after], words, middle, tight, lane, row } of measured) {
+      const at = levelOf({ lane, row })
+      const [l, r] = [before ? 0 : 5, after ? 0 : 5]
+      out.push(['g', { class: (s.wrong ? 'w-arrow w-wrong' : 'w-arrow') + tie(pairFor(s)) }, ...(s.wrong ? [['title', {}, ...escaped(s.wrong).map(plain)]] : []),
+        ['path', { class: 'w-line', d: tight ? (before ? line([a, at], [b, at]) : line([a - 14, at], [a - 5, at])) + (after ? line([a, at], [b, at]) : line([b + 5, at], [b + 14, at])) : line([a + l, at], [b - r, at]) }],
+        ['path', { class: 'w-head', d: (before ? '' : tip(a, at, tight ? 1 : -1)) + (after ? '' : tip(b, at, tight ? -1 : 1)) }]])
+      // No halo of its own for each letter here: that of the subscript would cover the letter before.
+      const wide = long(words, SMALL)
+      front.push(['g', { class: s.wrong ? 'w-bad' : 'w-said' + tie(pairFor(s)) }, ['rect', { class: 'w-blank', x: round(middle - wide / 2 - 3), y: round(at - 7), width: round(wide + 6), height: 14 }], text(middle, at + 4, escaped(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
+      room.hold(boxAt(middle, at, wide + 6, 14), WEIGHTS.words)
+      room.hold([a - (tight ? 14 : 0), at - 3, b + (tight ? 14 : 0), at + 3], WEIGHTS.line)
+    }
+
+    const isIn = (p: Point) => place.has(p.lane!)
+    const moved = (p: Point): Point => ({ x: p.x, lane: place.get(p.lane!)! })
+    const drawn = marks.filter((m) => isIn(m.from) && isIn(m.to))
+    // Its letter is where the arrows are that name it. One that is in none stands in the first view.
+    const used = new Set(drawn.flatMap((m) => [m.mark.at(0)!, m.mark.at(-1)!]))
+    const elsewhere = new Set((near ? arrows.flat() : []).flatMap((m) => [m.mark.at(0)!, m.mark.at(-1)!]))
+    const named = w.edge?.length ? letters.filter(([name, p]) => p.x >= t.from && p.x <= t.to && isIn(p) && (used.has(name) || frame === null && near === null || !elsewhere.has(name) && frame !== null)) : []
+    const places = new Map(drawn.map((m) => [m, { ...m, from: moved(m.from), to: moved(m.to) }]))
+    const own_ = drawArrows([...places.values()], named.map(([name, p]) => [name, moved(p)]), { lanes, rows: rows.map((r) => r + MIDDLE), X, left: start, right: end, top: begin ? top - 12 : top, bottom: bottom + 8, room },
+      (words) => { const content = said(words); return { content, width: widthOf(plain(['tspan', ...content]), SMALL) } }, (() => { const colour = new Map([...places].map(([m, p]) => [pairFor(p), tie(pairFor(m))])); return (key: string) => colour.get(key) ?? '' })())
+    back.push(...own_.back)
+
+    // Names, and what holds a group of them together.
+    lanes.forEach((l, i) => { if (l.lane.name !== undefined) out.push(text(start - 10, rows[i] + MIDDLE + 5, said(l.lane.name), { 'text-anchor': 'end' })) })
+    const wide = Math.max(0, ...lanes.map((l) => widthOf(l.name === '' ? '' : plain(['tspan', ...said(l.lane.name)]))))
+    see(start - wide - 12, start)
+    const groups = groupsOf(w.signal!).map((g) => ({ ...g, own: shown.flatMap((lane, i) => (lane >= g.first && lane <= g.last ? [i] : [])) })).filter((g) => g.own.length)
+    const deepest = Math.max(0, ...groups.map((g) => g.level))
+    for (const g of groups) {
+      const x = start - wide - 18 - (deepest - g.level) * 25
+      const [a, b] = [rows[g.own[0]] + 4, (rows[g.own.at(-1)! + 1] ?? bottom) - 4]
+      out.push(['path', { class: 'w-group', d: `M${round(x)} ${a}c-3 0-5 2-5 5V${b - 5}c0 3 2 5 5 5` }])
+      if (g.name !== undefined) out.push(aside(text(0, 0, said(g.name), { 'text-anchor': 'middle' }), x - 11, (a + b) / 2, b - a))
+      see(x - 24, 0)
+    }
+    for (const { side, up } of sides) if (!up) scale(side, false)
+    // Through everything that goes on in time, but not through what is said about it.
+    const until = sides.some(({ up, side }) => !up && side) ? y - 4 : bottom + 3
+    for (const g of gone) {
+      const n = Math.max(2, Math.round((until - begin) / 24) * 2)
+      const step = (until - begin) / n
+      const side = (dx: number, down: boolean) => Array.from({ length: n }, (_v, k) => { const i = down ? k : n - k; const bend = (i % 2 === (down ? 0 : 1) ? 3 : -3); return `c${bend} ${round(step * (down ? 0.35 : -0.35))} ${bend} ${round(step * (down ? 0.65 : -0.65))} 0 ${round(down ? step : -step)}` }).join('')
+      const x = X(g.at)
+      out.push(['g', { class: 'w-torn' }, ['title', tr(`省略 ${g.text}`, `${g.text} left out`)], ['path', { class: 'w-blank', d: `M${round(x - TORN)} ${round(begin)}${side(0, true)}h${2 * TORN}${side(0, false)}Z` }], ['path', { class: 'w-tear', d: `M${round(x - TORN)} ${round(begin)}${side(0, true)}M${round(x + TORN)} ${round(begin)}${side(0, true)}` }]])
+      if (!told) front.push(text(x, labels + g.row * 17 + 12, escaped(g.text), { 'text-anchor': 'middle', class: 'w-note', style: `fill:${tone('soft')}` }))
+    }
+    front.push(...own_.front)
+    return { top, bottom, frame: frame && [X(frame[0]), X(frame[1])], plan: { lanes, from: t.from, to: t.to, x: start, cell, rows: rows.map((r) => r + MIDDLE), count: countOf(w.head?.tick ?? w.foot?.tick, t.from, t.cycle, t.unit), breaks: t.breaks } }
   }
 
-  const gap = parts.get('gap') ?? []
-  t.lanes.forEach((l, i) => {
-    if (l.changes[0].state) out.push(['g', {}, ...laneOf(l, t.to, X, rows[i], gap)])
-    for (const r of l.rails) out.push(railOf(r.colour, r.above, X(r.from), X(r.to), rows[i] + MIDDLE))
-  })
-
-  const arrows = (w.edge ?? []).flatMap((e) => {
-    const [, mark, words] = /^\s*(\S+)\s*(.*)$/s.exec(typeof e === 'string' ? e : '') ?? []
-    const [from, to] = [t.nodes.get(mark?.at(0) ?? ''), t.nodes.get(mark?.at(-1) ?? '')]
-    return from && to && isShown({ from, to }, t) ? [{ mark, words, from, to }] : []
-  })
-  // An arrow and a span from and to the same edges speak of the same, and have the same colour.
-  const pair = ({ from, to }: { from: Point; to: Point }) => { const name = ({ x, lane }: Point) => `${Math.round(x * 1e4)}/${lane}`; return pairOf(name(from), name(to)) }
-  const tie = tiesOf([...shown, ...arrows].map(pair))
-  // From an edge down to the span that is measured from it.
-  const foot = ({ x, lane }: Point, to: number) => {
-    if (x < t.from - 1e-9 || x > t.to + 1e-9) return ''
-    if (lane === null) return line([X(x), to - 12], [X(x), to + 5])
-    const upright = t.lanes[lane].changes.some((c) => Math.abs(c.at - x) < 1e-9 && c.sharp)
-    return line([X(x), rows[lane] + (upright ? LOW : MIDDLE)], [X(x), to + 5])
+  caption(w.head?.text, true)
+  const everyone = t.lanes.map((_l, i) => i)
+  const whole = panel({ t, cell, x: 0, spans: spans[0], marks: arrows[0], bands: bands[0], shown: everyone, frame: near && [near.from, near.to] }, [{ side: w.head, up: true }, { side: w.foot, up: false }])
+  if (near) {
+    // Signals that stand still there and of which nothing is said only take room.
+    const about = new Set([...spans[1], ...arrows[1]].flatMap((x) => [x.from.lane, x.to.lane]))
+    const moving = everyone.filter((i) => about.has(i) || near.lanes[i].changes.length > 1)
+    const cells = near.to - near.from
+    const most = Math.max(480, width)
+    const large = Math.max(most, width / (t.to - t.from) * cells * 1.5) / cells
+    const start = Math.max(0, (width - large * cells) / 2)
+    const [a, b] = whole.frame!
+    const [from, to] = [whole.bottom + 3, whole.bottom + 3 + LEAD]
+    const factor = large / cell
+    const times = `× ${factor < 9.95 ? clean(factor, 2) : Math.round(factor)}`
+    y = Math.max(y, to) + 4
+    // The scale below the signals stands between the frame and what it leads to.
+    const lead = y - 4
+    back.push(['path', { class: 'w-lead', d: line([a, from], [start, lead], [start + large * cells, lead], [b, from]) }])
+    front.push(text(start + large * cells + 6, lead + 4, [times], { class: 'w-note' }))
+    see(0, start + large * cells + 8 + widthOf(times, SMALL))
+    whole.plan.zoom = panel({ t: near, cell: large, x: start, spans: spans[1], marks: arrows[1], bands: [...bands[1], ...near.bands.filter((b) => b.to && !isNear({ from: b.from, to: b.to }) ).map((b) => ({ ...b, text: '' }))], shown: moving.length ? moving : everyone, frame: null }, [{ side: w.head ?? w.foot, up: true }]).plan
   }
-  const tip = (x: number, at: number, way: 1 | -1) => line([x, at], [x - 7 * way, at - 3], [x - 7 * way, at + 3]) + 'Z'
-  const levelOf = ({ lane, row }: { lane: number; row: number }) => rows[lane] + ROW + row * SPAN + SPAN / 2 + 1
-  // Behind the signals, so that they cross no words. Where two spans have one in common, the shorter part is on top, in its own colour.
-  for (const x of spans.toSorted((p, q) => levelOf(q) - levelOf(p))) {
-    const { s } = x
-    const at = levelOf(x)
-    back.push(['g', { class: ((s.wrong ? 'w-wrong' : '') + tie(pair(s))).trim() }, ['path', { class: 'w-foot-line', d: foot(s.from, at) + foot(s.to, at) }]])
-  }
-  for (const { s, a, b, open: [before, after], words, middle, tight, lane, row } of spans) {
-    const at = levelOf({ lane, row })
-    const [l, r] = [before ? 0 : 5, after ? 0 : 5]
-    out.push(['g', { class: (s.wrong ? 'w-arrow w-wrong' : 'w-arrow') + tie(pair(s)) }, ...(s.wrong ? [['title', {}, ...escaped(s.wrong).map(plain)]] : []),
-      ['path', { class: 'w-line', d: tight ? (before ? line([a, at], [b, at]) : line([a - 14, at], [a - 5, at])) + (after ? line([a, at], [b, at]) : line([b + 5, at], [b + 14, at])) : line([a + l, at], [b - r, at]) }],
-      ['path', { class: 'w-head', d: (before ? '' : tip(a, at, tight ? 1 : -1)) + (after ? '' : tip(b, at, tight ? -1 : 1)) }]])
-    // No halo of its own for each letter here: that of the subscript would cover the letter before.
-    const wide = long(words, SMALL)
-    front.push(['g', { class: s.wrong ? 'w-bad' : 'w-said' + tie(pair(s)) }, ['rect', { class: 'w-blank', x: round(middle - wide / 2 - 3), y: round(at - 7), width: round(wide + 6), height: 14 }], text(middle, at + 4, escaped(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
-  }
-
-  // Arrows, as WaveDrom has them.
-  const spot = (p: Point): Spot => [X(p.x), rows[p.lane!] + MIDDLE]
-  for (const { mark, words, from, to } of arrows) {
-    const kind = mark.slice(1, -1)
-    const shape = kind.replace(/^<|>$/g, '')
-    const [[x1, y1], [x2, y2]] = [spot(from), spot(to)]
-    const style = (kind === '+' ? 'marker-end:url(#tee)' : '') + (kind.endsWith('>') ? 'marker-end:url(#arrowhead)' : '') + (kind.startsWith('<') ? ';marker-start:url(#arrowtail)' : '')
-    const made = arrow(['path', { id: `gmark_${mark.at(0)}_${mark.at(-1)}`, d: `M${x1} ${y1}` + (Object.hasOwn(SHAPES, shape) ? SHAPES[shape](x2 - x1, y2 - y1) : `L${x2} ${y2}`), style }], kept, tie(pair({ from, to })))
-    const cut = [from, to].some((p) => p.x < t.from - 1e-9 || p.x > t.to + 1e-9)
-    const held = (list: Tag[]) => (cut ? [clipped(0, top, width, bottom - top, list)] : list)
-    back.push(...held(made.slice(0, -1)))
-    front.push(...held(made.slice(-1)))
-    const middle = cut ? halfway([x1, y1], [x2, y2], 0, width)! : null
-    const x = middle ? middle[0] : shape === '-|' ? x2 : shape === '|-' ? x1 : shape === '-~' ? x1 + (x2 - x1) * 0.75 : shape === '~-' ? x1 + (x2 - x1) * 0.25 : (x1 + x2) / 2
-    if (words) front.push(['g', { class: 'w-label' + tie(pair({ from, to })) }, text(x, (middle ? middle[1] : (y1 + y2) / 2) + 4, said(words), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
-  }
-  for (const [name, p] of t.nodes) if (name === name.toLowerCase() && p.x >= t.from && p.x <= t.to && (w.edge?.length ?? 0) > 0) front.push(['g', { class: 'w-label' }, text(...((([x, at]) => [x, at + 4]) as (p: Spot) => Spot)(spot(p)), escaped(name), { 'text-anchor': 'middle', 'font-size': `${SMALL}px` })])
-
-  // Names, and what holds a group of them together.
-  const wide = Math.max(0, ...t.lanes.map((l) => widthOf(l.name === '' ? '' : plain(['tspan', ...said(l.lane.name)]))))
-  t.lanes.forEach((l, i) => { if (l.lane.name !== undefined) out.push(text(-10, rows[i] + MIDDLE + 5, said(l.lane.name), { 'text-anchor': 'end' })) })
-  see(-wide - 12, 0)
-  const groups: { name: unknown; level: number; first: number; last: number }[] = []
-  let count = 0
-  const walk = (list: unknown[], level: number) => {
-    const first = count
-    const named = /^(?:string|number)$/.test(typeof list[0])
-    const own = { name: named ? list[0] : undefined, level, first, last: 0 }
-    if (level) groups.push(own)
-    for (const x of list) if (Array.isArray(x)) walk(x, level + 1); else if (lanesOf([x]).length) count++
-    own.last = count - 1
-  }
-  walk(w.signal!, 0)
-  const deepest = Math.max(0, ...groups.map((g) => g.level))
-  for (const g of groups.filter((x) => x.last >= x.first)) {
-    const x = -wide - 18 - (deepest - g.level) * 25
-    const [a, b] = [rows[g.first] + 4, (rows[g.last + 1] ?? bottom) - 4]
-    out.push(['path', { class: 'w-group', d: `M${round(x)} ${a}c-3 0-5 2-5 5V${b - 5}c0 3 2 5 5 5` }])
-    if (g.name !== undefined) out.push(aside(text(0, 0, said(g.name), { 'text-anchor': 'middle' }), x - 11, (a + b) / 2, b - a))
-    see(x - 24, 0)
-  }
-
-  scale(w.foot, false)
   caption(w.foot?.text, false)
   y += 6
-  if (config.table !== false) table(shown)
+  if (config.table !== false) table(listed.filter((s) => s.values.some(Boolean) || s.text))
 
-  function table(all: Span[]): void {
-    const listed = all.filter((s) => s.values.some(Boolean) || s.text)
+  function table(listed: Span[]): void {
     if (!listed.length) return
     const columns = [
       { title: tr('符号', 'Symbol'), of: (s: Span) => symbol(s.name) }, { title: tr('说明', 'Parameter'), of: (s: Span) => s.text, plain: true },
@@ -322,7 +395,7 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
       const at = c.number ? x + widths[i] / 2 : x + 13
       const more: Attrs = { 'font-size': `${SMALL}px`, ...(c.number && { 'text-anchor': 'middle' }) }
       cells_.push(text(at, y + 16, escaped(c.title), { ...more, 'font-weight': '600' }))
-      listed.forEach((s, k) => cells_.push(text(at, y + 23 + k * 22 + 15, escaped(c.of(s) || (c.number ? '—' : '')), { ...more, ...(c.bad?.(s) ? { class: 'w-bad' } : !i && !s.wrong && { class: 'w-said' + tie(pair(s)) }) })))
+      listed.forEach((s, k) => cells_.push(text(at, y + 23 + k * 22 + 15, escaped(c.of(s) || (c.number ? '—' : '')), { ...more, ...(c.bad?.(s) ? { class: 'w-bad' } : !i && !s.wrong && { class: 'w-said' + tie(pairFor(s)) }) })))
       x += widths[i]
     })
     out.push(['g', { class: 'w-table' }, ...cells_])
@@ -333,8 +406,23 @@ export function drawSheet(w: Wave, parts: Map<string, Brick[]>): { svg: Tag; pla
   const full = Math.ceil(right + 2 - left)
   return {
     svg: ['svg', { xmlns: 'http://www.w3.org/2000/svg', class: 'md-wave w-timed', width: full, height: round(y), viewBox: `${left} 0 ${full} ${round(y)}` }, ...back, ...out, ...front],
-    plan: { lanes: t.lanes, from: t.from, to: t.to, x: 0, cell, rows: rows.map((r) => r + MIDDLE), count: countOf(w.head?.tick ?? w.foot?.tick, t.from, t.cycle, t.unit) }
+    plan: whole.plan
   }
+}
+
+interface Group { name: unknown; level: number; first: number; last: number }
+/** The groups of signals, with the numbers of their first and last one. */
+function groupsOf(signal: unknown[]): Group[] {
+  const groups: Group[] = []
+  let count = 0
+  const walk = (list: unknown[], level: number) => {
+    const own: Group = { name: /^(?:string|number)$/.test(typeof list[0]) ? list[0] : undefined, level, first: count, last: 0 }
+    if (level) groups.push(own)
+    for (const x of list) if (Array.isArray(x)) walk(x, level + 1); else if (lanesOf([x]).length) count++
+    own.last = count - 1
+  }
+  walk(signal, 0)
+  return groups.filter((x) => x.last >= x.first)
 }
 
 /** What stands at a span: its name, and what is not in the table below. */

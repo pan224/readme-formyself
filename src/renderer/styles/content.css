@@ -164,7 +164,10 @@ svg.md-wave [class*=w-tie]:is(.w-said, .w-label) text, svg.md-wave text.w-said[c
 svg.md-wave .w-wrong > :is(.w-line, .w-foot-line) { stroke: var(--w-red); }
 svg.md-wave .w-wrong > .w-head, svg.md-wave .w-bad, svg.md-wave .w-bad text { fill: var(--w-red); }
 /* A halo of paper around the words lets no line run through them. */
-svg.md-wave .w-label text { paint-order: stroke; stroke: var(--w-paper); stroke-width: 5px; stroke-linejoin: round; }
+svg.md-wave .w-label text { paint-order: stroke; stroke: var(--w-paper); stroke-width: 5px; stroke-linejoin: round; } svg.md-wave .w-free text { stroke-width: 1.5px; }
+svg.md-wave .w-tear { fill: none; stroke: var(--w-soft); stroke-width: 1; }
+svg.md-wave .w-frame { fill: color-mix(in srgb, var(--w-accent) 14%, var(--w-paper)); stroke: color-mix(in srgb, var(--w-accent) 70%, var(--w-paper)); stroke-width: .8; }
+svg.md-wave .w-lead { fill: none; stroke: color-mix(in srgb, var(--w-accent) 70%, var(--w-paper)); stroke-width: .8; stroke-linejoin: round; }
 svg.md-wave .w-title { font-size: 14px; font-weight: 600; }
 svg.md-wave .h1 { font-size: 30px; font-weight: 600; } svg.md-wave .h2 { font-size: 25px; font-weight: 600; } svg.md-wave .h3 { font-size: 20px; font-weight: 600; }
 svg.md-wave .h4 { font-size: 16px; font-weight: 600; } svg.md-wave .h5 { font-size: 14px; font-weight: 600; } svg.md-wave .h6 { font-size: 11px; font-weight: 600; }

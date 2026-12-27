@@ -2,7 +2,7 @@
 import { tr } from '../../shared/i18n'
 import { h } from './dom'
 import { Paper } from './paper'
-import { WaveCursor } from './wave-cursor'
+import { type Measured, type Offer, WaveCursor } from './wave-cursor'
 
 const EDGE = 48
 /** Of a drawing, which stays sharp, and of a picture made of pixels. */
@@ -17,15 +17,16 @@ export class FigureView {
   private at = { width: 0, height: 0, scale: 1, x: 0, y: 0 }
 
   private code = ''
-  private cursor = new WaveCursor(() => this.code)
+  /** What can be done here with something that has been measured: the source is not at hand. */
+  private cursor = new WaveCursor(() => this.code, () => this.offers())
 
-  constructor(private theme: () => string) {
+  constructor(private theme: () => string, private offers: () => Offer[]) {
     document.body.append(this.el)
     this.el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY); this.read(e) }, { passive: false })
     this.el.addEventListener('pointermove', (e) => { if (!e.buttons) this.read(e) })
     this.el.addEventListener('pointerdown', (e) => {
       e.preventDefault()
-      if (e.button) return
+      if (e.button || this.cursor.choose(e.composedPath()[0] as Element)) return
       const [x, y] = [e.clientX, e.clientY]
       const from = { ...this.at }
       let moved = false
@@ -46,6 +47,7 @@ export class FigureView {
     const svg = this.code ? (e.composedPath()[0] as Element).closest<SVGSVGElement>('svg.md-wave') : null
     this.el.style.cursor = this.cursor.move(svg, e.clientX, e.clientY) ? 'crosshair' : ''
   }
+  get measured(): Measured | null { return this.isOpen ? this.cursor.measured() : null }
   /** One step back: first what has been left on the diagram, then the diagram. */
   back(): void { if (!this.cursor.clear()) this.close() }
 
@@ -59,7 +61,7 @@ export class FigureView {
     const [width, height] = picture ? [figure.naturalWidth || box.width, figure.naturalHeight || box.height] : view?.width ? [view.width, view.height] : [box.width, box.height]
     for (const x of ['width', 'height', 'title']) copy.removeAttribute(x)
     this.code = figure.matches('svg.md-wave') ? code : ''
-    this.hint.textContent = (this.code ? tr('单击定住游标，再移动看相差多少；', 'Click to leave the line there and measure from it; ') : '') + tr('滚轮缩放，拖动移动，', 'wheel to zoom, drag to move, ') + (this.code ? tr('单击旁边或 Esc 关闭', 'click beside it or Esc to close') : tr('单击或 Esc 关闭', 'click or Esc to close'))
+    this.hint.textContent = (this.code ? tr('单击定住游标，再移动看相差多少，Ctrl+C 复制；', 'Click to leave the line there and measure from it, Ctrl+C to copy; ') : '') + tr('滚轮缩放，拖动移动，', 'wheel to zoom, drag to move, ') + (this.code ? tr('单击旁边或 Esc 关闭', 'click beside it or Esc to close') : tr('单击或 Esc 关闭', 'click or Esc to close'))
     // Mermaid keeps the colours there as well.
     for (const x of ['max-width', 'max-height', 'margin', 'vertical-align']) copy.style.removeProperty(x)
     copy.querySelector('.w-cursor')?.remove()

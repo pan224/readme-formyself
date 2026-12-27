@@ -965,6 +965,28 @@ export class Editor implements LiveContext {
     this.origin = originFollowed(this.origin, tr.before, tr.doc, edits)
     this.view.dispatch(closeHistory(this.view.state.tr))
   }
+  /** The block that something on the page belongs to: a diagram, a formula, a table. */
+  blockShowing(el: Element): { pos: number; node: PMNode } | null {
+    const dom = el.closest('.md-end-block, figure.md-table-fig, table')
+    if (!dom || !this.view.dom.contains(dom)) return null
+    const $pos = this.view.state.doc.resolve(this.view.posAtDOM(dom, 0))
+    if ($pos.nodeAfter && this.view.nodeDOM($pos.pos) === dom) return { pos: $pos.pos, node: $pos.nodeAfter }
+    for (let d = $pos.depth; d > 0; d--) { const pos = $pos.before(d); const own = this.view.nodeDOM(pos); if (own instanceof Element && own.contains(dom)) return { pos, node: $pos.node(d) } }
+    return null
+  }
+  /** Changes the source of a diagram on the page, in one step for undoing. Only what is different is written anew. */
+  changeSource(drawing: Element, change: (code: string) => string): boolean {
+    const at = this.blockShowing(drawing)
+    if (!at || at.node.type !== n.fence) return false
+    const old = at.node.textContent
+    const text = change(old)
+    if (text === old) return false
+    let [from, end] = [0, 0]
+    while (from < Math.min(old.length, text.length) && old[from] === text[from]) from++
+    while (end < Math.min(old.length, text.length) - from && old.at(-1 - end) === text.at(-1 - end)) end++
+    this.keepPlace(() => this.change([{ from: at.pos + 1 + from, to: at.pos + 1 + old.length - end, text: text.slice(from, text.length - end) }]))
+    return true
+  }
   private renumber(tr: Transaction, ignored: (x: Issue) => boolean): { count: number; ignored: string[] } {
     const list = this.numberIssues().filter((x) => atOnce(x) && !ignored(x))
     for (const e of list.flatMap((x) => x.edits).sort((a, b) => b.from - a.from)) tr.insertText(e.text, e.from, e.to)
