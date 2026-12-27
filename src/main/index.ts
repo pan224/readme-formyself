@@ -8,11 +8,12 @@ import { promisify } from 'node:util'
 import { inflateRaw } from 'node:zlib'
 import { readZip } from './docx'
 import { OF_ILA, VcdFile } from './vcd'
-import type { Bridge, Draft, DocFile, ExportRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings, VcdInfo } from '../shared/types'
+import type { Bridge, Draft, DocFile, ExportRequest, FigureRequest, ImageMove, MenuState, MovedLinks, OpenDoc, PopupItem, SaveResult, SearchOptions, Settings, VcdInfo } from '../shared/types'
 import { addressKey, mapAddresses } from '../shared/addresses'
 import { tr } from '../shared/i18n'
 import { shownVersion } from '../shared/release'
 import { exportDoc, importDoc } from './exporter'
+import { takeFigure } from './figure'
 import { printDoc } from './print'
 import { badName, docFrom, fileNames, fileOp, isMarkdown, isWaiting, listFiles, look, lookFor, readDoc, readFolder, readsBack, reason, searchFolder, writeDoc, writeText } from './files'
 import { countChars } from '../shared/count'
@@ -636,6 +637,7 @@ function registerIpc(): void {
     if (!res.ok && res.message) dialog.showErrorBox(tr('导出失败', 'Export failed'), res.message)
     return res
   })
+  handle('take-figure', (w, r: FigureRequest) => takeFigure(w.win, r))
   on('print', (w, html: string, title: string) => printDoc(w.win, html, title))
   handle('import-doc', (w) => importDoc(w.win))
   handle('popup-menu', async (w, items: PopupItem[]) => {

@@ -75,15 +75,25 @@ export function renderDiagram(lang: string, code: string, dark: boolean): Promis
       try {
         const color = dark ? '#ccc' : '#333'
         flowchart.parse(code).drawSVG(host, { 'line-width': 1.5, 'font-size': 14, 'line-color': color, 'element-color': color, 'font-color': color, fill: 'transparent', 'yes-text': 'yes', 'no-text': 'no', 'arrow-end': 'block' })
+        // The heads of the arrows are references to one shape, and those do not get through below.
+        for (const use of host.querySelectorAll<SVGUseElement>('marker > use')) {
+          const shape = host.querySelector(`[id="${use.href.baseVal.slice(1)}"]`)?.cloneNode(true) as Element | undefined
+          if (!shape) continue
+          shape.removeAttribute('id')
+          for (const { name, value } of use.attributes) if (!/href$/.test(name)) shape.setAttribute(name, value)
+          use.replaceWith(shape)
+        }
         // Unlike Mermaid, flowchart.js passes links on unchecked.
-        svg = purify.sanitize(host.innerHTML, { USE_PROFILES: { svg: true, svgFilters: true } })
+        svg = purify.sanitize(host.innerHTML, { USE_PROFILES: { svg: true, svgFilters: true } }).replace('<svg ', '<svg class="md-flow" ')
       } finally { host.remove() }
     } else {
       const { default: mermaid } = await import('mermaid')
       mermaid.initialize({
         startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', fontFamily: DIAGRAM_FONT, suppressErrorRendering: true,
         // As wide as the text is. It would take the whole screen, and be shrunk with its letters.
-        gantt: { useWidth: 720 }
+        gantt: { useWidth: 720 },
+        // Every group would have a colour of its own, whatever the page looks like.
+        themeVariables: { borderColorArray: [], bkgColorArray: [] }
       })
       svg = (await mermaid.render(`mermaid-${++serial}`, lang === 'sequence' ? sequenceToMermaid(code) : code)).svg
       // Drawn in the colours of the page (content.css), unless the author has chosen others.

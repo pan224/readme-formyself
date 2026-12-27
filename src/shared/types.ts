@@ -322,6 +322,18 @@ export interface ExportRequest {
   toc?: boolean
 }
 
+/** A diagram, formula or table by itself. */
+export interface FigureRequest {
+  to: 'clipboard' | 'file'
+  html: string
+  width: number
+  /** What the file is to be called. */
+  name: string
+  sourcePath: string | null
+  /** The same as a drawing, if it is one. */
+  svg?: string
+}
+
 export interface MenuState {
   sourceMode: boolean
   readingMode: boolean
@@ -476,6 +488,7 @@ export interface Bridge {
   pathForFile(f: File): string
 
   exportDoc(r: ExportRequest): Promise<{ ok: boolean; path?: string; message?: string }>
+  takeFigure(r: FigureRequest): Promise<{ ok: boolean; path?: string; message?: string }>
   /** Shows the pages in a window of their own, from which they are printed. */
   print(html: string, title: string): void
   importDoc(): Promise<{ name: string; markdown: string } | null>

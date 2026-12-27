@@ -81,6 +81,7 @@ const bridge: Bridge = {
   pathForFile: (f) => webUtils.getPathForFile(f),
 
   exportDoc: call('export-doc'),
+  takeFigure: call('take-figure'),
   print: send('print'),
   importDoc: call('import-doc'),
   popupMenu: call('popup-menu'),

@@ -49,6 +49,7 @@ import { docStats } from './ui/stats'
 import type { Numbered } from './editor/mentions'
 import { docSuggest, emojiSuggest, formulaSuggest, type DocsHost } from './ui/suggest'
 import { TabBar } from './ui/tabs'
+import { type Takeable, takeable, takeFigure } from './ui/take'
 import { Toolbox, type ToolboxForm } from './ui/toolbox'
 import { UpdateView } from './ui/update'
 import { chooseSkills, skillsBehind } from './ui/skills'
@@ -1846,9 +1847,24 @@ export class App {
     if (id) this.run(id)
   }
 
+  /** A diagram, formula or table as a picture for another program. The ground is white, so a dark theme lends no colours. */
+  private async take(figure: Takeable, to: 'clipboard' | 'file'): Promise<void> {
+    const theme = this.themeDark ? 'github' : document.getElementById('theme')!.dataset.id!
+    const r = await takeFigure(this.editor, this.settings, figure, theme, { name: this.name, path: this.file.path }, to).catch((e: Error) => ({ ok: false, message: e.message, path: undefined }))
+    if (r.ok) toast(r.path ? tr('已存到 ', 'Saved to ') + basename(r.path) : tr('已复制为图片', 'Copied as a picture'), r.path ? { label: tr('打开位置', 'Show'), run: () => window.cinnabar.reveal(r.path!) } : undefined)
+    else if (r.message) toast(r.message)
+  }
+
   private async contextMenu(e: MouseEvent): Promise<void> {
     const { view } = this.editor
-    if (this.reader.on) { if (await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy'), enabled: !getSelection()!.isCollapsed }, { separator: true }, { id: 'readingMode', label: tr('回到编辑', 'Back to Writing') }])) this.leaveReader(); return }
+    const figure = this.version ? null : takeable(this.editor, e.target as Element)
+    const takeItems: PopupItem[] = figure ? [{ id: 'take:clipboard', label: tr('复制为图片', 'Copy as Picture') }, { id: 'take:file', label: figure.kind === 'diagram' ? tr('另存为图片（PNG、SVG）…', 'Save as Picture (PNG, SVG)…') : tr('另存为图片…', 'Save as Picture…') }, { separator: true }] : []
+    if (this.reader.on) {
+      const id = await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy'), enabled: !getSelection()!.isCollapsed }, { separator: true }, ...takeItems, { id: 'readingMode', label: tr('回到编辑', 'Back to Writing') }])
+      if (id === 'readingMode') this.leaveReader()
+      else if (id) await this.take(figure!, id === 'take:file' ? 'file' : 'clipboard')
+      return
+    }
     if (this.version) { await window.cinnabar.popupMenu([{ role: 'copy', label: tr('复制', 'Copy') }, { role: 'selectAll', label: tr('全选', 'Select All') }]); return }
     if ((e.target as HTMLElement).closest('.md-lang-input')) return
     const drawing = (e.target as HTMLElement).closest('.md-preview')?.querySelector('svg.md-wave')
@@ -1867,6 +1883,7 @@ export class App {
     const alignItems: PopupItem[] = ([['left', tr('靠左', 'Align Left')], ['center', tr('居中', 'Centre')], ['right', tr('靠右', 'Align Right')]] as const).map(([v, label]) => ({ id: `align:${v}`, label, checked: at.align === v, enabled: at.text }))
     const items: PopupItem[] = [
       ...(wave ? [...offers.filter((o) => o.id === 'copy' || wave.to).map((o) => ({ id: `wave:${o.id}`, label: o.id === 'copy' ? tr(`复制“${wave.text}”`, `Copy “${wave.text}”`) : o.label })).reverse(), { separator: true }] : []),
+      ...takeItems,
       ...(image ? [
         { label: tr('图片宽度', 'Image Width'), submenu: [{ id: 'imageWidth:0', label: tr('原始大小', 'Original Size'), checked: !at.image?.sized }, { separator: true }, ...IMAGE_WIDTHS.map((w) => ({ id: `imageWidth:${w}`, label: w === 100 ? tr('与正文同宽', 'As Wide as the Text') : tr(`正文的 ${w}%`, `${w}% of the Text`), checked: !!at.image?.sized && shown === w }))] },
         ...alignItems, { separator: true },
@@ -1894,6 +1911,7 @@ export class App {
     const id = await window.cinnabar.popupMenu(items)
     const [name, arg] = id?.split(/:(.*)/) ?? []
     if (name === 'wave') offers.find((o) => o.id === arg)?.run(wave!)
+    else if (name === 'take') await this.take(figure!, arg as 'clipboard' | 'file')
     else if (name) this.run(name, arg || undefined)
   }
 }

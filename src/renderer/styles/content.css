@@ -102,7 +102,7 @@
 :where(#write) .md-diagram, :where(#write) .md-has-preview:where(:not(.md-htmlblock)) .md-preview { text-align: center; }
 :where(#write) .md-diagram svg, :where(#write) .md-preview svg:not(:where(.katex *)) { max-width: 100%; height: auto; }
 /* What Mermaid leaves to the page; it works out its other colours from these. */
-:is(.md-diagram, .md-preview) svg[id^=mermaid] { letter-spacing: normal; font-variant: normal; text-autospace: no-autospace; text-spacing-trim: space-all; }
+:is(.md-diagram, .md-preview) svg:is([id^=mermaid], .md-flow) { letter-spacing: normal; font-variant: normal; text-autospace: no-autospace; text-spacing-trim: space-all; }
 svg[data-paper] {
   --mermaid-background: var(--bg-color); --mermaid-mainBkg: var(--code-bg-color); --mermaid-textColor: var(--text-color); --mermaid-primaryTextColor: var(--text-color); --mermaid-nodeTextColor: var(--text-color);
   --mermaid-primaryBorderColor: color-mix(in srgb, var(--text-color) 62%, var(--bg-color)); --mermaid-nodeBorder: var(--mermaid-primaryBorderColor); --mermaid-lineColor: color-mix(in srgb, var(--text-color) 72%, var(--bg-color));

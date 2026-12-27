@@ -12,6 +12,16 @@ const chunk = (type: string, data: Buffer): Buffer => {
   return out
 }
 
+/** Says how many points an inch has, by which other programs know how large to show it. */
+export function withDensity(png: Buffer, dpi: number): Buffer {
+  const data = Buffer.alloc(9)
+  data.writeUInt32BE(Math.round(dpi / 0.0254))
+  data.writeUInt32BE(Math.round(dpi / 0.0254), 4)
+  data[8] = 1
+  // Behind the first chunk, which is always as long.
+  return Buffer.concat([png.subarray(0, 33), chunk('pHYs', data), png.subarray(33)])
+}
+
 export class PngWriter {
   private deflate = createDeflate({ level: 6 })
   private packed: Buffer[] = []

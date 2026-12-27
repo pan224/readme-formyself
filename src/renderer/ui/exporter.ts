@@ -9,7 +9,8 @@ import { drawnBy } from '../editor/diagrams'
 import { groundOf, knownGround } from '../editor/paper'
 import { diagramPicture } from '../editor/render'
 import { localFile } from '../editor/paths'
-import { n } from '../editor/schema'
+import { n, schema } from '../editor/schema'
+import type { Node as PMNode } from 'prosemirror-model'
 import contentCss from '../styles/content.css?raw'
 import exportCss from '../styles/export.css?raw'
 import { drawSeal } from './seal'
@@ -174,6 +175,42 @@ export async function buildForPandoc(editor: Editor, settings: Settings, format:
     for (const k of ['width', 'height'] as const) if (/^[\d.]+(?:%|[a-z]*)$/i.test(size[k])) img.setAttribute(k, size[k]); else img.removeAttribute(k)
   }))
   return { html: page.body.innerHTML, toc: doc.children.some((c) => c.type === n.toc) }
+}
+
+/** One block by itself on white, to be taken elsewhere as a picture. Nothing of the place where it stood is around it. */
+export async function buildFigure(editor: Editor, settings: Settings, node: PMNode, themeId: string, width: number): Promise<string> {
+  const options = editor.htmlOptions(true, (s) => editor.src(s), false)
+  const page = new DOMParser().parseFromString(await docToHtml(schema.node('doc', null, [node]), { ...options, columns: true, equations: { all: false, list: [], labels: new Map(), key: '' } }), 'text/html')
+  // As large as they are drawn, and not as the text leaves them room.
+  for (const svg of page.querySelectorAll<SVGSVGElement>('.md-diagram svg')) {
+    const [, , w, h] = (svg.getAttribute('viewBox') ?? '').split(/[\s,]+/).map(Number)
+    if (w && h) svg.style.cssText += `; width: ${w}px !important; height: ${h}px !important`
+  }
+  const body = page.body.innerHTML
+  const theme = await themeStyles(themeId, false)
+  const css = [theme.imports, contentCss, exportCss, theme.css, body.includes('class="katex') ? await mathCss() : ''].join('\n').replace(/<\/style/gi, '')
+  return `<!DOCTYPE html>
+<html lang="${tr('zh-CN', 'en')}">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'">
+<style>${css}
+:root { font-size: ${settings.fontSize}px }
+:root, body, #write, #write > * { --bg-color: #fff !important; --paper: #fff !important }
+html, body, #write { background: #fff !important }
+#write { box-sizing: border-box !important; width: ${width}px !important; max-width: none !important; min-height: 0 !important; margin: 0 !important; padding: 32px !important; border: 0 !important; box-shadow: none !important }
+#write > * { margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; max-width: none !important; overflow: visible !important }
+/* At whole points, or its lines would be blurred. */
+#write .md-diagram { text-align: left !important }
+#write .md-diagram svg { display: block !important; margin: 0 !important; max-width: none !important; max-height: none !important }
+#write .katex-display > .katex { white-space: nowrap }
+/* The number of a formula belongs to the page. */
+#write .katex .tag { display: none }</style>
+</head>
+<body class="typora-export"><div class="typora-export-content"><div id="write">
+${body}</div></div></body>
+</html>
+`
 }
 
 /** The user's own width of the text as CSS. In a small window a small share would leave too little, so there is a floor. */

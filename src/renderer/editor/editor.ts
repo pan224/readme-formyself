@@ -886,6 +886,8 @@ export class Editor implements LiveContext {
     const things = collectThings(doc, opts, { captions: pictureCaptions, diagrams: drawnBy(this.host.settings()), equations })
     return { headings, named: nameFigures(things, collectNumbered(doc, opts, things, equations, true), headings) }
   }
+  /** What the figure, table or formula at a place is called: 图 2 复位时序. */
+  nameAt(pos: number): string { const x = this.placesIn(this.view.state).named.find((x) => x.pos === pos && x.kind !== 'formula'); return x ? `${x.written} ${x.text}`.trim() : '' }
   /** What the text can refer to. */
   references(): Reference[] { const { state } = this.view; return collectReferences(this.placesIn(state).named, equationsOf(state)) }
   /** Makes links of the numbers that were written by hand, in one step for undoing. `left`: those that may mean something else. */
