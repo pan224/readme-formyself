@@ -135,6 +135,40 @@ await suite('chapters', {}, {
     for (const x of ['图 1-1　总图', '图 1-2　复位', '图 2-1　装置', '表 2-1　结果']) assert.ok(html.includes(x), x)
     assert.ok(!html.includes('numbering:'))
   },
+  'titles stand close above their table and look like captions of figures': async (t) => {
+    await t.load(`正文一段。\n\n表 1　参数\n\n| 名称 | 数值 |\n| --- | ---: |\n| 甲 | 12.5 |\n\n${flow('读')}\n\n图 1　复位\n\n| 没有 | 表题 |\n| --- | --- |\n| 乙 | 3 |\n\n末尾\n`)
+    await t.page.waitForSelector('#write .md-preview svg')
+    const look = () => t.page.evaluate(() => {
+      const of = (x) => ['fontSize', 'color', 'textAlign', 'lineHeight', 'letterSpacing'].map((k) => getComputedStyle(x)[k])
+      const box = (x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } }
+      const [title, line, [first, second]] = [document.querySelector('#write p.md-tabcaption'), document.querySelector('#write p.md-figcaption'), document.querySelectorAll('#write .md-table-fig')]
+      return { title: of(title), line: of(line), words: title.textContent, at: [title.previousElementSibling, title, first, second].map(box), bare: second.className }
+    })
+    const x = await look()
+    assert.deepEqual(x.title, x.line)
+    assert.equal(x.words, '表 1　参数')
+    const [before, title, table] = x.at
+    assert.ok(table.top - title.bottom > 3 && table.top - title.bottom < 14, JSON.stringify(x.at))
+    assert.ok(title.top - before.bottom >= 34, JSON.stringify(x.at))
+    assert.ok(!x.bare.includes('md-titled'))
+    // The tools stand above the title, and nothing moves for them.
+    await t.page.locator('#write td', { hasText: '甲' }).click()
+    await t.page.waitForSelector('.md-table-tools:not([hidden])')
+    assert.deepEqual((await look()).at, x.at)
+    const bar = await t.page.evaluate(() => { const r = document.querySelector('.md-table-tools').getBoundingClientRect(); return [r.top, r.bottom] })
+    assert.ok(bar[1] <= title.top && bar[0] >= before.bottom - 1, JSON.stringify([bar, title, before]))
+    // It keeps its looks while it is written, when the table gets another row and when it is cut in and out.
+    await t.caret('表 1　参数', 6)
+    await t.page.keyboard.type('一览')
+    assert.equal((await look()).words, '表 1　参数一览')
+    await t.page.locator('#write td', { hasText: '甲' }).click()
+    await t.cmd('tableRowBelow')
+    await t.page.waitForFunction(() => document.querySelectorAll('#write .md-table-fig.md-titled tr').length === 3)
+    await t.cmd('tableDelete')
+    await t.page.waitForFunction(() => !document.querySelector('#write .md-titled, #write .md-tabcaption'))
+    await t.press('Control+z')
+    await t.page.waitForFunction(() => document.querySelector('#write .md-tabcaption')?.textContent === '表 1　参数一览' && document.querySelectorAll('#write .md-titled').length === 1)
+  },
   'are offered where the captions count like that and a new picture does not': async (t) => {
     await t.load(`# 试\n\n## 引言\n\n${flow('读')}\n\n图 1-1　复位\n\n空行\n\n末尾\n`)
     await t.page.waitForTimeout(400)

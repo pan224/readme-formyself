@@ -77,6 +77,9 @@
 .md-image[data-word]:not(.md-img-error)::after { content: attr(data-word) ' ' var(--figure, '') '\3000' attr(data-caption); }
 /* The same for a diagram: a line of its own below it, with its number in the text. */
 #write p.md-figcaption { margin-top: -.5em; margin-bottom: 1.6em; font-size: .86em; line-height: 1.6; text-align: center; text-wrap: balance; text-indent: 0; letter-spacing: .02em; font-variant-numeric: lining-nums; color: var(--meta-content-color); break-before: avoid; }
+/* And above a table, close to it. */
+#write p.md-tabcaption { margin-top: 1.8em; margin-bottom: .6em; font-size: .86em; line-height: 1.6; text-align: center; text-wrap: balance; text-indent: 0; letter-spacing: .02em; font-variant-numeric: lining-nums; color: var(--meta-content-color); break-after: avoid; }
+#write .md-table-fig.md-titled { margin-top: 0; }
 :where(#write) a { color: var(--primary-color); }
 :where(#write) mark { background: var(--mark-bg-color); color: inherit; padding: 0 2px; border-radius: 2px; }
 :where(#write) kbd {

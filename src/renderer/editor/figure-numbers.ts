@@ -1,4 +1,4 @@
-/** The numbers of the figures as the state of a plugin, and on the page: beside pictures, whose number is counted, and as the looks of the lines below diagrams, which have theirs in the text. */
+/** The numbers of the figures as the state of a plugin, and on the page: beside pictures, whose number is counted, and as the looks of the lines below diagrams, which have theirs in the text, and of the titles above tables. */
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { styleOf } from './chapters'
@@ -35,15 +35,17 @@ export const numbersShown = (state: EditorState): boolean => !!key.getState(stat
 const caretIn = ({ selection: { $head } }: EditorState): number | null => ($head.parent.type === n.paragraph ? $head.before() : null)
 
 export function figureNumbers(ctx: LiveContext): Plugin<Numbering> {
-  const draw = (state: EditorState, { list }: Figures, shown: boolean): DecorationSet => DecorationSet.create(state.doc, list.flatMap(({ pos, number, line }) => {
-    const at = line?.pos ?? pos
-    const looks = line ? { class: 'md-figcaption' } : shown ? { style: `--figure: "${number}"` } : null
-    return looks ? [Decoration.node(at, at + state.doc.nodeAt(at)!.nodeSize, looks)] : []
-  }))
+  const draw = (state: EditorState, figures: Row, tables: Row, shown: boolean): DecorationSet => {
+    const looks = (at: number, attrs: Record<string, string>) => Decoration.node(at, at + state.doc.nodeAt(at)!.nodeSize, attrs)
+    return DecorationSet.create(state.doc, [
+      ...figures.found.list.flatMap(({ pos, number, line }) => (line ? [looks(line.pos, { class: 'md-figcaption' })] : shown ? [looks(pos, { style: `--figure: "${number}"` })] : [])),
+      ...tables.found.list.flatMap(({ pos, line }) => [looks(line!.pos, { class: 'md-tabcaption' }), looks(pos, { class: 'md-titled' })])
+    ])
+  }
   const fresh = (state: EditorState): Numbering => {
     const [figures, tables] = [figuresOf, tablesOf].map((of): Row => { const found = of(state.doc, inlineOptions(state, ctx)); return { found, held: arrive(state, found), mixed: false } })
     const { captions: shown } = ctx.pictures()
-    return { figures, tables, shown, style: styleOf(state.doc), deco: draw(state, figures.found, shown) }
+    return { figures, tables, shown, style: styleOf(state.doc), deco: draw(state, figures, tables, shown) }
   }
   const arrive = (state: EditorState, { list }: Figures): Held | null => {
     const pos = caretIn(state)
@@ -83,14 +85,14 @@ export function figureNumbers(ctx: LiveContext): Plugin<Numbering> {
         const style = tr.docChanged ? styleOf(state.doc) : prev.style
         const [figures, tables] = [next(figuresOf, tr, prev.figures, state, style !== prev.style), next(tablesOf, tr, prev.tables, state, style !== prev.style)]
         // Drawn anew at any moment, when a setting has changed or a font has come; a line that is being written stays what it was.
-        if (meta === 'all') { const { captions: shown } = ctx.pictures(); return { figures, tables, shown, style, deco: draw(state, figures.found, shown) } }
-        if (figures.found === prev.figures.found) return { ...prev, figures, tables, style }
-        const { list } = figures.found
-        const before = prev.figures.found.list
-        const at = (x: number) => tr.mapping.map(x, 1)
+        if (meta === 'all') { const { captions: shown } = ctx.pictures(); return { figures, tables, shown, style, deco: draw(state, figures, tables, shown) } }
+        if (figures.found === prev.figures.found && tables.found === prev.tables.found) return { ...prev, figures, tables, style }
+        // Where a block was put in the place of another one its looks are gone.
+        const at = (x: number) => { const to = tr.mapping.mapResult(x, 1); return to.deletedAfter ? -1 : to.pos }
         // Mostly the same figures as before, a little further down.
-        const same = list.length === before.length && tr.steps.length <= MANY && list.every((x, i) => x.pos === at(before[i].pos) && x.number === before[i].number && x.line?.pos === (before[i].line && at(before[i].line!.pos)))
-        return { figures, tables, shown: prev.shown, style, deco: same ? list.length ? prev.deco.map(tr.mapping, tr.doc) : prev.deco : draw(state, figures.found, prev.shown) }
+        const same = ({ found: { list } }: Row, { found: { list: before } }: Row) => list.length === before.length && list.every((x, i) => x.pos === at(before[i].pos) && x.number === before[i].number && x.line?.pos === (before[i].line && at(before[i].line!.pos)))
+        const stays = tr.steps.length <= MANY && same(figures, prev.figures) && same(tables, prev.tables)
+        return { figures, tables, shown: prev.shown, style, deco: !stays ? draw(state, figures, tables, prev.shown) : figures.found.list.length || tables.found.list.length ? prev.deco.map(tr.mapping, tr.doc) : prev.deco }
       }
     },
     props: { decorations: (state) => key.getState(state)!.deco }

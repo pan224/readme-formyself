@@ -156,7 +156,9 @@ sup.md-footnote.md-pointed { color: var(--remark); }
 .dark-paper :is(.ProseMirror-active-search-match, .cm-searchMatch-selected) { background: #ff9d3c !important; }
 
 /* Table tools */
-#write > .md-table-fig { margin-top: 38px; }
+/* Room for them, above the title if there is one. */
+#write > .md-table-fig, #write > p.md-tabcaption { margin-top: 38px; }
+#write > .md-table-fig.md-titled { margin-top: 0; }
 .md-table-tools { position: absolute; z-index: 15; display: flex; align-items: center; height: 28px; gap: 1px; cursor: default; user-select: none; }
 .md-table-tools button { display: grid; place-items: center; width: 26px; height: 24px; color: var(--control-text-color); background: none; border: 0; border-radius: 4px; cursor: pointer; }
 .md-table-tools button:hover, .md-table-tools button.active { background: var(--item-hover-bg-color); color: var(--primary-color); }

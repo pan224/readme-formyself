@@ -215,6 +215,13 @@ return {
       local all = f.content
       all:extend(f.caption.long)
       return all
+    end,
+    -- The title of a table is a line of text above it here.
+    Table = function(t)
+      local title = pandoc.utils.blocks_to_inlines(t.caption.long)
+      if #title == 0 then return nil end
+      t.caption = pandoc.Caption {}
+      return { pandoc.Para(title), t }
     end },
   { Pandoc = function(doc)
       local top = pandoc.List {}

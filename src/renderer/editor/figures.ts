@@ -83,6 +83,16 @@ export function lineBelow(node: PMNode, next: PMNode | null, opts: InlineOptions
   const says = captionLine(line, opts)
   return says && { node: line, at, says }
 }
+/** The title above a table, `before` being the block in front of it. */
+export function titleAbove(node: PMNode, before: PMNode | null, opts: InlineOptions): { node: PMNode; at: number; says: Says } | null {
+  if (!before || core(node)[0].type !== n.table) return null
+  const [line, at] = core(before)
+  const says = titleLine(line, opts)
+  return says && { node: line, at, says }
+}
+const LEAD = new RegExp(`^((?:\\s|<[^>]*>)*)附?(?:图|表|figure|fig\\.|table)\\s*${NUMBER}${PARTS}((?:<\\/[^>]*>)*)[\\s:：.、—-]*`, 'iu')
+/** A caption as HTML without its number, for programs that count by themselves. */
+export const withoutNumber = (html: string): string => html.replace(LEAD, '$1$2').replace(/^<([a-z]+)[^>]*><\/\1>\s*/, '')
 
 interface Found {
   at: number
@@ -135,9 +145,10 @@ function titled(parent: PMNode, base: number, opts: InlineOptions, out: Found[])
     const [node, by] = core(outer)
     if (node.type === n.table) {
       const [before, at] = i ? core(parent.child(i - 1)) : [null, 0]
-      const says = before && titleLine(before, opts)
-      if (says) out.push({ at: pos + by, line: { at: pos - parent.child(i - 1).nodeSize + at, says } })
-      else if (before?.type === n.paragraph && TABLE_TITLE.test(before.textContent.replace(/^[\s*_~=]+/, ''))) out.push({ at: pos - parent.child(i - 1).nodeSize + at, stray: true })
+      const start = before ? pos - parent.child(i - 1).nodeSize + at : 0
+      const title = before && titleAbove(outer, before, opts)
+      if (title) out.push({ at: pos + by, line: { at: start, says: title.says } })
+      else if (before?.type === n.paragraph && TABLE_TITLE.test(before.textContent.replace(/^[\s*_~=]+/, ''))) out.push({ at: start, stray: true })
       continue
     }
     // The table comes next, and says so itself.

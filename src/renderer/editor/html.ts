@@ -16,7 +16,7 @@ import { renderDiagram, renderMath, safeStyle, sanitizeHtml } from './render'
 import { tr } from '../../shared/i18n'
 import { collectFigureLinks, figureAt, leadTo, nameFigures, type Named } from './figure-links'
 import { DIAGRAMS } from './diagrams'
-import { figuresOf, lineBelow } from './figures'
+import { figuresOf, lineBelow, titleAbove, withoutNumber } from './figures'
 import { collectNumbered } from './mentions'
 import { collectThings } from './things'
 
@@ -282,15 +282,24 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
   const ctx: InlineContext = { footnotes: [], headings, named, keep, ...(o.standalone && !o.convert && { said }) }
   /** Of each picture that is counted. The same one may stand in several places. */
   const numbers = new Map<PMNode, string[]>()
-  if (o.pictures?.numbers || told) for (const x of figuresOf(doc, o.inline).list) if (!x.line) { const node = doc.nodeAt(x.pos)!; numbers.set(node, [...(numbers.get(node) ?? []), x.number!]) }
-  const tellNumber = (number: string | undefined, html: string) => (told && number && html.startsWith('<figure>') ? `<div class="md-tex">\\renewcommand{\\thefigure}{${number}}</div>${html}` : html)
+  if (o.pictures?.numbers || o.latex) for (const x of figuresOf(doc, o.inline).list) if (!x.line) { const node = doc.nodeAt(x.pos)!; numbers.set(node, [...(numbers.get(node) ?? []), x.number!]) }
+  /** LaTeX is told the number where it would count another one, and from there on. Of tables it counts those without a title as well, or not, depending on the version. */
+  let [figures, telling] = [0, told]
+  const tellNumber = (kind: 'figure' | 'table', number: string | undefined, html: string) => {
+    if (!o.latex || !number || kind === 'figure' && !html.startsWith('<figure>')) return html
+    if (kind === 'figure' && number !== String(++figures)) telling = true
+    return kind === 'table' || telling ? `<div class="md-tex">\\renewcommand{\\the${kind}}{${number}}</div>${html}` : html
+  }
   const inline = (node: PMNode) => {
     const caption = o.pictures?.captions && /!\[|<img/i.test(node.textContent) ? captionOf(node, parseInline(node.textContent, o.inline)) : null
     // One in the cell of a table is not counted.
     const number = numbers.get(node)?.shift()
-    ctx.caption = caption && (number && !told ? captionText(caption, number) : caption.text)
-    return tellNumber(number, renderInline(node.textContent, o, ctx))
+    ctx.caption = caption && (number && !o.latex ? captionText(caption, number) : caption.text)
+    return tellNumber('figure', number, renderInline(node.textContent, o, ctx))
   }
+
+  /** LaTeX writes the number itself. */
+  const captionOfLine = (line: PMNode): string => (o.latex ? withoutNumber(inline(line)) : inline(line))
 
   /** `tight`: paragraphs without space around them, unless there are two that would run together. */
   const children = (node: PMNode, tight = false): string => {
@@ -299,12 +308,18 @@ export function renderDoc(doc: PMNode, options: HtmlOptions, ready: ReadonlyMap<
     for (let i = 0; i < node.childCount; i++) {
       const c = node.child(i)
       const line = o.standalone ? lineBelow(c, node.maybeChild(i + 1), o.inline) : null
+      const title = o.standalone && i + 1 < node.childCount ? titleAbove(node.child(i + 1), c, o.inline) : null
+      if (title) {
+        const table = block(node.child(++i))
+        if (o.convert) out += marked(c, tellNumber('table', title.says.number, table.replace(/<table\b[^>]*>/, (tag) => `${tag}\n<caption>${captionOfLine(title.node)}</caption>`)))
+        else out += marked(c, `<p class="md-tabcaption">${inline(title.node)}</p>\n`) + table.replace('class="md-table-fig"', 'class="md-table-fig md-titled"')
+        continue
+      }
       if (!line) { out += bare && c.type === n.paragraph ? marked(c, inline(c)) : block(c); continue }
       i++
-      const words = o.latex ? escapeHtml(line.says.text) : inline(line.node)
-      // Pandoc knows what a figure is; LaTeX counts them itself.
-      if (o.convert) out += marked(c, tellNumber(line.says.number, `<figure>${made(c)}<figcaption>${words}</figcaption></figure>\n`))
-      else out += block(c) + marked(line.node, `<p class="md-figcaption">${words}</p>\n`)
+      // Pandoc knows what a figure is.
+      if (o.convert) out += marked(c, tellNumber('figure', line.says.number, `<figure>${made(c)}<figcaption>${captionOfLine(line.node)}</figcaption></figure>\n`))
+      else out += block(c) + marked(line.node, `<p class="md-figcaption">${inline(line.node)}</p>\n`)
     }
     return out
   }

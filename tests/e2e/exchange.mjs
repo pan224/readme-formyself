@@ -452,7 +452,7 @@ ${line}
       assert.ok(!stdout.includes('<w:tbl>') && stdout.includes('w:anchor="时序"') && stdout.includes('w:name="时序"'))
       // LaTeX counts them itself, so all have to be figures there.
       const tex = readFileSync(await exportTo(t, 'latex', 'captions.tex'), 'utf8')
-      assert.deepEqual([...tex.matchAll(/\\caption\{([^\n]*)\}\r?\n/g)].map((m) => m[1]), ['甲甲', '流程', '时序'])
+      assert.deepEqual([...tex.matchAll(/\\caption\{([^\n]*)\}\r?\n/g)].map((m) => m[1]), ['甲甲', '流程', '\\textbf{时序}'])
     },
     'a picture taller than a page of Word is made to fit': async (t) => {
       for (const [name, w, h] of [['tall', 700, 4000], ['phone', 1080, 2400], ['small', 200, 100], ['column', 400, 800]]) writeFileSync(join(t.work, name + '.png'), png(w, h))
@@ -486,6 +486,27 @@ ${line}
       const text = await importFrom(t, 'fig.html')
       for (const word of ['eins', 'zwei', 'Unterschrift', 'Text dazu', '![Bild](']) assert.ok(text.includes(word), word + '\n' + text)
       assert.equal(await t.page.evaluate(() => document.querySelectorAll('#write table').length), 1)
+    },
+    'the title of a table is one in Word and LaTeX too, and comes back as it was': async (t) => {
+      const md = '# 题\n\n表 1　**参数**\n\n| 名称 | 数值 |\n| --- | ---: |\n| 甲 | 1 |\n\n| 没有表题 |\n| --- |\n| 1 |\n\n表 2　结果\n\n| 名称 | 数值 |\n| --- | ---: |\n| 乙 | 2 |\n\n见[表 2](#结果)。\n'
+      await t.load(md)
+      const word = await exportTo(t, 'docx', 'titles.docx')
+      const { stdout } = spawnSync('C:/Windows/System32/tar.exe', ['-xOf', word, 'word/document.xml'], { encoding: 'utf8' })
+      const paragraphs = [...stdout.matchAll(/<w:p\b[^]*?<\/w:p>/g)].map(([x]) => `${/w:pStyle w:val="([^"]*)"/.exec(x)?.[1]} ${[...x.matchAll(/<w:t[^>]*>([^<]*)/g)].map((m) => m[1]).join('')}`)
+      assert.deepEqual(paragraphs.filter((x) => /表 \d　/.test(x)), ['TableCaption 表 1　参数', 'TableCaption 表 2　结果'])
+      assert.ok(stdout.includes('w:anchor="结果"') && stdout.includes('w:name="结果"'))
+      assert.deepEqual([...stdout.matchAll(/<w:tblPr>[^]*?<\/w:tblPr>/g)].map(([x]) => x.includes('<w:jc w:val="center"/>')), [true, false, true])
+      const styles = spawnSync('C:/Windows/System32/tar.exe', ['-xOf', word, 'word/styles.xml'], { encoding: 'utf8' }).stdout
+      const style = (id) => new RegExp(`<w:style [^>]*w:styleId="${id}"[^]*?</w:style>`).exec(styles)[0]
+      assert.ok(/<w:spacing [^>]*><w:jc w:val="center"\/>/.test(style('Caption')) && !/<w:i\b/.test(style('Caption')) && /w:sz w:val="21"/.test(style('Caption')), style('Caption'))
+      assert.match(style('Figure'), /<w:basedOn [^>]*>\s*<w:pPr><w:jc w:val="center"\/><\/w:pPr>/)
+      for (const id of ['TableCaption', 'ImageCaption']) assert.match(style(id), /<w:basedOn w:val="Caption"/)
+      const tex = readFileSync(await exportTo(t, 'latex', 'titles.tex'), 'utf8')
+      assert.deepEqual([...tex.matchAll(/thetable\}\{(\d)\}|\\caption\{(.*?)\}(?:\\label|\\tabularnewline)/g)].map((m) => m[1] ?? m[2]), ['1', '\\textbf{参数}', '2', '结果'])
+      const back = await importFrom(t, 'titles.docx')
+      assert.match(back, /\n\n表 1　\*\*参数\*\*\n\n\|/)
+      assert.match(back, /\n\n表 2　结果\n\n\|/)
+      assert.ok(!/\n\s*: 表|Table:/.test(back), back)
     },
     'pictures come in from a file whose name has blanks and brackets, and missing ones keep their address': async (t) => {
       writeFileSync(join(t.work, 'src.md'), '![图注](<pic 1.png>)\n\n文 ![缺](missing.png) 字\n')

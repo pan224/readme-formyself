@@ -237,6 +237,6 @@ await suite('figure-links', { files, open: 'a.md' }, {
     await t.cmd('export', 'html')
     await wait(t, () => document.querySelector('.md-toast')?.textContent.includes('已导出'))
     const page = readFileSync(out, 'utf8')
-    for (const x of ['<a href="#通路">图 2</a>', '<a href="#占用">表 1</a>', '<p id="通路">', '<p id="占用">表 1 占用</p>', '<h2 id="后面">', '<a href="#eq-1">式 (1)</a>', '<div class="md-math-block" id="eq-1">']) assert.ok(page.includes(x), x)
+    for (const x of ['<a href="#通路">图 2</a>', '<a href="#占用">表 1</a>', '<p id="通路">', '<p id="占用" class="md-tabcaption">表 1 占用</p>', '<h2 id="后面">', '<a href="#eq-1">式 (1)</a>', '<div class="md-math-block" id="eq-1">']) assert.ok(page.includes(x), x)
   }
 })

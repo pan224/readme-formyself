@@ -83,7 +83,9 @@ class TableTools {
     const frame = c.frame.getBoundingClientRect()
     const p = at(frame)
     p.y = at(box).y
-    this.bar.style.cssText = `left:${p.x}px;top:${p.y - 34}px;width:${Math.max(Math.min(box.width, frame.width), 190)}px`
+    // Above the title, which stands close to the table.
+    const title = c.frame.classList.contains('md-titled') ? c.frame.previousElementSibling?.getBoundingClientRect() : null
+    this.bar.style.cssText = `left:${p.x}px;top:${Math.min(p.y, title ? at(title).y : p.y) - 34}px;width:${Math.max(Math.min(box.width, frame.width), 190)}px`
     const align = c.node.nodeAt(c.map.map[c.col])!.attrs.align
     for (const b of this.bar.querySelectorAll<HTMLElement>('button')) b.classList.toggle('active', b.dataset.id === align)
     const cell = c.el.rows[c.row]?.cells[c.col]?.getBoundingClientRect()

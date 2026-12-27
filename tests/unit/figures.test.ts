@@ -78,7 +78,25 @@ describe('Figures', () => {
     expect(word).toMatch(/<div id="复位"><figure><pre class="mermaid">[^]*<\/pre>\s*<figcaption>图 2　<strong>复位<\/strong><\/figcaption><\/figure>/)
     expect(word).toContain('<figcaption>图 3　乙乙</figcaption>')
     const latex = await docToHtml(doc, { ...o, convert: true, latex: true, pictures: { captions: true, numbers: false } })
-    expect(latex).toContain('<figcaption>复位</figcaption>')
+    expect(latex).toContain('<figcaption><strong>复位</strong></figcaption>')
+    expect(latex).not.toContain('thefigure')
+    // Its author counts otherwise than LaTeX would, and from there on it has to be told.
+    const own = await docToHtml(read(`${drawing('a')}\n\n图 1　甲\n\n${drawing('b')}\n\n**图 3-2　乙 $x$**\n\n${drawing('c')}\n\n图 3-3　丙`), { ...o, convert: true, latex: true, pictures: { captions: true, numbers: false } })
+    expect([...own.matchAll(/thefigure\}\{([^}]*)\}|<figcaption>(.*?)<\/figcaption>/g)].map((m) => m[1] ?? m[2].replace(/<[^>]*>/g, ''))).toEqual(['甲', '3-2', expect.stringMatching(/^乙 .*x/), '3-3', '丙'])
+  })
+  it('and titles of tables come out with their table', async () => {
+    const o: HtmlOptions = { inline: opts, src: (s: string) => s, diagrams: new Set(), equations: { all: false, list: [], labels: new Map(), key: '' }, standalone: true, pictures: { captions: true, numbers: true } } as never
+    const table = '| 列 |\n|---|\n| 1 |'
+    const doc = read(`表 1　**参数**\n\n${table}\n\n${table}\n\n表 2：结果\n\n${table}\n\n文字\n\n${table}\n\n见[表 1](#参数)和[表 2](#结果)。`)
+    const page = await docToHtml(doc, o)
+    expect(page.match(/<p[^>]*md-tabcaption.*|<figure[^>]*>/g)).toEqual(['<p id="参数" class="md-tabcaption">表 1　<strong>参数</strong></p>', '<figure class="md-table-fig md-titled">', '<figure class="md-table-fig">', '<p id="结果" class="md-tabcaption">表 2：结果</p>', '<figure class="md-table-fig md-titled">', '<figure class="md-table-fig">'])
+    const word = await docToHtml(doc, { ...o, convert: true })
+    expect(word.match(/<table[^>]*>\n<caption>.*?<\/caption>/g)).toEqual(['<table id="参数">\n<caption>表 1　<strong>参数</strong></caption>', '<table id="结果">\n<caption>表 2：结果</caption>'])
+    expect(word).not.toMatch(/<p[^>]*>表 \d/)
+    const latex = await docToHtml(doc, { ...o, convert: true, latex: true, pictures: { captions: true, numbers: false } })
+    expect([...latex.matchAll(/thetable\}\{([^}]*)\}|<caption>(.*?)<\/caption>/g)].map((m) => m[1] ?? m[2])).toEqual(['1', '<strong>参数</strong>', '2', '结果'])
+    // What is copied stays as it is written.
+    expect(await docToHtml(doc, { ...o, standalone: false })).not.toMatch(/tabcaption|titled/)
   })
 })
 

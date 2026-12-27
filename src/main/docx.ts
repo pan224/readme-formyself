@@ -99,6 +99,11 @@ const put = (e: Entry | undefined, text: string): void => { if (e) { const data 
 /** What Pandoc's own table style lacks: a line above and one below, as such tables have in print. */
 const EDGES = `<w:tblBorders>${['top', 'bottom'].map((x) => `<w:${x} w:val="single" w:sz="8" w:space="0" w:color="auto"/>`).join('')}</w:tblBorders>`
 
+/** And its captions, which are slanted and stand at the left: small and in the middle, as on the page, with the figures above them. Only where a style is still Pandoc's own. */
+const withCaptions = (styles: string): string => styles
+  .replace(/(<w:style\s[^>]*w:styleId="Caption"[^>]*>(?:(?!<\/w:style>|<w:jc\b)[^])*?<w:spacing\s[^>]*\/>)(\s*<\/w:pPr>\s*<w:rPr>)\s*<w:i\s*\/>(\s*<\/w:rPr>)/, '$1<w:jc w:val="center"/>$2<w:sz w:val="21"/><w:szCs w:val="21"/>$3')
+  .replace(/(<w:style\s[^>]*w:styleId="Figure"[^>]*>(?:(?!<\/w:style>|<w:pPr>)[^])*)(?=<\/w:style>)/, '$1<w:pPr><w:jc w:val="center"/></w:pPr>')
+
 /**
  * Pandoc leaves the contents to Word, as a field without a result. Word then asks at every opening whether it may update
  * fields "that may refer to other files", and shows nothing until it may. So the headings are written into it here, as
@@ -115,6 +120,10 @@ export function finishContents(file: Buffer, title: string): { file: Buffer; con
   const idOf = (name: string) => all.find((s) => s.type === 'paragraph' && s.name === name)?.id
 
   styles = styles.replace(/<w:style\s[^>]*w:styleId="Table"[^>]*>[^]*?<\/w:style>/, (x) => (/<w:tblBorders>|<w:insideH/.test(x) ? x : x.replace(/(<w:tblInd\s[^>]*\/>)|(?=<w:tblCellMar>)/, (m) => m + EDGES)))
+
+  styles = withCaptions(styles)
+  // A table that is narrower than the page would stand beside its title.
+  text = text.replace(/(<w:pStyle\s+w:val="TableCaption"(?:(?!<\/w:p>)[^])*<\/w:p>\s*<w:tbl>\s*<w:tblPr>\s*<w:tblStyle\s[^>]*\/>(?:\s*<w:tblW\s[^>]*\/>)?)(?!\s*<w:jc\b)/g, '$1<w:jc w:val="center"/>')
 
   let contents = false
   const list = /<w:sdt>(?:(?!<\/w:sdt>)[^])*?<w:docPartGallery w:val="Table of Contents"[^]*?<\/w:sdt>/.exec(text)
