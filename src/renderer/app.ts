@@ -255,7 +255,8 @@ export class App {
       history: (path) => void this.openPath(path).then(() => this.inTurn(() => this.openHistory(true, path))),
       focusEditor: () => this.editor.focus()
     })
-    $('sidebar').append(drawer)
+    // Above the folder, which stays where it is when the drawer is opened.
+    $('sidebar').querySelector('.sidebar-footer')!.before(drawer)
     this.toolbox = new Toolbox($('toolbox'), {
       run: (id, arg) => this.run(id, arg),
       state: () => (this.editor.source ? null : formatAt(this.editor.view.state, this.editor)),

@@ -206,6 +206,37 @@ await suite('links', { files, open: 'notes/我.md', settings }, {
     await openFile(t, 'notes/我.md')
     await lists(t, '安装 入门|提到本文', '计划(1)|提到本文')
   },
+  'the folder is at the foot in every view, and nothing there moves': async (t) => {
+    const feet = () => t.page.evaluate(() => ['.sidebar-folder-name', '.history-head'].map((x) => { const { top, left, width } = document.querySelector(x).getBoundingClientRect(); return [top, left, width].map(Math.round).join() }).join(' | '))
+    const settled = () => t.page.waitForTimeout(400)
+    await t.cmd('fileTree'); await settled()
+    const at0 = await feet()
+    const [name] = at0.split(' | ')
+    // 十 leads nowhere and nothing leads to it, so there the list of linked documents is missing.
+    for (const doc of ['notes/我.md', 'notes/十.md']) {
+      await openFile(t, doc)
+      for (const view of ['fileTree', 'outline', 'proofread', 'searchFiles', 'outline']) { await t.cmd(view); await settled(); assert.equal(await feet(), at0, `${doc}, ${view}`) }
+    }
+    // The drawer opens upwards.
+    await t.page.locator('.history-head').click(); await settled()
+    assert.equal((await feet()).split(' | ')[0], name)
+    await t.page.locator('.history-head').click(); await settled()
+    assert.equal(await feet(), at0)
+    // In the outline there is only the name; whoever chooses another folder there sees what is in it, and a menu that is closed changes nothing.
+    const choose = (id) => t.app.evaluate(({ ipcMain }, id) => { ipcMain.removeHandler('popup-menu'); ipcMain.handle('popup-menu', () => id) }, id)
+    assert.deepEqual(await t.page.evaluate(() => [...document.querySelectorAll('.sidebar-footer button')].filter((x) => getComputedStyle(x).visibility === 'visible').map((x) => x.textContent)), ['notes'])
+    const view = () => t.page.evaluate(() => document.querySelector('.sidebar-tab.active').textContent)
+    await choose(null)
+    await t.page.locator('.sidebar-folder-name').click(); await settled()
+    assert.equal(await view(), '大纲')
+    await choose('go:' + at(t, 'notes/深'))
+    await t.page.locator('.sidebar-folder-name').click()
+    await until(t, () => document.querySelector('.sidebar-folder-name').textContent === '深' && [...document.querySelectorAll('.file-name')].some((x) => x.textContent === '别的'))
+    assert.equal(await view(), '文件')
+    assert.equal((await feet()).split(' | ')[0], name)
+    await t.page.evaluate((p) => window.__app.sidebar.setFolder(p), at(t, 'notes'))
+    await openFile(t, 'notes/我.md')
+  },
   'the card says where each link stands, and its button points at it': async (t) => {
     const long = (n) => Array.from({ length: n }, (_, i) => `第 ${i} 段文字。\n`).join('\n')
     mkdirSync(at(t, 'notes/引'), { recursive: true })

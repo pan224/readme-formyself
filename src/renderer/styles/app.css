@@ -92,7 +92,7 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .tab.dragged { z-index: 1; background: var(--bg-color); box-shadow: 0 2px 9px rgba(0, 0, 0, .22); }
 
 /* Earlier versions: a drawer at the foot of the side bar. */
-#history { display: flex; flex-direction: column; flex: none; max-height: calc(100% - 130px); border-top: var(--window-border); }
+#history { display: flex; flex-direction: column; flex: none; max-height: calc(100% - 167px); border-top: var(--window-border); }
 #history.open { height: 42%; }
 #sidebar:has(#history.open) .sidebar-links { max-height: 24%; }
 #sidebar .history-head { display: flex; align-items: center; justify-content: space-between; flex: none; height: 32px; padding: 0 12px 0 14px; border-radius: 0; touch-action: none; }
@@ -146,7 +146,8 @@ body:is(.has-sidebar, .has-toolbox):not(.has-tabs) #titlebar:not([hidden]) ~ #ma
 .sidebar-content { flex: 1; overflow: auto; padding-bottom: 12px; }
 .sidebar-empty { padding: 32px 20px; text-align: center; }
 .sidebar .sidebar-empty button { border: 1px solid currentColor; padding: 4px 12px; }
-.sidebar-footer { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-top: var(--window-border); }
+.sidebar-footer { display: flex; align-items: center; flex: none; gap: 2px; padding: 4px 6px; border-top: var(--window-border); }
+.sidebar-footer.name-only button:not(.sidebar-folder-name) { visibility: hidden; }
 .sidebar .sidebar-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .icon { display: inline-flex; vertical-align: middle; flex: none; }

@@ -111,7 +111,9 @@ export class Sidebar {
   private targetsOf: string | null = null
   private stale = false
   private tabs: Record<'files' | 'outline' | 'proof', HTMLElement>
+  /** The folder, at the very bottom in every view, so that it is always found in the same place. */
   private foot: HTMLElement
+  private footKey = ''
 
   constructor(root: HTMLElement, private host: SidebarHost) {
     const tab = (m: 'files' | 'outline' | 'proof', label: string) => h('button', { className: 'sidebar-tab', onclick: () => this.show(m) }, label)
@@ -252,7 +254,8 @@ export class Sidebar {
     // It is there while it is used.
     this.tabs.proof.hidden = this.mode !== 'proof'
     this.host.proof.setOpen(this.mode === 'proof' && s.sidebarVisible)
-    this.foot.hidden = this.mode !== 'files' || !this.folder
+    this.foot.hidden = !this.folder
+    if (this.folder) this.drawFoot(s)
     if (this.mode !== 'outline') this.kinds.hidden = true
     // Whatever is still being read for an earlier drawing must not replace this one.
     const id = ++this.drawId
@@ -279,7 +282,6 @@ export class Sidebar {
     // Redrawing would remove the field a name is being typed into; the drawing follows when that is done.
     if (this.body.querySelector('.file-rename')) { this.stale = true; return }
     const view = s.fileView
-    this.drawFoot(s)
     // A large folder takes a while: meanwhile the panel shows what it had, or says what it is doing.
     let wait = 0
     if (this.shown.view !== view) {
@@ -317,6 +319,11 @@ export class Sidebar {
   }
 
   private drawFoot(s: Settings): void {
+    // Its other buttons are about the files. They keep their room, so that the name does not move.
+    this.foot.classList.toggle('name-only', this.mode !== 'files')
+    const key = `${this.folder} ${s.fileView}`
+    if (key === this.footKey) return
+    this.footKey = key
     this.foot.replaceChildren(
       h('button', { title: tr('新建文件', 'New File'), onclick: () => this.create('newFile', this.folder!) }, icon('plus')),
       h('button', { className: 'sidebar-folder-name', title: this.folder!, onclick: () => void this.folderMenu() }, basename(this.folder!) || this.folder!),
@@ -700,9 +707,10 @@ export class Sidebar {
       { id: 'choose', label: tr('打开文件夹…', 'Open Folder…') }, { id: 'refresh', label: tr('刷新', 'Refresh') }, { id: 'reveal', label: tr('打开文件位置', 'Reveal in Explorer') }, { separator: true },
       ...folders.map((f) => ({ id: 'go:' + f, label: f.replaceAll('&', '&&'), checked: f === this.folder }))
     ])
-    if (id === 'choose') { const p = await window.cinnabar.chooseFolder(); if (p) this.host.setFolder(p) }
+    const to = id === 'choose' ? await window.cinnabar.chooseFolder() : id?.startsWith('go:') ? id.slice(3) : null
+    // Whoever goes to another folder wants to see what is in it.
+    if (to) { this.host.setFolder(to); if (this.mode !== 'files') this.show('files') }
     else if (id === 'refresh') void this.refresh()
     else if (id === 'reveal') window.cinnabar.reveal(this.folder!)
-    else if (id?.startsWith('go:')) this.host.setFolder(id.slice(3))
   }
 }

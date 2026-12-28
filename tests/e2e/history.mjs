@@ -167,11 +167,11 @@ await step('a drawer at the foot of the side bar: clicked open, pulled up, and c
   const size = () => t.page.evaluate(() => { const [h, s] = ['#history', '#sidebar'].map((x) => document.querySelector(x).getBoundingClientRect()); return { height: Math.round(h.height), foot: Math.round(s.bottom - h.bottom), all: s.height, open: !!document.querySelector('#history.open') } })
   const pull = async (by) => { const b = await head.boundingBox(); await t.page.mouse.move(b.x + 40, b.y + 10); await t.page.mouse.down(); await t.page.mouse.move(b.x + 40, b.y + 10 - by / 2); await t.page.mouse.move(b.x + 40, b.y + 10 - by); await t.page.mouse.up() }
   const closed = await size()
-  assert.ok(closed.height < 40 && closed.foot === 0 && !closed.open, JSON.stringify(closed))
+  assert.ok(closed.height < 40 && closed.foot > 30 && closed.foot < 45 && !closed.open, JSON.stringify(closed))
   await head.click()
   await until(() => document.querySelectorAll('.history-list button').length === 3)
   const open = await size()
-  assert.ok(open.open && open.foot === 0 && open.height > 200 && open.height < open.all / 2, JSON.stringify(open))
+  assert.ok(open.open && open.foot === closed.foot && open.height > 200 && open.height < open.all / 2, JSON.stringify(open))
   // The toolbox stays where it is, but does nothing while a version is in view.
   await version(1)
   assert.equal(await t.page.locator('#toolbox').isVisible(), true)
